@@ -804,9 +804,10 @@ function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
 function jobFromOf(core: Core, runner: Runner): RunnerView["jobFrom"] {
   if (runner.state !== "busy" && runner.jobRunId === null) return null;
   const seen = runner.jobId === null ? null : jobSeen(core.db, runner.jobId);
+  const name = runner.jobId === null ? undefined : core.targets.jobNames.get(runner.jobId);
   const repository = runner.repoId === 0 ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
   // The address is what GitHub answered; it is passed on as a link only when it is an https page of GitHub's own host.
-  return { repository: repository || null, workflow: seen?.workflowName ?? null, url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) };
+  return { repository: repository || null, workflow: seen?.workflowName ?? null, ...(name === undefined ? {} : { job: name }), url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) };
 }
 
 const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";

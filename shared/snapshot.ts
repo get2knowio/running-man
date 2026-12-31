@@ -46,8 +46,10 @@ export interface RunnerView {
    * Where the job it is running, or ran, comes from (0.9.0); null when it has taken none. `repository` is null while
    * that is not known yet: a runner of an organization's group is busy before its job has been found in one of the
    * group's repositories. `workflow` and `url` are what the server has already read of the job, and null until it has.
+   * `job` is the job's own name within its workflow, cut at 80 characters: held in the server's memory while the job
+   * is queued or running, so absent for a job that has ended, and for a short while after a restart.
    */
-  jobFrom: { repository: string | null; workflow: string | null; url: string | null } | null;
+  jobFrom: { repository: string | null; workflow: string | null; job?: string; url: string | null } | null;
   processExitCode: number | null;
   /** How the runner itself ended; null while it has not. Never the job's result. */
   outcome: RunnerOutcome | null;
@@ -533,6 +535,13 @@ export interface LandscapeRepository {
   behind: boolean;
   /** Why its jobs are not being looked at; null while they are. */
   notLookedAt: NotLookedAt | null;
+  /** Since when it is not being looked at, where a time is kept for it; absent otherwise. */
+  notLookedAtSince?: number;
+  /**
+   * While its account's installation is suspended or does not answer: what was waiting when it was last looked at,
+   * and when that was. Never the count of now. Absent when there is no such look, or it is older than what is kept.
+   */
+  lastSeen?: { waiting: number; at: number };
 }
 
 /** Where runners are registered for an account: its runner group, or one repository. As `targets[]`, by the same id. */

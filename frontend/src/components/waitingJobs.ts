@@ -14,6 +14,17 @@ export interface JobGroup {
   oldest: JobView
   /** The job queued last. */
   newest: JobView
+  /** The jobs' own names within the workflow, each once, in the order met; empty where the server holds none. */
+  names: string[]
+}
+
+/** The most job names a row spells out; with more, the count of jobs says it. */
+export const NAMES_SHOWN = 3
+
+/** "ci · lint, unit": the workflow, and which of its jobs these are when they are few enough to name. */
+export const workOf = (group: Pick<JobGroup, 'oldest' | 'names'>): string => {
+  const names = group.names.length > 0 && group.names.length <= NAMES_SHOWN ? group.names.join(', ') : null
+  return group.oldest.workflowName ? (names ? `${group.oldest.workflowName} · ${names}` : group.oldest.workflowName) : (names ?? 'A job')
 }
 
 /** FNV-1a, as eight hex digits: short, stable, and no secret. */
@@ -35,9 +46,10 @@ export function groupJobs(jobs: readonly JobView[]): JobGroup[] {
   for (const job of jobs) {
     const key = askKey(job)
     const group = groups.get(key)
-    if (!group) groups.set(key, { key, jobs: 1, oldest: job, newest: job })
+    if (!group) groups.set(key, { key, jobs: 1, oldest: job, newest: job, names: job.jobName ? [job.jobName] : [] })
     else {
       group.jobs += 1
+      if (job.jobName && !group.names.includes(job.jobName)) group.names.push(job.jobName)
       if (job.waitedMs > group.oldest.waitedMs) group.oldest = job
       if (job.waitedMs < group.newest.waitedMs) group.newest = job
     }

@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Snapshot } from "../../shared/snapshot";
 import { TICK_MS } from "../../src/core/reconciler";
-import { OBSERVE_EVERY_MS } from "../../src/core/job-observer";
+import { JOB_NAME_MAX, OBSERVE_EVERY_MS } from "../../src/core/job-observer";
 import { createHarness, selectRepo } from "../support";
 import { ACME, fleet, JOB_LABELS, serve, severalAccounts, state } from "../targets-support";
 
@@ -14,6 +14,42 @@ const runnersOf = (shown: Snapshot) => shown.runners.map((runner) => ({ state: r
 const calls = (h: ReturnType<typeof createHarness>) => h.github.count();
 
 describe("where a busy runner's job comes from", () => {
+  test("the job's own name is said beside its workflow, from the listing already read: as text, cut at a stated length, held while the job is open, and for no extra request", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    const hosts = fleet(h, 2);
+    await hosts.pair(["linux-arm64"], 2);
+    const long = `unit (${"x".repeat(120)})`;
+    h.github.queueJob(JOB_LABELS, { workflowName: "Build and test", jobName: "lint\n\u0007 <b>and</b>   types" });
+    h.github.queueJob(JOB_LABELS, { workflowName: "Build and test", jobName: long });
+    const plain = h.github.queueJob(JOB_LABELS, { workflowName: "Build and test" });
+    // Waiting, before any runner has them: two jobs of one workflow are told apart in the waiting list's own data.
+    await hosts.pass(2 * OBSERVE_EVERY_MS);
+    const waiting = ((await h.json(h.operator("GET", "/api/cloud"))) as { unservedJobs: Array<{ jobId: number; workflowName: string; jobName?: string | null }> }).unservedJobs;
+    // (Two runners took two of the three; whichever waits says its name, or null when GitHub gave none.)
+    for (const job of waiting) expect(job.jobName).toEqual(job.jobId === plain ? undefined : expect.any(String));
+    h.github.matchJobs();
+    await hosts.pass(2 * OBSERVE_EVERY_MS);
+    const names = (await state(h)).runners.filter((runner) => runner.jobFrom !== null).map((runner) => runner.jobFrom!.job);
+    expect(names.length).toBe(2);
+    for (const name of names) {
+      if (name === undefined) continue;
+      expect(name.length).toBeLessThanOrEqual(JOB_NAME_MAX);
+      // One line of text: no control character survives, and markup is not interpreted anywhere (it is a string).
+      expect(name).not.toMatch(/[\u0000-\u001f]/);
+      expect(["lint <b>and</b> types", `${long.slice(0, JOB_NAME_MAX - 1)}…`]).toContain(name);
+    }
+    expect(names.filter((name) => typeof name === "string").length).toBeGreaterThan(0);
+    // The requests made are those the observer makes anyway: a job with a name costs none more than one without.
+    const before = calls(h);
+    await state(h);
+    expect(calls(h)).toBe(before);
+    // Ended: the name is not kept (nothing is stored for it), and the workflow still is.
+    for (const job of [...h.github.workflowJobs.values()]) if (job.status === "in_progress") h.github.finishJob(job.id);
+    await hosts.pass(3 * OBSERVE_EVERY_MS);
+    expect([...h.core.targets.jobNames.values()]).toEqual([]);
+  });
+
   test("a repository's runner: the repository at once, the job's page at the tick that finds it busy, the workflow at the next look at the repository's jobs", async () => {
     const h = createHarness();
     await selectRepo(h);

@@ -13,7 +13,7 @@ import type { AttentionEntry, HostView, LandscapeRepository, LandscapeSender, La
 import { ownRunnerQuarters, queuedJobs } from "../db/jobs";
 import { getSettings } from "../db/settings";
 import { listTargets, sameAccount } from "../db/targets";
-import { hostSpace, waitingNow } from "./activity";
+import { hostSpace, lastKnownQueue, waitingNow } from "./activity";
 import { LOW_SPACE_BYTES, type HostSpace } from "../../shared/activity";
 import type { Core } from "./context";
 import { servedRepositories } from "./counted";
@@ -59,6 +59,7 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
     const asked = reason !== null ? [] : queuedJobs(core.db, repo.id).map((job) => ({ job, ask: askFor(job.labels, context).kind }));
     const waiting = asked.filter((entry) => entry.ask === "own" || entry.ask === "no_host").map((entry) => entry.job);
     const unoffered = asked.filter((entry) => entry.ask === "no_host").map((entry) => entry.job);
+    const lastSeen = entry && reason !== null ? lastKnownQueue(core, entry) : null;
     const sets = new Map(unoffered.map((job) => [job.labels.map((label) => label.toLowerCase()).sort().join(","), job.labels]));
     return {
       id: repo.id,
@@ -73,6 +74,9 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
       completeSince: entry?.completeSince ?? null,
       behind: (entry?.behindSince ?? null) !== null,
       notLookedAt: reason,
+      ...(reason !== null && (entry?.notLookedAtSince ?? null) !== null ? { notLookedAtSince: entry!.notLookedAtSince! } : {}),
+      // Suspended or not answering: what was last seen, with when. The same classification as `waiting`.
+      ...(lastSeen ? { lastSeen: { waiting: lastSeen.jobs.filter((job) => ["own", "no_host"].includes(askFor(job.labels, context).kind)).length, at: lastSeen.at } } : {}),
     };
   };
 
