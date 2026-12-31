@@ -82,7 +82,7 @@ import { createSecrets } from "./secrets";
 import { createRemoteUpdater } from "./lifecycle/remote";
 import { REMOTE_UPDATE } from "../shared/update";
 import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
-import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
+import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf, troubleLines, type SystemdService } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
 import { heldPath, readJson, writePrivate } from "./state";
 
@@ -616,7 +616,7 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
           io.err("The worker is not in the managed layout, so there is nothing for the service to start. Run `running-man-worker setup`: it installs the service too.");
           return EXIT.refused;
         }
-        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account) });
+        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account), dockerDirectory: findOnPath("docker", io.env.PATH) });
         io.out(changed.length ? "Installed: the worker starts now and at boot, as its own user." : "The service is installed, enabled and running.");
         return EXIT.ok;
       }
@@ -637,6 +637,7 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
         return EXIT.ok;
       case "status":
         io.out(`Service: ${(await unit.state()).replace("not installed", "not installed (`running-man-worker setup` installs it)")}${unit.installed() ? ((await unit.enabled()) ? ", starts at boot" : ", not enabled at boot") : ""}`);
+        await sayTrouble(io, unit);
         return EXIT.ok;
       case "logs":
         for (const line of await unit.logs(lines)) io.out(line);
@@ -648,6 +649,12 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
   }
   io.err(USAGE);
   return EXIT.refused;
+}
+
+/** A service that gave up, keeps failing or ended with an error: said, with what to run (issue 047). Never an error of its own. */
+async function sayTrouble(io: Io, unit: SystemdService): Promise<void> {
+  const trouble = await unit.trouble().catch(() => null);
+  if (trouble) for (const line of troubleLines(trouble)) io.out(line);
 }
 
 async function service(io: Io, platform: Platform, action: string | undefined, lines: number): Promise<number> {
@@ -708,6 +715,7 @@ async function serviceStatus(io: Io, platform: Platform = PLATFORMS.darwin): Pro
     const unit = createSystemdService({ runner: io.runner, paths: systemPaths(io.root) });
     if (!unit.present()) return io.out("Service: no systemd here (docs/linux-worker.md has the way by hand)");
     io.out(`Service: ${unit.installed() ? `installed, ${await unit.state()}` : "not installed (`running-man-worker setup` installs it)"}`);
+    await sayTrouble(io, unit);
     const stopped = await loadStopped(io.home);
     if (stopped) io.out(`Stopped on ${new Date(stopped.at).toISOString()}: ${stopped.stoppedBecause}`);
     return;

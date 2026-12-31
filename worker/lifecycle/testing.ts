@@ -41,7 +41,7 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
   /** Whether the user is in the engine's group: an operator's own login often is not. */
   mayUseEngine = false;
   sudo: "present" | "missing" | "declines" = "present";
-  unit = { enabled: false, active: false, reloads: 0, starts: 0 };
+  unit = { enabled: false, active: false, reloads: 0, starts: 0, failed: false, show: "" };
   /** What starting the service does on this machine: by default the worker reports to the server at once. */
   onStart?: () => void | Promise<void>;
   /**
@@ -143,10 +143,15 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
     if (path === "journalctl") return ok("Started Running Man worker.\n");
     if (path === "systemctl") {
       const [verb] = args;
-      if (this.uid !== "0" && verb !== "is-active" && verb !== "is-enabled") return failed("Failed to start: Interactive authentication required.");
+      if (this.uid !== "0" && !["is-active", "is-enabled", "is-failed", "show"].includes(verb!)) return failed("Failed to start: Interactive authentication required.");
       if (verb === "daemon-reload") this.unit.reloads++;
       if (verb === "is-active") return this.unit.active ? ok() : failed("", 3);
       if (verb === "is-enabled") return this.unit.enabled ? ok() : failed("", 1);
+      if (verb === "is-failed") return this.unit.failed ? ok() : failed("", 1);
+      if (verb === "show") return ok(this.unit.show);
+      if (verb === "reset-failed") this.unit.failed = false;
+      // Past its bound, a unit refuses a start until its failed state was cleared.
+      if ((verb === "start" || verb === "restart") && this.unit.failed) return failed("Job for running-man-worker.service failed.\nStart request repeated too quickly.");
       if (verb === "enable") this.unit.enabled = true;
       if (verb === "disable") this.unit.enabled = false;
       if (verb === "start" || verb === "restart") {
