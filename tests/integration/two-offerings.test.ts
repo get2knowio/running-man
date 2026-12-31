@@ -490,6 +490,49 @@ describe("issue #59: a host launches runners for more than one offering at once"
     expect(w.slots(SECOND).map((runner) => runner.id)).toEqual([other.id]);
   });
 
+  test("each kind says its own last check and its own counts; a kind the host's list could not ask says so, and its count on the host is not known (issue: host card per kind)", async () => {
+    const w = await twoOfferings(3);
+    const { h, hostId, token } = w;
+    await start(h, hostId, LINUX_ARM64, 2);
+    await start(h, hostId, SECOND, 1);
+    await h.reconciler.tick();
+    await w.bringUp();
+    // A later check of the second kind alone, which fails: it is that kind's, and the first kind's stays as it was.
+    h.clock.advance(60_000);
+    const facts = nativeFacts();
+    facts.image.architecture = null;
+    facts.errors = [{ check: "image", message: "the stand-in method cannot answer" }];
+    expect((await checkImage(h, token, facts.image.ref!, facts, undefined, SECOND)).status).toBe(204);
+    await w.pollOnce();
+    await h.reconciler.tick();
+    const [docker, second] = (await w.host()).offerings;
+    expect(docker!.own!.check).toMatchObject({ pass: true });
+    expect(second!.own!.check).toMatchObject({ pass: false, at: h.clock.now() });
+    expect(second!.own!.check!.at).toBeGreaterThan(docker!.own!.check!.at);
+    expect(docker!.own!.counts).toMatchObject({ records: { active: 2 }, github: { owned: 2, unrecognised: 0 }, host: { containers: 2, ok: true }, agree: true });
+    expect(second!.own!.counts).toMatchObject({ records: { active: 1 }, github: { owned: 1, unrecognised: 0 }, host: { containers: 1, ok: true }, agree: true });
+    expect([docker!.own!.cannotAsk, second!.own!.cannotAsk]).toEqual([false, false]);
+    // The host's own counts are still the sum.
+    expect((await w.host()).counts).toMatchObject({ records: { active: 3 }, host: { containers: 3 } });
+    // What runs the second kind cannot answer: its count on the host is not known, and it says that it could not be asked.
+    h.clock.advance(1000);
+    await w.pollOnce({ inventoryOk: false, unable: ["test-vm"], runners: w.of(LINUX_ARM64).map((runner) => ({ runnerId: runner.id, container: "running" })) });
+    await h.reconciler.tick();
+    const [listed, silent] = (await w.host()).offerings;
+    expect(listed!.own).toMatchObject({ cannotAsk: false, counts: { host: { containers: 2 }, agree: true } });
+    expect(silent!.own).toMatchObject({ cannotAsk: true, counts: { records: { active: 1 }, host: null, agree: null } });
+  });
+
+  test("a host with one kind adds nothing per kind: its last check and counts are the host's, as before", async () => {
+    const h = createHarness();
+    await selectRepo(h);
+    await pairHost(h, { standIn: standInOf("mac", 0), name: "one", deploymentLabel: "rm-one" });
+    const state = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+    expect(state.hosts[0]!.offerings).toHaveLength(1);
+    expect("own" in state.hosts[0]!.offerings[0]!).toBe(false);
+    expect(state.hosts[0]!.lastCheck).not.toBeNull();
+  });
+
   test("a list that answers for no kind withdraws nothing: a kind that is not said then has not been said to be gone", async () => {
     const w = await twoOfferings(2);
     const { h } = w;

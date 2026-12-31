@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { LINUX_ARM64, registerOfferingForTest } from "../shared/offerings";
 import { nativeFacts } from "../shared/verification.fixtures";
 import { getCapacity } from "../src/db/capacity";
-import { listSlotRunners } from "../src/db/runners";
+import { getRunner, listSlotRunners } from "../src/db/runners";
 import type { Snapshot } from "../shared/snapshot";
 import { capacityPath, createHarness, selectRepo, soleHost, type Harness } from "../tests/support";
 import { VERSION } from "../shared/version";
@@ -47,7 +47,11 @@ async function running(limit = 2, prepare: (fake: FakeMethod, mac: FakeMac) => v
   options.home?.(c.io.home);
   const polls: Array<Record<string, any>> = [];
   const checks: Array<Record<string, any>> = [];
-  const events: Array<{ runnerId: string; body: Record<string, any> }> = [];
+  /**
+   * What the worker told the server of its runners, by either way it has: a report of its own, or the journal a
+   * reconciliation carries (what is learnt while one is being told is kept and goes with it, never on its own).
+   */
+  const events: Array<{ runnerId: string; body: Record<string, any>; via: "report" | "reconcile" }> = [];
   const forward = c.io.fetch!;
   const net = { withholdEvents: false };
   c.io.fetch = (url, init) => {
@@ -56,7 +60,8 @@ async function running(limit = 2, prepare: (fake: FakeMethod, mac: FakeMac) => v
     if (path.endsWith("/checks")) checks.push(JSON.parse(String(init.body)));
     // Reports kept from the server, so that what the journal holds meanwhile can be read.
     if (path.endsWith("/events") && net.withholdEvents) return Promise.reject(new Error("no route to the server"));
-    if (path.endsWith("/events")) events.push({ runnerId: path.split("/").at(-2)!, body: JSON.parse(String(init.body)) });
+    if (path.endsWith("/events")) events.push({ runnerId: path.split("/").at(-2)!, body: JSON.parse(String(init.body)), via: "report" });
+    if (path.endsWith("/reconcile")) for (const entry of JSON.parse(String(init.body)).journal ?? []) events.push({ runnerId: entry.runnerId, body: entry.event, via: "reconcile" });
     return forward(url, init);
   };
   const done = main(["run"], c.io);
@@ -342,9 +347,40 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     await w.tick();
     h.github.completeJob(docker!.name);
     mac.exitRunner(0);
+    // By whichever way it is told: the silence is reconciled a few looks after it began, and a cleanup learnt while
+    // that is being told goes with it (the next test places it there).
     await until(() => w.events.some((event) => event.runnerId === docker!.id && event.body.type === "cleanup"));
     expect(w.events.find((event) => event.runnerId === docker!.id && event.body.type === "cleanup")!.body).toEqual({ type: "cleanup", containerRemoved: true });
     expect(w.c.output()).not.toContain("Cleanup incomplete");
+    await w.finish();
+  });
+
+  test("a runner that ends while the silent method's reconciliation is being told has its cleanup told with that reconciliation: said once, as removed", async () => {
+    const w = await running(2);
+    const { h, mac, fake } = w;
+    expect((await setCapacity(h, LINUX_ARM64, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.online(), mac.containers.size === 1));
+    await w.tick();
+    const [docker] = listSlotRunners(h.db, w.hostId(), LINUX_ARM64);
+    // The reconciliation that a method's lasting silence brings is held at its first step, by the test.
+    let release = () => {};
+    let held = false;
+    fake.sweeping = (cause) => (cause === "engine_stopped" ? new Promise<void>((resolve) => ((held = true), (release = resolve))) : undefined);
+    fake.listable = false;
+    await until(() => held);
+    // Inside it, the runner's job is done and its container ends. What is learnt now is kept, not sent on its own.
+    h.github.takeJob(docker!.name);
+    h.github.completeJob(docker!.name);
+    mac.exitRunner(0);
+    await until(() => w.c.output().includes("Cannot report cleanup yet."));
+    const mine = (entry: (typeof w.events)[number]) => entry.runnerId === docker!.id && entry.body.type === "cleanup";
+    expect(w.events.filter(mine)).toEqual([]);
+    release();
+    await until(() => w.events.some(mine));
+    // It went with the reconciliation's own account, once, and the server has the runner as cleaned up.
+    expect(w.events.filter(mine).map((entry) => [entry.via, entry.body])).toEqual([["reconcile", { type: "cleanup", containerRemoved: true }]]);
+    expect(w.c.output()).not.toContain("Cleanup incomplete");
+    await until(() => getRunner(h.db, docker!.id)?.containerRemoved === true);
     await w.finish();
   });
 
