@@ -625,7 +625,7 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
    * disk is deleted only after it was seen NOT running on two listings a pause apart; where that cannot be seen,
    * nothing is deleted and the caller is told.
    */
-  async function removeGuest(name: string): Promise<{ removed: boolean; detail?: string }> {
+  async function removeGuestNow(name: string): Promise<{ removed: boolean; detail?: string }> {
     const read = await readConfig();
     if (read.state !== "set") return { removed: false, detail: "what `running-man-worker macos enable` recorded cannot be read, so Tart cannot be asked" };
     const { config } = read;
@@ -643,6 +643,22 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
     quiet.delete(name);
     if (context.home !== undefined) await rm(guestLogPath(context.home, name), { force: true }).catch(() => {});
     return { removed: true };
+  }
+
+  /** The removals under way in this process, by guest name: each ends with the last one asked for of that guest. */
+  const removals = new Map<string, Promise<unknown>>();
+  /**
+   * `removeGuestNow`, one at a time for a guest. A removal asked for while another of the same guest is under way
+   * — the server's stop or retirement, and the runner's own end that it brings about — begins when that one has
+   * ended, and looks for itself. Two at once would each see the other's work between their two listings, stopped
+   * and then gone, which reads as "cannot tell": a guest that is gone would be reported as one not removed.
+   */
+  function removeGuest(name: string): Promise<{ removed: boolean; detail?: string }> {
+    const mine = (removals.get(name) ?? Promise.resolve()).then(() => removeGuestNow(name));
+    const settled = mine.catch(() => {});
+    removals.set(name, settled);
+    void settled.then(() => removals.get(name) === settled && removals.delete(name));
+    return mine;
   }
 
   const ownEntry = async (name: string): Promise<LedgerEntry | null | undefined> => {
