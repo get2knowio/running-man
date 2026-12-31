@@ -1,0 +1,220 @@
+{
+  "offering": "macos/arm64/tart-vm",
+  "ceiling": 2,
+  "keys": [
+    "hold",
+    "hold_detail",
+    "sep.how",
+    "sep.control",
+    "sep.host",
+    "sep.own",
+    "sep.v6",
+    "sep.udp53",
+    "dns",
+    "github",
+    "tart",
+    "image",
+    "image_memory_mb",
+    "guests_running",
+    "disk_free_gb",
+    "disk_needed_gb",
+    "memory",
+    "guest.version",
+    "guest.runner_version",
+    "probed_at",
+    "sep.observed",
+    "guest.name",
+    "guest.product",
+    "guest.uname_s",
+    "guest.uname_m",
+    "guest.arm64",
+    "guest.translated",
+    "guest.vmm",
+    "guest.hw",
+    "host.hw",
+    "guest.shares",
+    "guest.runner_magic"
+  ],
+  "reportKeys": [
+    "hold",
+    "hold_detail",
+    "sep.how",
+    "sep.control",
+    "sep.host",
+    "sep.own",
+    "sep.v6",
+    "sep.udp53",
+    "dns",
+    "github",
+    "tart",
+    "image",
+    "image_memory_mb",
+    "guests_running",
+    "disk_free_gb",
+    "disk_needed_gb",
+    "memory",
+    "guest.version",
+    "guest.runner_version",
+    "probed_at",
+    "sep.observed"
+  ],
+  "holds": {
+    "disk_low": {
+      "sentence": "The Mac has less free disk than the guests allowed here need (20 GB for each).",
+      "fix": "Free disk space on the Mac (`df -h ~/.tart` shows it). It is looked at again within a few minutes by itself."
+    },
+    "github_unreachable": {
+      "sentence": "A test guest resolved github.com and could not reach it.",
+      "fix": "Check the Mac's own connection to GitHub; on the Mac: `running-man-worker macos status --probe`. It is looked at again within a few minutes by itself."
+    },
+    "guest_dns_unavailable": {
+      "sentence": "A test guest could not resolve github.com: with the Mac blocked, a guest needs a public DNS server set in the image.",
+      "fix": "Start the image once by hand, set its DNS servers (`networksetup -setdnsservers <service> <servers>`), shut it down, then on the Mac: `running-man-worker macos enable` to pin it as it is now."
+    },
+    "guest_host_share": {
+      "sentence": "A folder of the Mac is shared into the guest.",
+      "fix": "Nothing of the Mac may be given to a guest. Remove the share from the image's settings; Running Man starts a guest with none."
+    },
+    "guest_is_host": {
+      "sentence": "What answered as the guest has the hardware identity of the Mac itself, or none.",
+      "fix": "Nothing is started in the owner's own session. On the Mac: `running-man-worker macos status --probe`; report what it shows."
+    },
+    "guest_not_arm64": {
+      "sentence": "The guest does not report an ARM64 machine.",
+      "fix": "Use an Apple Silicon macOS image: an Intel or translated guest is never substituted."
+    },
+    "guest_not_macos": {
+      "sentence": "The guest does not report macOS on a Darwin kernel.",
+      "fix": "Use a macOS image; on the Mac: `running-man-worker macos enable` after replacing it."
+    },
+    "guest_not_measured": {
+      "sentence": "What a guest is was not measured from inside it, so nothing is registered for it.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` says which measurement is missing."
+    },
+    "guest_not_vm": {
+      "sentence": "What answered as the guest does not report that it runs in a virtual machine.",
+      "fix": "Nothing is started outside a guest. On the Mac: `running-man-worker macos status --probe`; report what it shows."
+    },
+    "guest_start_failed": {
+      "sentence": "A guest could not be cloned or started on this Mac.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` says what Tart answered. Somebody must be logged in there with the login keychain unlocked."
+    },
+    "guest_translated": {
+      "sentence": "The measurement inside the guest ran as a translated process.",
+      "fix": "Use an image whose programs are native ARM64."
+    },
+    "guest_unreachable": {
+      "sentence": "A guest was started and did not answer within 90 seconds.",
+      "fix": "The image may lack Tart's guest agent, or the Mac is too busy; on the Mac: `running-man-worker macos status --probe`."
+    },
+    "host_block_not_measured": {
+      "sentence": "It has not been measured that a guest cannot reach this Mac: the test did not get as far as proving anything. Not measured is not the same as safe, so no guest is started.",
+      "fix": "On the Mac: `running-man-worker macos status --probe` makes a test now and says which step did not succeed. The running worker makes its own test again within a few minutes by itself, and a guest is started only on that one."
+    },
+    "host_reachable_from_guest": {
+      "sentence": "Something sent from inside a test guest reached this Mac, although the Mac is blocked for guests.",
+      "fix": "Do not use this kind on this Mac until that is understood: `running-man-worker macos status --probe` there says what arrived. Check that Softnet is current and its set-up complete."
+    },
+    "image_changed": {
+      "sentence": "The local image is not the one that was pinned when macOS guests were turned on: its digest differs.",
+      "fix": "If you replaced or changed it on purpose, pin it as it is now, on the Mac: `running-man-worker macos enable`. If you did not, look at what changed it before you do."
+    },
+    "image_missing": {
+      "sentence": "The local image that guests are cloned from is not on this Mac.",
+      "fix": "Prepare it as docs/macos-jobs.md says (`tart clone <the pinned reference> running-man-macos`, then set a DNS server in it), then on the Mac: `running-man-worker macos enable`."
+    },
+    "label_collision": {
+      "sentence": "A host carries a label that is kept for a kind of runner. Its ordinary runners are registered with that label, so a job asking for a macOS guest by it could be given a Linux container. No macOS guest is started on any host while one does.",
+      "fix": "On the dashboard, drain the host named below, then edit it: take the label out of its extra labels, or give the host another label of its own. `macOS`, `tart-vm` and the other labels Running Man or GitHub give a meaning to are kept."
+    },
+    "licence_not_acknowledged": {
+      "sentence": "macOS guests are turned on for this Mac, but it was not acknowledged there that they are for the owner's own development and testing only.",
+      "fix": "On the Mac, after reading what it shows: `running-man-worker macos enable --acknowledge-own-use`."
+    },
+    "limit_zero": {
+      "sentence": "This Mac allows no macOS guest yet: the maximum of this kind is 0 until its owner sets one.",
+      "fix": "On the Mac: `running-man-worker limit --offering macos/arm64/tart-vm 1` (2 at most)."
+    },
+    "memory_insufficient": {
+      "sentence": "The Mac has not the memory for a guest beside what the container engine may take and the reserve kept for its owner.",
+      "fix": "Lower the container engine's memory limit, or bound each Linux runner (`running-man-worker resources --memory <size>`); `running-man-worker macos status` on the Mac shows the sum."
+    },
+    "runner_binary_missing": {
+      "sentence": "The Actions runner program was not found in the guest (`~/actions-runner/bin/Runner.Listener`).",
+      "fix": "Use the base image, which carries it, or install the runner in your image; then on the Mac: `running-man-worker macos enable`."
+    },
+    "runner_binary_not_arm64": {
+      "sentence": "The Actions runner program in the guest is not a thin ARM64 program: it would register as another architecture.",
+      "fix": "Install the osx-arm64 runner in the image; then on the Mac: `running-man-worker macos enable`."
+    },
+    "softnet_missing": {
+      "sentence": "Softnet, the tool that keeps a guest away from the Mac's own network, does not answer in the directory recorded for this Mac. No guest is started without it.",
+      "fix": "Install it yourself, as Softnet's own README says; the root rights it needs are yours to give, and docs/macos-jobs.md says what that grants. Then on the Mac: `running-man-worker macos enable`. Running Man does not install it."
+    },
+    "tart_missing": {
+      "sentence": "Tart does not answer at the path recorded for this Mac.",
+      "fix": "Install or repair Tart yourself, as Tart's own documentation says (https://tart.run), then on the Mac: `running-man-worker macos enable`, which records where it is. Running Man does not install it."
+    },
+    "test_pending": {
+      "sentence": "Nothing is wrong: the test that a guest cannot reach this Mac is due, and a test guest is never started beside a guest that holds a runner. No new guest is started until the test has been made.",
+      "fix": "Nothing to do. Guests without a job are retired, running jobs finish first, then the worker makes the test at its next check and this kind opens again by itself."
+    }
+  },
+  "notes": {
+    "no_measurements": "The Mac has sent no measurements of this kind yet.",
+    "config_unreadable": "What `running-man-worker macos enable` recorded on the Mac cannot be read. The worker's log on the Mac says which file.",
+    "tart_no_answer": "`tart --version` did not answer with a version at the recorded path.",
+    "softnet_not_runnable": "There is no runnable softnet in the directory recorded for it.",
+    "image_not_listed": "The image is not in `tart list`.",
+    "image_unreadable": "`tart get` could not read the image's settings, or said something this release does not know.",
+    "image_not_macos": "`tart get` does not say the image is a macOS image.",
+    "image_files_unreadable": "The image's files could not be read to compare it with the one that was pinned.",
+    "image_fingerprint_differs": "The image's fingerprint is not the one that was pinned.",
+    "disk_unmeasured": "The Mac's free disk could not be measured.",
+    "memory_unmeasured": "The Mac's memory could not be measured.",
+    "listing_unreadable": "`tart list` did not answer, or answered in a shape this release does not know.",
+    "clone_failed": "`tart clone` of a test guest failed. The worker's log on the Mac has what Tart said.",
+    "start_failed": "`tart run` of a test guest could not be started, or ended at once. The worker's log on the Mac has what Tart said.",
+    "no_answer": "A test guest was started and did not answer in time.",
+    "stopped": "The test was stopped before it was complete.",
+    "cannot_listen": "The worker could not listen on this Mac for the test.",
+    "listener_not_able": "The worker's listener could not have received a word during the whole test (it was closed, or had to turn a connection away), so a word that did not arrive proves nothing.",
+    "listener_deaf": "A word the worker sent to its own listener on this Mac did not arrive, so the listener proves nothing.",
+    "script_incomplete": "The test in the guest did not run to its end, or its answer could not be read.",
+    "not_sent": "With the Mac blocked, the test in the guest did not run to its end, had nothing to send with, or did not try the Mac's address, so nothing was proved.",
+    "not_live": "With the Mac blocked, the test guest's own network was not shown to work (github.com did not answer from it), so a word that did not arrive proves nothing.",
+    "gateway_not_ours": "The address the test guest has for its gateway is not an address of this Mac, so the worker could not listen where the word would arrive.",
+    "softnet_unreadable": "The softnet program could not be read, so it cannot be told which one a test was made with.",
+    "guests_present": "A guest of this Mac holds a runner now, so no test guest is started. Guests without a job are retired, and running jobs finish first.",
+    "test_under_way": "A test is being made now.",
+    "test_due": "The test is made at the Mac's next check, within a few minutes.",
+    "name_taken": "A virtual machine with the name the worker would give its guest is already on this Mac and is not the worker's. It was not touched, and no guest was made.",
+    "tool_timeout": "Tart did not answer within the time the worker gives it.",
+    "control_before_missing": "Before the test, a word sent from the test guest WITHOUT the block did not arrive: a test that cannot get through when it should proves nothing when it does not.",
+    "control_after_missing": "After the test, a word sent from the test guest WITHOUT the block did not arrive any more: the test could not be shown to have been able to see an arrival.",
+    "arrived_blocked": "A word sent from a test guest arrived at the worker although the Mac was blocked for it.",
+    "arrived_blocked_own": "A word sent from a test guest to one of the Mac's own addresses on its network arrived at the worker although the Mac was blocked for it.",
+    "arrived_blocked_v6": "A word sent from a test guest over IPv6 arrived at the worker although the Mac was blocked for it.",
+    "answered_blocked_udp53": "A question sent from a test guest over UDP to port 53 of its gateway address was answered although the Mac was blocked for it.",
+    "proved": "One TCP connection over IPv4 to the Mac at the guest's gateway address: the control arrived without the block, before and after; with the Mac blocked, after the guest's network was shown to work, the word did not.",
+    "probe_too_old": "The last test is too old to start a job on, and a new one could not be made yet.",
+    "no_probe_yet": "No test has been made since the worker started.",
+    "no_room_for_probe": "No test guest could be made now: the Mac is running as many virtual machines as it can."
+  },
+  "given": {
+    "enabled": "the owner turned macOS guests on and acknowledged what the guests are for; the image is the one that was pinned; the owner allows 2 guests",
+    "tested": "the worker made its test with a test guest since it started",
+    "not-acknowledged": "the owner has not acknowledged what the guests are for",
+    "limit:0": "the owner allows 0 macOS guests",
+    "tart-gone": "the recorded tart program does not answer",
+    "softnet-gone": "the recorded softnet program is not there",
+    "image-gone": "the recorded image is not in `tart list`",
+    "image-changed": "the image's files are not the ones that were pinned",
+    "disk-low": "the Mac has less free disk than one guest needs",
+    "memory-low": "the Mac's memory does not hold a guest beside what is reserved",
+    "mac-reached": "a word sent from the test guest to the Mac arrives although the Mac is blocked",
+    "control-lost": "no word sent from the test guest arrives even without the block",
+    "dns-fails": "names do not resolve in the test guest",
+    "github-unreachable": "github.com does not answer from the test guest"
+  }
+}

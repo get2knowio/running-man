@@ -118,6 +118,19 @@ The worker's test tries one TCP connection over IPv4 to the gateway address, the
 | T-88 | With one macOS job running for 70 minutes (a `sleep 4200` step) and "keep ready" at 2 | from about 45 minutes the card says "Waiting for a test"; the idle guest is retired, no new one starts; the long job is not disturbed and finishes; then the test is made and two guests are kept ready again | **LIVE VALIDATION PENDING** | screenshots |
 | T-89 | A machine of yours with a name of the worker's shape: `tart clone running-man-macos running-man-probe-zz` and `tart run` it; then `running-man-worker macos status --probe`; a macOS job | your machine is never stopped or deleted (it is not in the worker's record) and counts toward the two; the test and the job use other names | **LIVE VALIDATION PENDING** | — |
 
+## 9. Added on 2026-12-31: the image commands, the two proof workflows, and a command beside the worker
+
+Built and tested against the stand-in only. Record what is seen; do not change a setting of the Mac to make a row pass.
+
+| Id | Do | Expect | Status | Evidence file |
+| --- | --- | --- | --- | --- |
+| T-90 | `running-man-worker macos image`; then start the image once by hand and shut it down; `running-man-worker macos image` again | first: the name and one fingerprint twice, "(the same)", exit 0. After: two different fingerprints, "Held", exit 3. Nothing in `macos.json` changed either time | **LIVE VALIDATION PENDING** | — |
+| T-91 | Prepare a second local image under another name. With no macOS job running: `running-man-worker check --macos-image <that name>` | three starts of a test guest cloned from THAT image (`tart list` while it runs); every gate reads true or the hold is named; `macos.json` is byte for byte as before; no test guest is left | **LIVE VALIDATION PENDING** | — |
+| T-92 | `running-man-worker macos image <that name>` while a macOS job runs, then again when none does. Do not restart the worker. Dispatch a macOS job | refused while the guest exists, nothing changed. Then recorded; the card reads held ("not measured") until the worker's own test passed, within minutes; the job's guest is cloned from the new image (`tart list`, and the macOS version on the card if the images differ) | **LIVE VALIDATION PENDING** | — |
+| T-93 | Add `docs/proof-workflow/running-man-macos.yml` to the repository and run it | green; the first step's lines as the guide says; every `sysctl` named there exists in the guest and has the value asserted | **LIVE VALIDATION PENDING** | — |
+| T-94 | Check from outside a guest that the Mac's port and the other device's port answer. Run `docs/proof-workflow/running-man-macos-isolation.yml` with those addresses (do not save them in the evidence) | `control: github.com:443 connected`, three `not reached:` lines, green. Whether `nc -z -G 5 -w 5` behaves in the guest as the workflow assumes (exit 0 only on a connection). If a line reads `REACHED:`: set the kind to 0, record it, stop | **LIVE VALIDATION PENDING** | — |
+| T-95 | While the worker removes a guest after a job (watch `tart list`), type `tart stop` and `tart delete` of that same guest yourself; and separately `running-man-worker macos disable` at the moment a job is dispatched | the runner ends as removed on the dashboard, not as "could not be removed"; after `disable`, no guest appears in `tart list`, or the one that was already recorded finishes and the command says it is still recorded | **LIVE VALIDATION PENDING** | — |
+
 ## Not in this list
 
 Putting the Mac to sleep (the owner does not want that — not applicable by the owner's choice, 2026-12-31; T-83 only records what is seen if it ever sleeps by itself). Xcode. What a guest can reach on the rest of the network (not measured by the worker; T-72 and T-73 look at two addresses of the Mac only). The licences of what the base image contains (A-03, second half: the owner's to answer, still open).
