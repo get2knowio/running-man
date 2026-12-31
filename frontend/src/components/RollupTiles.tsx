@@ -11,7 +11,6 @@ import { heartbeatLine } from './heartbeatText'
 import { count } from './landscapeText'
 import { formatMinutes, formatMoney } from './money'
 import RecoveryCard from './RecoveryCard'
-import { useNarrow } from './useNarrow'
 
 /** The month's spend figures, read once and again when the snapshot's total moves. Asks GitHub nothing. */
 function useSpend(api: CloudApi, stamp: string): SpendView | null {
@@ -30,7 +29,6 @@ function useSpend(api: CloudApi, stamp: string): SpendView | null {
  */
 export default function RollupTiles({ api = cloudApi }: { api?: CloudApi }) {
   const { snapshot } = useAppState()
-  const narrow = useNarrow()
   const cloud = snapshot?.cloud
   const spend = useSpend(api, JSON.stringify([cloud?.spend.totalMicros, cloud?.spend.period, cloud?.spend.readAt]))
   if (!snapshot || !cloud) return null
@@ -45,11 +43,9 @@ export default function RollupTiles({ api = cloudApi }: { api?: CloudApi }) {
   const cloudMinutes = destinations.reduce((sum, destination) => sum + (destination.figure.minutes ?? 0), 0)
   const own = spend?.ownRunners ?? null
   const used = total.totalMicros !== null && total.budgetMicros ? Math.min(100, Math.round((total.totalMicros / total.budgetMicros) * 100)) : null
-  // What wants a decision is shown opened; a quiet switch stays one line. Waiting jobs are said in the strip and on
-  // their repositories, so they open nothing here. On a phone only what cannot wait opens the cards, and the line
-  // says how many warnings are inside.
-  const urgent = cloud.state.kind !== 'own' || heartbeat?.status === 'stopped' || snapshot.lastRevocation !== null
-  const open = urgent || (!narrow && cloud.warnings.length > 0)
+  // Only what cannot wait opens the cards, at every width; a warning alone is counted on their line. Waiting jobs are
+  // said in the strip and on their repositories, so they open nothing here.
+  const open = cloud.state.kind !== 'own' || heartbeat?.status === 'stopped' || snapshot.lastRevocation !== null
 
   return (
     <section className="stack" aria-labelledby="cloud-tiles">

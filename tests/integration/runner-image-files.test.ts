@@ -39,12 +39,32 @@ describe("runner-image/Dockerfile", () => {
   });
 
   test("installs a short list, without recommended packages, and leaves no package lists behind", () => {
-    expect(installed).toEqual(["python3-venv", "zstd", "build-essential", "xz-utils"]);
+    expect(installed).toEqual(["python3-venv", "zstd", "build-essential", "xz-utils", "zip", "wget", "rsync", "file"]);
+    // Node.js stays out, by the owner's decision: a workflow brings its own (`actions/setup-node`).
+    expect(installed.filter((name) => /node|npm/.test(name))).toEqual([]);
     const run = instructions.find((line) => line.startsWith("RUN "))!;
     expect(run).toContain("apt-get update");
     expect(run).toContain("rm -rf /var/lib/apt/lists/*");
     // Each package is there for a reason that is written beside it.
     for (const name of installed) expect([name, new RegExp(`^#\\s+${name}\\s+\\S`, "m").test(dockerfile)]).toEqual([name, true]);
+  });
+
+  test("writes down every package it holds, with its version, in the same step that installs them: nothing is added after the list", () => {
+    const run = instructions.find((line) => line.startsWith("RUN "))!;
+    expect(run).toContain("dpkg-query -W -f='${Package}\\t${Version}\\t${Architecture}\\n' > /usr/share/running-man/packages.tsv");
+    expect(run.indexOf("apt-get install")).toBeLessThan(run.indexOf("dpkg-query"));
+    expect(run.trimEnd().endsWith("> /usr/share/running-man/packages.tsv")).toBe(true);
+    // No package is pinned to a version: each build takes the archive's, and says which it took.
+    expect(run).not.toMatch(/[a-z0-9]=[0-9]|snapshot\.ubuntu\.com/);
+  });
+
+  test("the base is named in the form Dependabot rewrites, and Dependabot is told to look at it each week", () => {
+    const config = read(".github/dependabot.yml");
+    expect(config).toMatch(/^version: 2$/m);
+    expect(config).toMatch(/- package-ecosystem: docker\n\s+directory: \/runner-image\n\s+schedule:\n\s+interval: weekly/);
+    // One ecosystem, one directory: nothing else in the repository is changed by it.
+    expect(config.match(/package-ecosystem:/g)).toHaveLength(1);
+    expect(dockerfile).toContain(".github/dependabot.yml");
   });
 });
 
@@ -57,6 +77,20 @@ describe("runner-image/test.sh", () => {
   });
 
   test("checks what was asked for and what the worker relies on", () => {
+    for (const needed of [
+      // The four small tools: a round trip, a copy, a named type; `wget` only starts, because there is no network.
+      "zip -q ../a.zip f && cd ../out && unzip -q ../a.zip",
+      "wget --version",
+      "rsync -a /tmp/r/from/ /tmp/r/to/",
+      'file -b /home/runner/bin/Runner.Listener | grep -q "^ELF "',
+      // The list the build wrote is compared with what is installed in the image that is run.
+      'cmp -s - "$l"',
+      "/usr/share/running-man/packages.tsv",
+    ]) {
+      expect([needed, script.includes(needed)]).toEqual([needed, true]);
+    }
+    // No check needs a network: the image is run with none.
+    expect(script).not.toMatch(/wget (-\S+ )*https?:|curl (-\S+ )*https?:/);
     for (const needed of ["python3 -m venv /tmp/v && /tmp/v/bin/pip --version", "zstd --version", "/home/runner/run.sh", "/home/runner/bin/Runner.Listener", 'id -u)" = 1001', "chmod go-w /home/runner"]) {
       expect([needed, script.includes(needed)]).toEqual([needed, true]);
     }
@@ -133,6 +167,13 @@ describe("docs/runner-image.md", () => {
       "It is **not** a copy of a GitHub-hosted runner's image",
       "There is no `latest` tag.",
       "gh attestation verify oci://ghcr.io/get2knowio/running-man-runner:<version>",
+      // Which packages, at which versions: in the image, and how to read it.
+      "docker run --rm --entrypoint cat ghcr.io/get2knowio/running-man-runner:<version> /usr/share/running-man/packages.tsv",
+      "not reproducible",
+      // What stays out, and the rule for what comes in.
+      "Node.js is left out on purpose",
+      // How an operator learns that GitHub no longer takes the runner inside.
+      "actions/runners/deprecations/",
     ]) {
       expect([needed, page.includes(needed)]).toEqual([needed, true]);
     }

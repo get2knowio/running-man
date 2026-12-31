@@ -123,6 +123,20 @@ describe("the documents say how a workflow asks for a host, and who chooses (FR-
   });
 });
 
+describe("a minimum of runners for one repository of a runner group", () => {
+  test("is said not to be possible in the group's settings and in the guide, in the same sentence", () => {
+    const page = read("frontend/src/components/TargetList.tsx");
+    const sentence = /export const NO_MINIMUM_IN_GROUP = '([^']+)'/.exec(page)?.[1] ?? "";
+    expect(sentence).toBe("A minimum for one repository of a runner group is not possible: GitHub gives a runner of the group to a job of any of its repositories.");
+    // Shown beside the minimum of an organization's row, and only there.
+    expect(page).toContain("{organization && ` ${NO_MINIMUM_IN_GROUP}`}");
+    const guide = read("docs/several-repositories.md");
+    expect(guide).toContain(sentence);
+    // The guide does not offer a way out that the product does not have.
+    expect(guide).toMatch(/cannot be taken out of its group to be\s+served on its own/);
+  });
+});
+
 describe("engine runners in the documents (013, increment B)", () => {
   const guide = read("docs/engine-runners.md");
   const text = flat(guide);
