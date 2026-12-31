@@ -59,6 +59,18 @@ check "cc compiles, links and runs a C program; make is there" \
   'cd /tmp && printf "#include <stdio.h>\nint main(void){puts(\"built\");return 0;}\n" > t.c && cc -o t t.c && ./t && make --version >/dev/null && c++ --version >/dev/null'
 check "tar reads an xz archive" \
   'cd /tmp && echo x > f && tar -cJf a.tar.xz f && rm f && tar -xJf a.tar.xz && cat f >/dev/null && xz --version | head -n 1'
+check "zip packs an archive that unzip reads back" \
+  'mkdir -p /tmp/z/in /tmp/z/out && echo packed > /tmp/z/in/f && cd /tmp/z/in && zip -q ../a.zip f && cd ../out && unzip -q ../a.zip && [ "$(cat f)" = packed ] && zip -v | head -n 2 | tail -n 1'
+# No network here: that the program is there and starts is what can be checked.
+check "wget" \
+  'wget --version | head -n 1'
+check "rsync copies a directory" \
+  'mkdir -p /tmp/r/from/sub && echo copied > /tmp/r/from/sub/f && rsync -a /tmp/r/from/ /tmp/r/to/ && [ "$(cat /tmp/r/to/sub/f)" = copied ] && rsync --version | head -n 1'
+check "file names what a file is" \
+  'file -b /home/runner/bin/Runner.Listener | grep -q "^ELF " && file -b /home/runner/run.sh | grep -qi "shell script" && file --version | head -n 1'
+# What the build wrote down is what is installed: the list is of this image, and nothing was added after it.
+check "the package list is in the image, and says what is installed" \
+  'l=/usr/share/running-man/packages.tsv; [ -s "$l" ] && dpkg-query -W -f="\${Package}\t\${Version}\t\${Architecture}\n" | cmp -s - "$l" && for p in python3-venv zstd build-essential xz-utils zip wget rsync file; do grep -q "^$p	" "$l" || exit 1; done; echo "$(wc -l < "$l") packages"'
 check "git, curl, jq and unzip are still there" \
   'git --version >/dev/null && curl --version >/dev/null && jq --version >/dev/null && unzip -v >/dev/null && echo yes'
 

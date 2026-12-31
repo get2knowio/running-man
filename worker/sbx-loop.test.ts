@@ -254,14 +254,16 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     expect(JSON.stringify(w.events)).not.toContain(secret);
     expect(w.bodies.filter((body) => body.includes(secret))).toEqual([]);
     expect(w.c.output()).not.toContain(secret);
-    expect(existsSync(journalPath(w.c.io.home)) ? readFileSync(journalPath(w.c.io.home), "utf8") : "").not.toContain(secret);
-    for (const file of readdirSync(join(w.c.io.home, ".config", "running-man"))) {
-      const path = join(w.c.io.home, ".config", "running-man", file);
-      if (!readdirSync(join(path, ".."), { withFileTypes: true }).find((entry) => entry.name === file)!.isFile()) continue;
-      expect(readFileSync(path, "utf8")).not.toContain(secret);
-    }
     expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toContain(secret);
+    // What the worker keeps on disk is read once it has stopped. While it runs it replaces its files by writing
+    // a new one beside the old and renaming it, so a file listed one moment is gone the next: read then, a
+    // listing and a second look at it disagreed (the name was no longer there), and the test failed on that
+    // and not on anything it is about.
     await w.finish();
+    expect(existsSync(journalPath(w.c.io.home)) ? readFileSync(journalPath(w.c.io.home), "utf8") : "").not.toContain(secret);
+    const kept = readdirSync(join(w.c.io.home, ".config", "running-man"), { withFileTypes: true }).filter((entry) => entry.isFile());
+    expect(kept.length).toBeGreaterThan(0);
+    for (const entry of kept) expect(readFileSync(join(w.c.io.home, ".config", "running-man", entry.name), "utf8")).not.toContain(secret);
   });
 
   test("a job across a restart of the worker: its sandbox is found by name, kept, and ended and removed when the job is over", async () => {

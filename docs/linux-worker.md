@@ -448,6 +448,40 @@ CPU, has no AVX2: use the [baseline build](#1-get-the-worker).
 **The service says the machine is not paired.** It was paired as another user:
 [pair as the user the worker runs as](#3-pair).
 
+**`The service gave up` in `status` or `service status`.** On a managed host the
+worker's program could not be started, again and again: `systemd` started it
+every 5 seconds, and after 20 starts within 10 minutes it stops trying
+(`start-limit-hit`), so that a program that cannot start is not started for ever.
+While it is still trying, the same two commands say `The service keeps failing`
+with how often it was started again. In both cases:
+
+1. `sudo running-man-worker service logs` shows what each start said. The usual
+   causes are a program that was damaged or removed under `/opt/running-man`, a
+   disk that is full, and a CPU without AVX2 (`Illegal instruction`, above).
+2. Put that right. If it is the program, run the setup command again: it repairs
+   what is missing and keeps the pairing.
+3. `sudo running-man-worker service start`. It clears the failed state first; a
+   plain `systemctl start` is refused with "Start request repeated too quickly"
+   until `sudo systemctl reset-failed running-man-worker` was run.
+
+A host whose service gave up is shown on the dashboard as a host that lost
+contact; nothing on the server has to be changed for it to come back. A unit
+installed by 0.12.0 or earlier has no such bound, and keeps starting the program
+every 5 seconds: `sudo running-man-worker service install` (or the setup
+command) writes the new unit, and restarts the service once to use it, so do it
+while the host holds no job.
+
+**The worker under the service does not find `docker`, and in your shell it
+does.** The managed unit names the `PATH` the service has:
+`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and after them
+the directory in which `docker` was found when the service was installed, where
+that is none of these (`/snap/bin`, say). Your shell may have more. See what the
+unit has with `systemctl show running-man-worker -p Environment`. If `docker`
+was installed or moved after the setup, run `sudo running-man-worker service
+install` from a shell that finds it: the unit is written again with that
+directory. (Under `sudo` the `PATH` is the one `sudo` is configured to give,
+`secure_path`; a directory that is not in it is not found there either.)
+
 ## Commands
 
 | Command | Does |

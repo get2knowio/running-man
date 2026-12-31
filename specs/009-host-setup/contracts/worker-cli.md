@@ -79,7 +79,7 @@ A test starts every new command against a recording command runner and asserts t
 | `/opt/running-man/install.json` | `running-man`, `0644` | layout version; the account and whether setup created it; the unit's path; when and by which version. Never a release base: that is only ever the environment of a command (`RUNNING_MAN_RELEASE_BASE`), and is said when used |
 | `/var/lib/running-man/` | `running-man`, `0700` | the account's home |
 | `/var/lib/running-man/.config/running-man/` | `running-man`, `0700` | `worker.json` (`0600`, the credential), `limits.json`, `resources.json`, the journal, `run.lock`, `update.json`, `pulled-images.json`, `remote-settings.json` |
-| `/etc/systemd/system/running-man-worker.service` | `root`, `0644` | the unit (research R6 has its text) |
+| `/etc/systemd/system/running-man-worker.service` | `root`, `0644` | the unit (research R6 has its text). As built after 0.12.0: it bounds its starts (20 within 10 minutes, then `start-limit-hit`) and names its `PATH`. `status` and `service status` add two lines when `systemctl show` says the service gave up, keeps failing or ended with an error: what happened, and where the reason is and what to run. `service start` clears a failed state before it starts |
 | `/usr/local/bin/running-man-worker` | link | to `/opt/running-man/current/running-man-worker` |
 
 ### macOS, managed
