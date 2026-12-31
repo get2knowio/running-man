@@ -33,26 +33,65 @@ Added:
 | `zstd` | The cache actions compress with `zstd` when the runner has it. Without it, a cache saved by a runner that has it is not found. |
 | `build-essential` | A C and C++ compiler, `make` and the C library's headers. A Python package that has no prebuilt wheel for the job's Python is built from source when it is installed, and without a compiler that stops with "No such file or directory: 'cc'". |
 | `xz-utils` | `tar -xJf` fails without it. |
+| `zip` | The base has `unzip` and not `zip`: a step that packs an archive fails with "zip: command not found". |
+| `wget` | Scripts that download with `wget` and not `curl` stop with "wget: not found". |
+| `rsync` | Copy and deploy steps call it, and several actions shell out to it. |
+| `file` | Build and packaging scripts call it to tell what an artefact is. |
+
+**The rule.** The first four are each there for a failure that was seen. The
+last four (`zip`, `wget`, `rsync`, `file`) were added together before one was,
+by the owner's decision: they are small, a step reaches for them without saying
+so, and a hardened job cannot install them. Anything further comes in the first
+way: when a job is seen to fail for want of it. Until then, build on top of the
+image ([adding to it](#adding-to-it)).
 
 Nothing else is added, and nothing is removed. The home directory, the user,
 the working directory and the environment are the base image's. Each release
 runs both builds, linux/amd64 and linux/arm64, the way a hardened runner is
 run (no capabilities, no new privileges, no network) before it publishes them:
 a virtual environment is made and has `pip`, `zstd` answers, a C program is
-compiled and run, an xz archive is read, the runner program
+compiled and run, an xz archive is read, a zip archive is packed and read
+back, `wget` starts, a directory is copied with `rsync`, `file` names the
+runner program, the package list is what is installed, the runner program
 is built for the machine it runs on, and `/home/runner/run.sh` is there
 ([`runner-image/test.sh`](../runner-image/test.sh)).
 
-The four packages add about 425 MB to the image on disk (1.81 GB becomes
+The first four packages add about 425 MB to the image on disk (1.81 GB becomes
 2.24 GB) and about 110 MB to what is downloaded (451 MB becomes about 561 MB),
 measured for linux/amd64. The compiler is most of it: about 368 MB on disk and
-97 MB downloaded.
+97 MB downloaded. `zip`, `wget`, `rsync` and `file` were added after that
+measurement and the image has not been measured again with them: the sizes on
+this page are without them.
+
+### Which packages, at which versions
+
+The base is named by digest, but the packages are installed from Ubuntu's
+archive as it is on the day of the build, so that each build takes the
+security fixes that are out. That makes a build **not reproducible**: the same
+Dockerfile built on another day can hold other versions. Packages are not
+pinned to a dated snapshot, by the owner's decision; instead each build writes
+down what it installed. Every package of the image — the base's and the added
+ones — is listed with its version and architecture, one per line, in a file in
+the image itself:
+
+```sh
+docker run --rm --entrypoint cat ghcr.io/get2knowio/running-man-runner:<version> /usr/share/running-man/packages.tsv
+```
+
+The list is written by the same build step that installs the packages, each
+platform has its own, and the release's test compares it with what
+`dpkg-query` says in the running image before anything is pushed. It is
+published with the image, at the digest the release attests; it is not a
+separate file of the release. To compare two releases, read both and `diff`
+them.
 
 ## What is not in it
 
 It is **not** a copy of a GitHub-hosted runner's image, which holds many
 toolchains and is tens of gigabytes. Looked for in this image and not found:
-`pip` outside a virtual environment, `zip`, `wget`, `rsync`, `file`, Node.js. Language toolchains are meant to come from
+`pip` outside a virtual environment, Node.js. Node.js is left out on purpose,
+by the owner's decision: a workflow brings its own with `actions/setup-node`,
+at the version it wants. Language toolchains are meant to come from
 the `setup-*` actions, which install into the tool cache as the `runner` user
 and need no root. System packages that a job needs are added by building an
 image on top of this one.
@@ -66,7 +105,7 @@ the last line: the runner must not run as root.
 FROM ghcr.io/get2knowio/running-man-runner:<version>
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends xz-utils zip \
+    && apt-get install -y --no-install-recommends libpq-dev graphviz \
     && rm -rf /var/lib/apt/lists/*
 USER runner
 ```
@@ -149,6 +188,33 @@ second tag says which. It changes only with a release of Running Man that
 names a newer one. The worker never pulls an image again that a host already
 has under the same name, which was as true of `latest` before: a host that
 pulled it kept that runner until someone pulled again.
+
+**GitHub stops taking an old runner.** These runners do not update themselves
+(the image is what is updated). GitHub's documentation says a runner that does
+not update itself must be updated within 63 days of a newer version being made
+available on GitHub.com (30 days on GitHub Enterprise Server), and gives two
+dates for each version: after `runtime_deprecates_at` jobs are no longer
+dispatched to runners of that version, and after `registration_deprecates_at`
+such a runner can no longer register. What a job then looks like from here has
+**not been observed** by this project: expect jobs that stay queued although
+runners are shown as started, or runners that end at once.
+
+Running Man does not yet warn about this. To see where the runner of your
+image stands, ask GitHub with a token that administers the repository (or the
+organization: `orgs/<org>/…`); `null` means no date is set:
+
+```sh
+gh api repos/<owner>/<repo>/actions/runners/deprecations/<the runner's version>
+```
+
+What keeps the image current: each week Dependabot proposes the next runner
+for [`runner-image/Dockerfile`](../runner-image/Dockerfile), version and
+digest together; a release of Running Man that includes it publishes the image
+with the newer runner, and upgrading the server moves every host that uses the
+default image to it. An image of your own is yours to rebuild. So: upgrade
+within two months of a release that names a newer runner, and watch
+[`actions/runner` releases](https://github.com/actions/runner/releases) if you
+keep an image of your own.
 
 ## Engine runners
 
