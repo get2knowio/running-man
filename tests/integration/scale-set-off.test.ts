@@ -11,6 +11,11 @@
  * run it there again and replace them. Run there again at 49f3dfe (the update flow, the home page, the host card,
  * macOS guests, a host low on space, the job observer's last known waiting): the three digests and every count are
  * the same.
+ *
+ * The digests take in the version the release states (the default runner image carries it), so they move with
+ * every release. For 0.13.0 they were taken in a checkout of main at 1a27360 whose `package.json` alone was
+ * changed to say 0.13.0: with 0.12.0 there it gave the three digests this file held before, with 0.13.0 these,
+ * and the counts did not change.
  */
 import { describe, expect, test } from "bun:test";
 import { listScaleSets } from "../../src/db/scale-sets";
@@ -23,17 +28,17 @@ const MAIN: Record<number, { total: number; rest: Record<string, number>; trace:
   1: {
     total: 693,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, listInstallations: 12, listRunJobs: 18, listRunners: 381, listRuns: 132 },
-    trace: "c07c07900f5797d4ac359d9591ab4386350223a7f64f6a0ea4e6b16c026296c3",
+    trace: "079ed2f687f1fd5edbdf093a1c5f0955dd4bf5ad5c24ff70da26e729caa890dd",
   },
   3: {
     total: 1388,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 272 },
-    trace: "5f8f35d29634acffda18fef57d89fea838a1866f2211dfdebc38d696112ae3f6",
+    trace: "f6e4aeadb98b1370da50d704b655d466642068d4c7c2cd3daf080f9a05d4108a",
   },
   10: {
     total: 1437,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 321 },
-    trace: "585cd0f77d27a8c65c70254f9dcb1baba42e85775f090599bb7a3be5ae0ae9de",
+    trace: "1520188674b7f0a662fea2cf762cd18aff43bd433dc64f3b237c95d9b0b2ec58",
   },
 };
 

@@ -100,6 +100,48 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.13.0
+
+**Copy the data directory first.** This release has one stored-data change
+(12); 0.12.0 does not open a database 0.13.0 has opened, so going back means
+stopping the server and restoring that copy. Then pull the new image and start
+it. Upgrade the server first; workers can follow whenever, and nothing breaks
+while one waits.
+
+- **Scale sets are experimental and off.** Nothing of them runs unless
+  `SCALE_SETS=true` is set. They were built against a stand-in for GitHub and
+  nothing of them was validated live. See [Scale sets](../scale-sets.md).
+- **Workers.** A worker of 0.12.0 keeps serving and can be updated with
+  **Update** on its card. An updated worker's `check` tests the image your
+  server uses, warns of runners with no CPU or memory limit and sums what the
+  host's kinds reserve; its runners with a CPU limit get `PYTHON_CPU_COUNT`;
+  and a switch that was never made is no longer shown as a roll-back. See
+  [the operator's guide](../operator-guide.md#10-upgrade).
+- **A Linux host keeps its old `systemd` unit** until
+  `sudo running-man-worker service install` or the setup command is run on it
+  again. The new unit stops starting a worker that cannot start (20 starts
+  within 10 minutes) and names its `PATH`. Writing it restarts the service
+  once: do it while the host holds no job. See the
+  [Linux guide](../linux-worker.md#troubleshooting).
+- **The runner image** (`ghcr.io/get2knowio/running-man-runner:0.13.0`) adds
+  `zip`, `wget`, `rsync` and `file`, and lists its packages in
+  `/usr/share/running-man/packages.tsv`. If no image was ever named in
+  **Settings → Runner image**, each host pulls the new image at its next check
+  and starts nothing new until that check passes; an image you named stays.
+  See [the runner image](../runner-image.md).
+- **macOS guests** are still off until you turn the kind on on a Mac, and have
+  not been run on one.
+- **Spend with one repository served.** While that repository's observation is
+  behind, the total now reads "at least" and names the repository, as it
+  already did with several. The figure is the same, and so is what a budget
+  acts on. See [cloud runners](../cloud-runners.md).
+- **Behind a sign-in proxy**, a page with a form makes one request the
+  dashboard did not make before, `GET /api/session`, when a form is typed in
+  and nothing has been answered for fifteen seconds. It is how a lapsed sign-in
+  is said before you save. See [below](#behind-a-sign-in-proxy).
+- **The browser-tab icon** is the project's mark; `/icon-192.png` and
+  `/icon-512.png` are served beside it.
+
 ### Upgrading to 0.12.0
 
 **Copy the data directory first.** This release has one stored-data change

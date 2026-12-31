@@ -222,7 +222,7 @@ From 0.6.0, and only when an operator turns it on, Running Man dispatches one wo
   point one command elsewhere (`RUNNING_MAN_RELEASE_BASE` in that command's own environment, HTTPS
   only); the worker says so when it does, stores the address nowhere, and takes it from no file. The
   server cannot.
-- **An update begun in the dashboard (the next release) is the same update.** It exists only
+- **An update begun in the dashboard (from 0.12.0) is the same update.** It exists only
   because a signed-in operator asked for it and confirmed; the server creates none by itself. The
   instruction to the host is an identifier, a version and a checksum. The worker reads no address,
   file name or command from it, ignores `RUNNING_MAN_RELEASE_BASE` on this path, and fetches from
