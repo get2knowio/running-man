@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import type { Snapshot } from "../../shared/snapshot";
 import { getCloudSettings } from "../../src/db/cloud";
 import { FakeUsageSource } from "../../src/usage/fake";
-import { HOSTED, VARIABLE, cloud, events, spend } from "../cloud-support";
+import { HOSTED, OWN_LABELS, VARIABLE, addDestination, cloud, cloudHarness, events, run, spend } from "../cloud-support";
 import { FIRST, MIN, X64, auditRun, cloudJob, landscape, upgraded } from "../landscape-support";
 import type { Harness } from "../support";
 import { ACME, JOB_LABELS, serve, state, targetOf } from "../targets-support";
@@ -205,6 +205,36 @@ describe("a total that cannot be complete says so, and names what is missing", (
     // It answers again: nothing is missing any more.
     h.github.rateLimitedFor.delete(ACME);
     await hosts.pass(8 * MIN);
+    expect((await spend(h)).missing).toEqual([]);
+    expect((await spend(h)).total.incomplete).toBe(false);
+  });
+
+  test("one repository served follows the same rule: behind, its estimate reads incomplete and it is named; caught up, it does not", async () => {
+    const h = await cloudHarness();
+    await addDestination(h, HOSTED);
+    const job = h.github.queueJob(HOSTED.labels, { workflowName: "build" });
+    h.github.assign(job, { id: 9001, name: "GitHub Actions 9001" });
+    await run(h, 5 * MIN, 10_000);
+    h.github.complete(job);
+    await run(h, 3 * MIN, 10_000);
+    const before = await spend(h);
+    expect(before.counted.map((repo) => repo.repository)).toEqual([FIRST]);
+    expect(before.missing).toEqual([]);
+    expect(before.total).toMatchObject({ valueMicros: 25_000, incomplete: false });
+    // A matrix of 101 jobs in one run: GitHub hands over one page of 100, and the repository's jobs are not all seen.
+    const first = h.github.queueJob(OWN_LABELS);
+    const runId = h.github.workflowJobs.get(first)!.runId;
+    const rest = Array.from({ length: 100 }, () => h.github.queueJob(OWN_LABELS, { runId }));
+    await run(h, MIN, 10_000);
+    const view = await spend(h);
+    expect(view.ownRunners.behindSince).not.toBeNull();
+    expect(view.missing).toEqual([{ kind: "observation_behind", repository: FIRST, since: view.ownRunners.behindSince! }]);
+    // The figure is the one it was, and no longer stands as the whole of it: here and on the dashboard.
+    expect(view.total).toMatchObject({ valueMicros: 25_000, incomplete: true, unknownParts: [] });
+    expect((await state(h)).cloud!.spend).toMatchObject({ totalMicros: 25_000, incomplete: true, missing: view.missing });
+    for (const id of [first, ...rest]) h.github.complete(id);
+    h.github.workflowJobs.delete(rest.at(-1)!);
+    await run(h, 2 * MIN, 10_000);
     expect((await spend(h)).missing).toEqual([]);
     expect((await spend(h)).total.incomplete).toBe(false);
   });
