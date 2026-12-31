@@ -47,7 +47,7 @@ import { TART_METHOD, type Offering } from "../../shared/offerings";
 import type { Facts } from "../../shared/verification";
 import { createDocker } from "../docker";
 import type { CommandResult, CommandRunner, RunOptions } from "../exec";
-import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered } from "../method";
+import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered, Placement, Reservations } from "../method";
 import { measureCapacity } from "../resources";
 import { listen as realListen, sendTo as realSendTo, type Listen, type ProbeListener } from "./probe-listener";
 import { allowedTart, CONTROL_FLAGS, isRunnerGuestName, RUN_FLAGS } from "./tart-allow";
@@ -108,6 +108,16 @@ export const TIMED_OUT = 124;
  */
 export const TART_QUIET_MS = 60_000;
 
+/**
+ * What runs a call out of its time: `fire` is called once `ms` have passed, unless what this returns was called
+ * first. The machine's own timer, but for a test, which lets a bound run out without any time passing.
+ */
+export type TartTimer = (ms: number, fire: () => void) => () => void;
+const realTimer: TartTimer = (ms, fire) => {
+  const set = setTimeout(fire, ms);
+  return () => clearTimeout(set);
+};
+
 const shapeOf = (args: readonly string[]): TartShape => {
   const [command] = args;
   if (command === "exec") {
@@ -129,7 +139,8 @@ export function createTart(
   log: (line: string) => void,
   env: Record<string, string | undefined>,
   bound: (shape: TartShape, ms: number) => number = (_shape, ms) => ms,
-  mono: () => number = () => performance.now()
+  mono: () => number = () => performance.now(),
+  timer: TartTimer = realTimer
 ): TartCall {
   /** Until when (by the clock that only goes forward) Tart itself is not asked. */
   let quietUntil = -Infinity;
@@ -145,14 +156,14 @@ export function createTart(
     const timeout = new AbortController();
     return new Promise<CommandResult>((resolve) => {
       // Resolved here whatever the program does with the signal: a child that cannot be stopped is still not waited for.
-      const timer = setTimeout(() => {
+      const cancel = timer(ms, () => {
         timeout.abort();
         if (ofTart) quietUntil = mono() + TART_QUIET_MS;
         log(`macOS guests: \`tart ${shape === "version" ? "--version" : shape}\` did not answer within ${Math.round(ms / 1000)} s; it was stopped, and counts as no answer.`);
         resolve({ exitCode: TIMED_OUT, stdout: "", stderr: "" });
-      }, ms);
+      });
       const ended = (result: CommandResult) => {
-        clearTimeout(timer);
+        cancel();
         resolve(result);
       };
       runner.run([config.tart, ...args], { ...more, signal: more.signal ? AbortSignal.any([timeout.signal, more.signal]) : timeout.signal, env: tartEnv(config, env), envOnly: true }).then(ended, () => ended({ exitCode: 127, stdout: "", stderr: "" }));
@@ -182,6 +193,8 @@ export interface TartOptions {
   addresses?: () => string[];
   /** The bound of one `tart` call, where a test shortens it. */
   bound?: (shape: TartShape, ms: number) => number;
+  /** What runs a `tart` call out of its bound, where a test lets the bound run out itself. */
+  timer?: TartTimer;
   /** One random word of a check: 32 hexadecimal digits, as the listener reads them. */
   word?: () => string;
   /** One word sent to the worker's own listener from this process: that it is open and reading. */
@@ -344,7 +357,7 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
   let hostHardware: string | null = null;
   let heldSaid: string | null = null;
 
-  const tart = createTart(runner, log, context.env, options.bound, mono);
+  const tart = createTart(runner, log, context.env, options.bound, mono, options.timer);
   /** What a tool said, for the worker's own log on the Mac and for nothing else. */
   const note = (what: string, result: CommandResult) => log(`macOS guests: ${what}: ${lastLine(result)}`);
 
@@ -659,6 +672,46 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
     removals.set(name, settled);
     void settled.then(() => removals.get(name) === settled && removals.delete(name));
     return mine;
+  }
+
+  /** The places in the making, in this process: each is decided once the one before it is held or refused. */
+  let placing: Promise<unknown> = Promise.resolve();
+  async function placeNow(reservations: Reservations): Promise<{ placement: Placement } | { refused: string }> {
+    const held = reservations.held() as TartPlacement[];
+    // Before anything is asked of Tart: this process alone already holds as many as a Mac may run.
+    if (held.length >= GUEST_CEILING) return { refused: atCeiling() };
+    const own = await ownMaximum();
+    if (own === 0) return { refused: `${macosHoldText("limit_zero").sentence} ${macosHoldText("limit_zero").fix}` };
+    const read = await readConfig();
+    if (read.state !== "set") return { refused: "macOS guests are not turned on on this Mac (`running-man-worker macos enable`)" };
+    const { config } = read;
+    const [vms, entries] = [await listVms(config), await ledger.read()];
+    if (vms === null || entries === null) return { refused: "the virtual machines already here cannot be listed, so it cannot be told whether there is room for another" };
+    const running = vms.filter((vm) => vm.running);
+    // A place held by a launch whose guest already runs is that guest: counted once.
+    const unlisted = held.filter((placement) => placement.vmName === null || !running.some((vm) => vm.name === placement.vmName));
+    if (running.length + unlisted.length >= GUEST_CEILING) return { refused: atCeiling() };
+    const mine = running.filter((vm) => entries.some((entry) => entry.vmName === vm.name && entry.runnerId !== null)).length + unlisted.length;
+    if (mine >= own) return { refused: `this Mac allows at most ${own} macOS guest(s) at once (\`running-man-worker limit --offering ${MACOS_OFFERING} <n>\`, 2 at most)` };
+    // At the launch itself, not only when the kind was turned on: the image must still be the one that was pinned,
+    // and the test of the block must be of THIS image and young enough, by a clock that only goes forward.
+    const now = await launchBasis(config);
+    if ("refused" in now) return now;
+    // No guest is started beside a test guest, or while a test is waiting for the guests here to go.
+    if (closedFor(now.basis, entries) !== null) return { refused: CLOSED_FOR_TEST };
+    const unproved = notProved(now.basis);
+    if (unproved !== null) return { refused: unproved };
+    const image = await configured(config, config.image);
+    if (image === null || image.memoryBytes === null) return { refused: "the image's configured memory could not be read, so it cannot be told whether the Mac has room for a guest" };
+    const terms = await memoryTerms(image.memoryBytes, [...(await runningGuestsBytes(config, vms, image.memoryBytes)), ...unlisted.map(() => image.memoryBytes!)]);
+    if (terms === null) return { refused: "the Mac's memory could not be measured, so no guest is started" };
+    const rule = memoryRule(terms);
+    if (!rule.ok) return { refused: rule.refusal! };
+    const free = await freeDiskBytes(config);
+    if (free === null || free < DISK_PER_GUEST_BYTES) return { refused: `the Mac has too little free disk for a guest: ${free === null ? "it could not be measured" : `${Math.floor(free / 1024 ** 3)} GB free, ${DISK_PER_GUEST_BYTES / 1024 ** 3} GB needed`}` };
+    const placement: TartPlacement = { vmName: null };
+    reservations.hold(placement);
+    return { placement };
   }
 
   const ownEntry = async (name: string): Promise<LedgerEntry | null | undefined> => {
@@ -1058,42 +1111,13 @@ export function createTartMethod(context: MethodContext, options: TartOptions = 
       }
     },
 
-    async place(reservations) {
-      const held = reservations.held() as TartPlacement[];
-      // Before anything is asked of Tart: this process alone already holds as many as a Mac may run.
-      if (held.length >= GUEST_CEILING) return { refused: atCeiling() };
-      const own = await ownMaximum();
-      if (own === 0) return { refused: `${macosHoldText("limit_zero").sentence} ${macosHoldText("limit_zero").fix}` };
-      const read = await readConfig();
-      if (read.state !== "set") return { refused: "macOS guests are not turned on on this Mac (`running-man-worker macos enable`)" };
-      const { config } = read;
-      const [vms, entries] = [await listVms(config), await ledger.read()];
-      if (vms === null || entries === null) return { refused: "the virtual machines already here cannot be listed, so it cannot be told whether there is room for another" };
-      const running = vms.filter((vm) => vm.running);
-      // A place held by a launch whose guest already runs is that guest: counted once.
-      const unlisted = held.filter((placement) => placement.vmName === null || !running.some((vm) => vm.name === placement.vmName));
-      if (running.length + unlisted.length >= GUEST_CEILING) return { refused: atCeiling() };
-      const mine = running.filter((vm) => entries.some((entry) => entry.vmName === vm.name && entry.runnerId !== null)).length + unlisted.length;
-      if (mine >= own) return { refused: `this Mac allows at most ${own} macOS guest(s) at once (\`running-man-worker limit --offering ${MACOS_OFFERING} <n>\`, 2 at most)` };
-      // At the launch itself, not only when the kind was turned on: the image must still be the one that was pinned,
-      // and the test of the block must be of THIS image and young enough, by a clock that only goes forward.
-      const now = await launchBasis(config);
-      if ("refused" in now) return now;
-      // No guest is started beside a test guest, or while a test is waiting for the guests here to go.
-      if (closedFor(now.basis, entries) !== null) return { refused: CLOSED_FOR_TEST };
-      const unproved = notProved(now.basis);
-      if (unproved !== null) return { refused: unproved };
-      const image = await configured(config, config.image);
-      if (image === null || image.memoryBytes === null) return { refused: "the image's configured memory could not be read, so it cannot be told whether the Mac has room for a guest" };
-      const terms = await memoryTerms(image.memoryBytes, [...(await runningGuestsBytes(config, vms, image.memoryBytes)), ...unlisted.map(() => image.memoryBytes!)]);
-      if (terms === null) return { refused: "the Mac's memory could not be measured, so no guest is started" };
-      const rule = memoryRule(terms);
-      if (!rule.ok) return { refused: rule.refusal! };
-      const free = await freeDiskBytes(config);
-      if (free === null || free < DISK_PER_GUEST_BYTES) return { refused: `the Mac has too little free disk for a guest: ${free === null ? "it could not be measured" : `${Math.floor(free / 1024 ** 3)} GB free, ${DISK_PER_GUEST_BYTES / 1024 ** 3} GB needed`}` };
-      const placement: TartPlacement = { vmName: null };
-      reservations.hold(placement);
-      return { placement };
+    // One at a time: where the next guest goes is decided from the places held, and Tart, the image, the memory
+    // and the disk are all asked before this one's place is held. Two starts that arrive together would otherwise
+    // each decide without the other's place — past the Mac's two, past the owner's own number, past its memory.
+    place(reservations) {
+      const mine = placing.then(() => placeNow(reservations));
+      placing = mine.catch(() => {});
+      return mine;
     },
 
     /** Clone, start in a session of its own, wait until the guest ANSWERS, measure inside: all before anything is claimed. */

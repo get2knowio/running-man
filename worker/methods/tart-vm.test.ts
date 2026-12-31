@@ -25,7 +25,8 @@ const ENGINE = { contextName: null, endpoint: null, dockerHostEnv: null, osType:
 
 function reservations(): Reservations & { all: Placement[] } {
   const all: Placement[] = [];
-  return { all, held: () => all, hold: (placement) => void all.push(placement) };
+  // A list made anew each time it is asked for, as the loop's is: what a method read before is not changed under it.
+  return { all, held: () => [...all], hold: (placement) => void all.push(placement) };
 }
 
 async function setup(prepare: (mac: FakeTartMac) => void = () => {}, config: Parameters<typeof fakeConfig>[2] = {}) {
@@ -620,6 +621,34 @@ describe("where one more guest may go", () => {
     // One guest runs and one place is held for it: there is room for exactly one more.
     expect(await s.method.place(first.held)).toHaveProperty("placement");
     expect(await s.method.place(first.held)).toEqual({ refused: "the Mac is running as many virtual machines as it can (2)" });
+  });
+
+  test("two starts that arrive together are placed one after the other: the second is decided with the first one's place held — the Mac's two, the owner's own number and the memory rule all count it", async () => {
+    // The Mac's two: the owner runs a machine of their own, so there is room for one guest. Never two clones.
+    const ceiling = await setup((mac) => (mac.physicalBytes = 64 * GIB));
+    await ceiling.check();
+    ceiling.mac.placeVm("the-owners-own-vm");
+    const held = reservations();
+    expect(await Promise.all([ceiling.method.place(held), ceiling.method.place(held)])).toEqual([{ placement: { vmName: null } }, { refused: "the Mac is running as many virtual machines as it can (2)" }]);
+    expect(held.all).toHaveLength(1);
+
+    // The owner's own number, at 1.
+    const own = await setup((mac) => (mac.physicalBytes = 64 * GIB));
+    own.state.max = 1;
+    await own.check();
+    const one = reservations();
+    expect(await Promise.all([own.method.place(one), own.method.place(one)])).toEqual([{ placement: { vmName: null } }, { refused: expect.stringContaining("at most 1 macOS guest(s) at once") }]);
+    expect(one.all).toHaveLength(1);
+
+    // The memory rule, on the Mac it was reported from: 23.6 + 8 + 4 fits in 36, 23.6 + 8 + 8 + 4 does not.
+    const memory = await setup((mac) => ((mac.physicalBytes = 36 * GIB), (mac.engine = { ...mac.engine, MemTotal: Math.round(23.6 * GIB) })));
+    await memory.check();
+    const fits = reservations();
+    expect(await Promise.all([memory.method.place(fits), memory.method.place(fits)])).toEqual([
+      { placement: { vmName: null } },
+      { refused: "the Mac has not the memory for another guest: 43.6 GB needed of 36 (container engine 23.6, running guests 8, this guest 8, reserve 4)" },
+    ]);
+    expect(fits.all).toHaveLength(1);
   });
 
   test("too little free disk declines the guest", async () => {
@@ -1363,24 +1392,29 @@ describe("no tart call is waited for without a bound (S3)", () => {
     const made = await makeReady(s);
     const running = s.method.run({ runner: RUNNER, hostId: "host_test", measurement: made.measurement as Measurement, placement: made.placement!, jitConfig: SECRET });
     await settle("the guest is listed", async () => (await s.method.list())!.length > 0);
-    return { s, running, name: guestName(RUNNER.id) };
+    // The runner's own wait gives way (the worker is stopping; the guest goes on). From here on every call to Tart
+    // and every wait is the test's own: that wait looks at Tart and moves this Mac's clocks for as long as it runs,
+    // by how busy the machine under the test is — which would decide when a quiet period is over.
+    s.stop.abort();
+    expect(await running).toMatchObject({ exitCode: null, left: true });
+    return { s, name: guestName(RUNNER.id) };
   }
 
   test("a guest whose agent is frozen: whether a job runs is 'unknown' — never 'none' — within the bound, and it is not asked again for five minutes", async () => {
     const { s, name } = await guest();
     s.mac.jobs.add(name);
-    s.mac.boundMs = 40;
     s.mac.hangs.add(`exec ${name}`);
     const asked = () => s.mac.tartCalls.filter((call) => call.argv[1] === "exec" && call.argv.includes(JOB)).length;
     const before = asked();
-    const begun = performance.now();
-    expect(await s.method.job(name)).toBe("unknown");
-    expect(performance.now() - begun).toBeLessThan(5_000);
-    expect(s.logs.join("\n")).toContain("`tart job` did not answer within");
+    // The one question runs out of its own bound, and of no other: that is all the worker was held for.
+    expect(await s.runOut(s.method.job(name))).toBe("unknown");
+    expect(s.ranOut).toEqual([TART_BOUNDS_MS.job]);
+    expect(s.logs.filter((line) => line.includes("did not answer within"))).toEqual(["macOS guests: `tart job` did not answer within 15 s; it was stopped, and counts as no answer."]);
     expect(asked()).toBe(before + 1);
     // Asked again at once: answered without asking the guest, so the worker is not held a second time.
     for (let i = 0; i < 3; i++) expect(await s.method.job(name)).toBe("unknown");
     expect(asked()).toBe(before + 1);
+    expect(s.ranOut).toEqual([TART_BOUNDS_MS.job]);
     // What does not need the guest's agent still works: it is listed, and it can be taken down.
     expect(await s.method.list(RUNNER.id)).toEqual([{ runnerId: RUNNER.id, containerId: name, state: "running", hostLabel: "host_test" }]);
     // Five minutes on it is asked once more; it answers now.
@@ -1388,36 +1422,43 @@ describe("no tart call is waited for without a bound (S3)", () => {
     s.mac.hangs.clear();
     expect(await s.method.job(name)).toBe("running");
     s.mac.hangs.add(`exec ${name}`);
-    expect(await s.method.job(name)).toBe("unknown");
+    expect(await s.runOut(s.method.job(name))).toBe("unknown");
+    expect(s.ranOut).toEqual([TART_BOUNDS_MS.job, TART_BOUNDS_MS.job]);
     // Taken down by Tart itself, confirmed on two listings: no word of the guest's is needed for it.
     expect(await s.method.remove(RUNNER.id)).toEqual({ removed: true });
     expect([...s.mac.vms.keys()]).toEqual([IMAGE]);
   });
 
   test.each([
-    ["list", "list"],
-    ["stop", "stop"],
-    ["delete", "delete"],
-  ] as const)("tart %s never returns: nothing is called removed, nothing is deleted unseen, and the method answers in bounded time", async (_name, hung) => {
+    ["list", "tart list did not answer"],
+    ["stop", "tart list did not answer the same twice, so nothing was deleted"],
+    ["delete", `the virtual machine ${guestName(RUNNER.id)} is still present`],
+  ] as const)("tart %s never returns: it is given up at its own bound, nothing is called removed, nothing is deleted unseen, and Tart is not asked again while it is silent", async (hung, said) => {
     const { s, name } = await guest();
-    s.mac.boundMs = 40;
     s.mac.hangs.add(hung);
-    const begun = performance.now();
-    const removed = await s.method.remove(RUNNER.id);
-    expect(performance.now() - begun).toBeLessThan(5_000);
-    expect(removed.removed).toBe(false);
+    const ofTart = () => s.argvs().map((line) => line.replace(`${TART} `, "").replace(` ${name}`, "").replace(" --format json", ""));
+    const from = ofTart().length;
+    // Held for the bound of the one call that did not return, and for nothing after it.
+    expect(await s.runOut(s.method.remove(RUNNER.id))).toEqual({ removed: false, detail: said });
+    expect(s.ranOut).toEqual([TART_BOUNDS_MS[hung]]);
+    expect(s.logs.filter((line) => line.includes("did not answer within"))).toEqual([`macOS guests: \`tart ${hung}\` did not answer within ${TART_BOUNDS_MS[hung] / 1000} s; it was stopped, and counts as no answer.`]);
+    // What was asked of Tart, to the call: everything up to the one that never returned, and nothing after it.
+    expect(ofTart().slice(from)).toEqual({ list: ["list"], stop: ["list", "stop"], delete: ["list", "stop", "list", "list", "delete"] }[hung]);
     expect(s.mac.vms.has(name)).toBe(true);
-    if (hung === "list") expect(await s.method.list()).toBeNull();
-    // While Tart is silent it is not asked again and again: one bound, then "no answer" at once.
-    const ofTart = () => s.mac.tartCalls.filter((call) => call.argv[1] !== "exec").length;
-    const calls = ofTart();
-    const again = performance.now();
+    expect((await createLedger(s.home).read())!.map((entry) => entry.vmName)).toEqual([name]);
+    // While Tart is silent it is not asked again and again: "no answer" at once, with no call made and no bound begun.
+    const calls = ofTart().length;
+    expect(await s.method.list()).toBeNull();
     expect((await s.method.remove(RUNNER.id)).removed).toBe(false);
-    expect(ofTart()).toBe(calls);
-    expect(performance.now() - again).toBeLessThan(35);
+    expect(ofTart().length).toBe(calls);
+    expect(s.ranOut).toEqual([TART_BOUNDS_MS[hung]]);
+    // Still silent just before the minute is over.
+    later(s, TART_QUIET_MS - 5_000);
+    expect((await s.method.remove(RUNNER.id)).removed).toBe(false);
+    expect(ofTart().length).toBe(calls);
     // It answers again: a minute on it is asked, and the guest is removed.
     s.mac.hangs.clear();
-    later(s, TART_QUIET_MS);
+    later(s, 5_000);
     expect(await s.method.remove(RUNNER.id)).toEqual({ removed: true });
     expect([...s.mac.vms.keys()]).toEqual([IMAGE]);
   });
@@ -1426,10 +1467,12 @@ describe("no tart call is waited for without a bound (S3)", () => {
     for (const hung of [`clone ${IMAGE} ${guestName(RUNNER.id)}`, `exec ${guestName(RUNNER.id)}`]) {
       const s = await setup((mac) => (mac.physicalBytes = 64 * GIB));
       await s.check();
-      s.mac.boundMs = 40;
       s.mac.hangs.add(hung);
-      const made = await makeReady(s);
+      const made = await s.runOut(makeReady(s));
       expect(made.why, hung).not.toBeNull();
+      // Given up at the bound of the call that did not return: the clone's once, or the question to the guest's each time it was asked.
+      expect(s.ranOut.length, hung).toBeGreaterThan(0);
+      expect([...new Set(s.ranOut)], hung).toEqual([hung.startsWith("clone") ? TART_BOUNDS_MS.clone : TART_BOUNDS_MS.measure]);
       expect(s.mac.launched).toEqual([]);
       s.mac.hangs.clear();
       later(s, TART_QUIET_MS);
@@ -1440,9 +1483,9 @@ describe("no tart call is waited for without a bound (S3)", () => {
 
   test("the test script never returns in a test guest: the finding is 'not measured', the guest is removed, and no listener stays open", async () => {
     const s = await setup();
-    s.mac.boundMs = 40;
     s.mac.hangs.add("exec -i");
-    const checked = await s.check();
+    const checked = await s.runOut(s.check());
+    expect([...new Set(s.ranOut)]).toEqual([TART_BOUNDS_MS.probe]);
     expect(checked.facts.measured!["sep.host"]).toBe("not_measured");
     expect((await s.hold())!.code).toBe("host_block_not_measured");
     expect(s.mac.listeners).toBe(0);
@@ -1454,9 +1497,9 @@ describe("no tart call is waited for without a bound (S3)", () => {
     const s = await setup((mac) => (mac.physicalBytes = 64 * GIB));
     await s.check();
     const made = await makeReady(s);
-    s.mac.boundMs = 40;
     s.mac.hangs.add("exec -i");
-    const ran = await s.method.run({ runner: RUNNER, hostId: "host_test", measurement: made.measurement as Measurement, placement: made.placement!, jitConfig: SECRET }).catch((error: unknown) => String(error));
+    const ran = await s.runOut(s.method.run({ runner: RUNNER, hostId: "host_test", measurement: made.measurement as Measurement, placement: made.placement!, jitConfig: SECRET }).catch((error: unknown) => String(error)));
+    expect(s.ranOut).toEqual([TART_BOUNDS_MS.launcher]);
     expect(JSON.stringify(ran)).toContain("did not answer in time");
     expect(JSON.stringify(ran)).not.toContain(SECRET);
     expect(s.everywhere()).not.toContain(SECRET.slice(0, 20) + "\n");
@@ -1470,16 +1513,15 @@ describe("no tart call is waited for without a bound (S3)", () => {
       if (argv[0] === TART && options?.signal) signals.push(options.signal);
       return run(argv, options);
     };
-    s.mac.boundMs = 30;
     s.mac.hangs.add("list");
-    const call = createTart(s.mac, () => {}, {}, (_shape, ms) => s.mac.boundMs ?? ms, () => s.state.mono);
+    const call = createTart(s.mac, () => {}, {}, undefined, () => s.state.mono, s.options.timer);
     const config = { tart: TART, softnetDir: SOFTNET_DIR, tartHome: `${s.home}/.tart`, image: IMAGE };
-    expect(await call(config, ["list", "--format", "json"])).toEqual({ exitCode: TIMED_OUT, stdout: "", stderr: "" });
+    expect(await s.runOut(call(config, ["list", "--format", "json"]))).toEqual({ exitCode: TIMED_OUT, stdout: "", stderr: "" });
+    expect(s.ranOut).toEqual([TART_BOUNDS_MS.list]);
     expect(signals).toHaveLength(1);
     expect(signals[0]!.aborted).toBe(true);
     // Every call of the method carries such a signal.
     s.mac.hangs.clear();
-    s.mac.boundMs = null;
     await s.check();
     expect(signals.length).toBeGreaterThan(10);
     expect(signals.length).toBe(s.mac.tartCalls.length);
