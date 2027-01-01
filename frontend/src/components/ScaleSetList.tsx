@@ -55,7 +55,7 @@ function waitingText(set: ScaleSetView): string {
 
 const OFFER_TONE: Record<string, string> = {
   on_offer: 'status-success',
-  waiting_turn: 'status-muted',
+  waiting_turn: 'status-wait',
   owed: 'status-warning',
   no_free_slot: 'status-muted',
   account_max: 'status-muted',

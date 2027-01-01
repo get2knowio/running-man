@@ -41,7 +41,7 @@ describe('RunnerList', () => {
     expect(idle).toHaveClass('status-success')
     expect(idle).not.toHaveClass('status-busy')
     // No two states that can be seen side by side for a working runner share a colour.
-    const starting = 'status-warning'
+    const starting = 'status-wait'
     expect(new Set([...busy.classList, ...idle.classList, starting]).size).toBe(4)
   })
 

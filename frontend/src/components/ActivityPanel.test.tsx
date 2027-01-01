@@ -228,16 +228,16 @@ describe('choosing hosts', () => {
     expect(where()).toBe('?sel=h_mac%2Ch_vm')
     expect(document.querySelector('.act-plots')).toHaveClass('has-ends')
     const lines = (name: RegExp) => [...chart(name).querySelectorAll('[data-line]')].map((group) => [group.getAttribute('data-line'), group.querySelectorAll('path')[1]!.getAttribute('stroke')])
-    expect(lines(/^CPU, one line per host/)).toEqual([['h_mac', '#6a4ce2'], ['h_vm', '#d9541a']])
+    expect(lines(/^CPU, one line per host/)).toEqual([['h_mac', 'var(--act-l1)'], ['h_vm', 'var(--act-l2)']])
     expect([...chart(/^CPU, one line/).querySelectorAll('.act-end')].map((end) => end.textContent)).toEqual(['vm-x64', 'mac-1'])
     expect(cap(/^CPU, one line/)).toBe('CPU busyshare of each machine35%90%')
     expect(cap(/^Runners on 2 hosts/)).toContain('4 busy · 0 starting · 1 idle of 5')
     fireEvent.click(box(/^mini-1/))
-    expect(lines(/^Memory, one line/)).toEqual([['h_mac', '#6a4ce2'], ['h_vm', '#d9541a'], ['h_m1', '#008f73']])
+    expect(lines(/^Memory, one line/)).toEqual([['h_mac', 'var(--act-l1)'], ['h_vm', 'var(--act-l2)'], ['h_m1', 'var(--act-l3)']])
     // The first leaves: the others keep theirs, and the next to come takes the one left free.
     fireEvent.click(box(/^mac-1/))
     fireEvent.click(box(/^mini-3/))
-    expect(lines(/^CPU, one line/)).toEqual([['h_vm', '#d9541a'], ['h_m1', '#008f73'], ['h_m3', '#6a4ce2']])
+    expect(lines(/^CPU, one line/)).toEqual([['h_vm', 'var(--act-l2)'], ['h_m1', 'var(--act-l3)'], ['h_m3', 'var(--act-l1)']])
     // A host out of contact has a line as far as it was heard from, and says so where its number would be.
     expect(cap(/^CPU, one line/)).toBe('CPU busyshare of each machine90%20%out')
     fireEvent.click(box(/^mini-2/))
@@ -631,7 +631,7 @@ describe('the pop-up that follows the pointer', () => {
     expect(tip().querySelector('.act-tip-time')!.textContent).toMatch(/^[A-Z][a-z]{2} \d\d:\d\d · 5-minute point: average ↑peak$/)
     expect([...tip().querySelectorAll('.act-tip-fleet')].map((line) => line.textContent)).toEqual(['2 hosts:4 busy 0 starting · 1 idle of 5', '2 waiting(most 2)all hosts'])
     expect(tipRows(tip())).toEqual([['mac-1', '35% ↑45%', '72% ↑82%', '2/3'], ['vm-x64', '90% ↑100%', '60% ↑70%', '2/2']])
-    expect([...tip().querySelectorAll<HTMLElement>('tbody .act-sw')].map((dot) => dot.style.background)).toEqual(['rgb(106, 76, 226)', 'rgb(217, 84, 26)'])
+    expect([...tip().querySelectorAll<HTMLElement>('tbody .act-sw')].map((dot) => dot.style.background)).toEqual(['var(--act-l1)', 'var(--act-l2)'])
     expect(tip().querySelector('thead th')!.textContent).toBe('Host')
   })
 

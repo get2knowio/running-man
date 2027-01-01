@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import BrandMark from '../components/BrandMark'
 
 export default function Login() {
   const navigate = useNavigate()
@@ -16,7 +17,7 @@ export default function Login() {
   return (
     <main className="login-page">
       <section className="login-card" aria-label="Running Man">
-        <div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span><span>running-man</span></div>
+        <div className="brand"><BrandMark /></div>
         <h1>Sign in through your proxy</h1>
         <p>
           running-man trusts the identity your forward-auth proxy injects — there is no

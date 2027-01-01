@@ -357,7 +357,7 @@ function HostSelector({ hosts, selection, label, kinds, open, setOpen, choose }:
 }
 
 // ── The charts ──────────────────────────────────────────────────────────────────────────────────────────────
-const BUSY = 'var(--info)', STARTING = '#e0a422', ROOM = '#eceff3', ROOM_EDGE = '#8792a2', BASE = '#c3c9d1'
+const BUSY = 'var(--busy)', STARTING = 'var(--starting)', ROOM = 'var(--act-room)', ROOM_EDGE = 'var(--act-room-edge)', BASE = 'var(--line-3)'
 interface ChartProps { view: ActivityView; pick: Pick_; empty: boolean; guide: number | null; onKey: (event: KeyboardEvent) => void }
 
 function Chart({ id, title, legend, read, label, kind, view, guide, onKey, children }: {
@@ -376,7 +376,7 @@ function Chart({ id, title, legend, read, label, kind, view, guide, onKey, child
 const Svg = ({ n, children }: { n: number; children: ReactNode }) => <svg viewBox={`0 0 ${n} 100`} preserveAspectRatio="none" aria-hidden="true">{children}</svg>
 const Hatch = ({ id }: { id: string }) => (
   <defs>
-    <pattern id={id} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fbe9e7" /><rect width="2" height="6" fill="#efc4bf" /></pattern>
+    <pattern id={id} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--gap-a)" /><rect width="2" height="6" fill="var(--gap-b)" /></pattern>
   </defs>
 )
 /** Where a host was out of contact: hatched, and said in words where there is room for them. Never a line at zero. */
@@ -438,8 +438,8 @@ function Waiting({ view, pick, empty, guide, onKey }: ChartProps) {
       read={empty ? null : now === null ? <span className="act-lbl">not known{last && ` now · ${last}`}</span> : <>{least}<b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}{last && ` · ${last}`}</span></>}
       label={`${now === null ? `Jobs waiting for a runner, all hosts: not known${last ? ' now' : ''}.` : `Jobs waiting for a runner, all hosts: ${least}${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}${last ? ` ${last}.` : ''}`}>
       <Svg n={n}>
-        {hasPeaks(view) && <path d={areaPath(fleet.waitingPeak, top)} style={{ fill: 'var(--ink-2)' }} opacity=".18" />}
-        <path d={areaPath(fleet.waiting, top)} style={{ fill: 'var(--ink-2)' }} opacity=".8" />
+        {hasPeaks(view) && <path d={areaPath(fleet.waitingPeak, top)} style={{ fill: 'var(--wait)' }} opacity=".18" />}
+        <path d={areaPath(fleet.waiting, top)} style={{ fill: 'var(--wait)' }} opacity=".8" />
         <line x1="0" x2={n} y1="100" y2="100" stroke={BASE} />
       </Svg>
     </Chart>
@@ -516,7 +516,7 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
           {grid}
           {reporting.map((host) => (
             <g key={host.id} data-line={host.id}>
-              <path d={strokePath(host.series[name], 1)} fill="none" stroke="#fff" strokeWidth="3.5" strokeLinejoin="round" />
+              <path d={strokePath(host.series[name], 1)} fill="none" stroke="var(--surface)" strokeWidth="3.5" strokeLinejoin="round" />
               <path d={strokePath(host.series[name], 1)} fill="none" stroke={colour(host)} strokeWidth="1.75" strokeLinejoin="round" />
             </g>
           ))}
