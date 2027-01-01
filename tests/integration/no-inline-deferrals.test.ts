@@ -57,7 +57,7 @@ describe("the sections a workflow author is sent to", () => {
   test("which kind a job that builds container images needs: none on a container runner, the engine kind on a Mac, issues for Linux", () => {
     const text = section("Jobs that need a container engine");
     expect(text).toMatch(/no engine socket and is never started privileged/);
-    expect(text).toContain("runs-on: [self-hosted, linux-engine, ARM64]");
+    expect(text).toContain("runs-on: [self-hosted, linux-sandbox, ARM64]");
     expect(text).toMatch(/not validated live/);
     for (const issue of ["#150", "#243", "#149"]) expect([issue, text.includes(`issue ${issue}`)]).toEqual([issue, true]);
     // The guides that send a reader here name the anchor GitHub makes of the heading.

@@ -78,20 +78,20 @@ The launch-method interface was built for issue #59 on branch `claude/macos-jobs
 
 ## 4. Labels
 
-`labelsOf` for an engine offering returns, in order: `self-hosted`, `linux-engine`, `ARM64` or `X64`, the method, and `<deployment label>-engine` when that is at most 64 characters. Nothing else ([data-model.md](../data-model.md)).
+`labelsOf` for an engine offering returns, in order: `self-hosted`, `linux-sandbox`, `ARM64` or `X64`, the method, and `<deployment label>-sandbox` when that is at most 64 characters. Nothing else ([data-model.md](../data-model.md)).
 
 What a workflow writes:
 
 | To run on | `runs-on` |
 | --- | --- |
-| an engine runner, any host, either architecture | `[self-hosted, linux-engine]` — the job must not care about architecture |
-| an engine runner, ARM64 | `[self-hosted, linux-engine, ARM64]` |
-| an engine runner, x64 | `[self-hosted, linux-engine, X64]` |
-| an engine runner made by one method | `[self-hosted, linux-engine, proxmox-vm]` |
-| an engine runner on one named host | `[self-hosted, <deployment label>-engine]` |
+| an engine runner, any host, either architecture | `[self-hosted, linux-sandbox]` — the job must not care about architecture |
+| an engine runner, ARM64 | `[self-hosted, linux-sandbox, ARM64]` |
+| an engine runner, x64 | `[self-hosted, linux-sandbox, X64]` |
+| an engine runner made by one method | `[self-hosted, linux-sandbox, proxmox-vm]` |
+| an engine runner on one named host | `[self-hosted, <deployment label>-sandbox]` |
 | an ordinary runner | as before; none of the above is carried by one |
 
-Table tests required: every ordinary request of 008's labels contract §3 is contained in **no** engine label set; every row above is contained in no container label set; a deployment label of 58 characters yields four labels; `-engine` as a suffix is refused for new deployment and extra labels in any letter case; the three method and kind labels are reserved; the labels of the two container offerings are byte for byte what they were.
+Table tests required: every ordinary request of 008's labels contract §3 is contained in **no** engine label set; every row above is contained in no container label set; a deployment label of 58 characters yields four labels; `-sandbox` as a suffix is refused for new deployment and extra labels in any letter case; the three method and kind labels are reserved; the labels of the two container offerings are byte for byte what they were.
 
 ## 5. What `check` measures inside a probe instance
 
@@ -177,7 +177,7 @@ A method reports a hold instead of readiness when it knows it cannot launch. Cod
 | `separation_failed` | data crossed where it must not | do not use this method here; report it |
 | `secret_channel_unavailable` | the channel's own test with a marker failed | — |
 | `launches_failing` | three launches in a row failed | what the last one said |
-| `label_collision` (server) | any active host carries `linux-engine`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-engine` (its ordinary runners would match an engine job). Held on **every** host that offers an engine kind, naming the host and the label | drain that host and take the label out, or relabel it |
+| `label_collision` (server) | any active host carries `linux-sandbox`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-sandbox` (its ordinary runners would match an engine job). Held on **every** host that offers an engine kind, naming the host and the label | drain that host and take the label out, or relabel it |
 
 A hold is re-evaluated at each check: every five minutes — held or passing, because a job is started only on a probe younger than fifteen minutes — and at once on `check`.
 

@@ -8,7 +8,7 @@
 
 A host offers a second kind of runner — one in a machine of its own, with its own kernel and container engine — by one of two **methods** behind the worker's launch-method interface: a Docker Sandboxes sandbox (`sbx-sandbox`) or a throwaway virtual machine cloned from a template on Proxmox (`proxmox-vm`).
 
-- **Labels**: `self-hosted`, `linux-engine`, the measured architecture, the method, `<host label>-engine`. Not `linux`, not the host's label, not its extra labels: an ordinary job cannot land on an engine runner ([contracts/launch-method.md](./contracts/launch-method.md) §4).
+- **Labels**: `self-hosted`, `linux-sandbox`, the measured architecture, the method, `<host label>-sandbox`. Not `linux`, not the host's label, not its extra labels: an ordinary job cannot land on an engine runner ([contracts/launch-method.md](./contracts/launch-method.md) §4).
 - **One machine per runner**, sizes explicit, nothing of the host inside, removed afterwards by the worker's own record.
 - **The one-job configuration**: sbx — the standard input of `sbx exec -i` (settled, **as reported by the operator, not verified by us**); Proxmox — the guest agent's `input-data` through the node's API (pending its proof). Neither stores it, logs it or names it on a command line.
 - **After the Mac proof's report** ([research.md](./research.md) R11): the sandbox is made by `sbx run -d` in an empty folder of the worker's making, one per runner, never reused; `sbx` is run by a recorded absolute path; **no outcome is read from an exit code**; separation is measured **by data**, with a control; the runner comes from a template the operator builds with one worker command; the offering is **held** while the tool would forward the owner's SSH agent or holds a credential for all sandboxes.
@@ -108,7 +108,7 @@ docs/                   # operator guide chapter; the template build script (ope
 
 ## Design Notes
 
-**Why the labels drop `linux`.** GitHub offers a job to any idle runner that carries every label the job names. `[self-hosted, linux, ARM64]` is the most common ordinary request; a runner carrying those plus `linux-engine` would be given it. Dropping one label that every ordinary request names is the only control Running Man has before a job is assigned. `[self-hosted]` alone still matches everything, as documented since 008.
+**Why the labels drop `linux`.** GitHub offers a job to any idle runner that carries every label the job names. `[self-hosted, linux, ARM64]` is the most common ordinary request; a runner carrying those plus `linux-sandbox` would be given it. Dropping one label that every ordinary request names is the only control Running Man has before a job is assigned. `[self-hosted]` alone still matches everything, as documented since 008.
 
 **Why standard input.** Today the configuration is in the environment of the `docker` child, named and not valued on the command line. `sbx exec -e NAME` may behave the same, but the environment of an exec is more likely to be recorded by a daemon than a byte stream is, and the Proxmox channel is a byte stream too: one launcher script (`read` one line, export, `exec` the runner) serves both methods.
 
@@ -122,7 +122,7 @@ docs/                   # operator guide chapter; the template build script (ope
 
 | Feature | Change |
 | --- | --- |
-| 008 labels | Three reserved labels; the `-engine` suffix reserved; `labelsOf` has a second shape. Ordinary offerings' labels are byte for byte what they were (a table test). |
+| 008 labels | Three reserved labels; the `-sandbox` suffix reserved; `labelsOf` has a second shape. Ordinary offerings' labels are byte for byte what they were (a table test). |
 | 008 offerings | `KnownOffering` gains `kind`. `platform` is absent for an engine offering (no engine platform is named to anything). |
 | 008 isolation | Unchanged for containers. Engine offerings carry their own findings in their measurements. |
 | 009 setup, remove | Setup prints one line when a method's tool is found. Remove deletes the method files and the host's machines. |

@@ -22,7 +22,7 @@ The redacted pool export gains the same fields and nothing else.
 
 | Route | Change |
 | --- | --- |
-| `PUT /api/hosts/:hostId` (`deploymentLabel`, `extraLabels`) | refuses a label ending in `-engine`, and the labels `linux-engine`, `sbx-sandbox`, `proxmox-vm`, with the existing error shape and a sentence saying why |
+| `PUT /api/hosts/:hostId` (`deploymentLabel`, `extraLabels`) | refuses a label ending in `-sandbox`, and the labels `linux-sandbox`, `sbx-sandbox`, `proxmox-vm`, with the existing error shape and a sentence saying why |
 | pairing-code creation (a label for the new host) | the same refusal |
 | capacity of an offering (target, Drain, Resume) | accepts an engine offering as any other; bounded by the maximum the host set |
 

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
-import { DEFAULT_RUNNER_VERSION, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
+import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
 import { PROBE_MAX_AGE_MS } from "../../worker/methods/sbx";
 import { RELEASE_PATTERNS, SBX_UNSET, SCRIPTS } from "../../worker/methods/sbx-env";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
@@ -155,7 +155,7 @@ describe("engine runners in the documents (013, increment B)", () => {
   test("every slot that names the kind says the constraint, and that it was not validated live", () => {
     for (const path of ["docs/engine-runners.md", "docs/hosts.md", "docs/operator-guide.md", "docs/mac-worker.md", "README.md", "SECURITY.md"]) {
       const page = flat(read(path));
-      expect([path, page.includes("linux-engine") || page.includes("sbx")]).toEqual([path, true]);
+      expect([path, page.includes("linux-sandbox") || page.includes("sbx")]).toEqual([path, true]);
       expect([path, (CONSTRAINT.test(page) && page.includes("Docker's terms")) || page.includes("opens with the constraint on Docker's terms")]).toEqual([path, true]);
       expect([path, /not (been )?validated live|Not validated live/.test(page)]).toEqual([path, true]);
     }
@@ -170,13 +170,13 @@ describe("engine runners in the documents (013, increment B)", () => {
   });
 
   test("the routing example is the labels an engine runner registers with, and no container runner has them all", () => {
-    expect(text).toContain("runs-on: [self-hosted, linux-engine, ARM64]");
-    expect(text).toContain("runs-on: [self-hosted, <host label>-engine]");
+    expect(text).toContain("runs-on: [self-hosted, linux-sandbox, ARM64]");
+    expect(text).toContain("runs-on: [self-hosted, <host label>-sandbox]");
     const workflow = Bun.YAML.parse(read("docs/proof-workflow/running-man-engine.yml")) as { on: Record<string, unknown>; permissions: Record<string, string>; jobs: Record<string, { "runs-on": string[] }> };
     expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
     expect(workflow.permissions).toEqual({});
     const asked = Object.values(workflow.jobs)[0]!["runs-on"];
-    expect(asked).toEqual(["self-hosted", "linux-engine", "ARM64"]);
+    expect(asked).toEqual(["self-hosted", "linux-sandbox", "ARM64"]);
     const has = (labels: string[]) => asked.every((label) => labels.some((own) => own.toLowerCase() === label.toLowerCase()));
     expect(has(labelsOf(LINUX_ARM64_SBX, "rm-studio", ["fleet"]))).toBe(true);
     expect(has(labelsOf(LINUX_ARM64, "rm-studio", ["fleet"]))).toBe(false);
@@ -308,8 +308,10 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(SCRIPTS.launcher.script).toContain("export ACTIONS_RUNNER_INPUT_JITCONFIG");
     expect(PROBE_MAX_AGE_MS).toBe(15 * 60_000);
     expect(text).toContain("less than fifteen minutes");
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(11);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(6);
+    expect(githubAllowList({ wildcards: "none" })).toHaveLength(11);
+    expect(githubAllowList({ wildcards: "actions" })).toHaveLength(6);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(25);
   });
 });
 
@@ -354,8 +356,30 @@ describe("what the operator reported from the Mac is recorded as reported, and t
   });
 
   test("the guide and the security page say the same as the code: the list, the template, the folder, --force, and what is unproven", () => {
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
+    expect(githubAllowList({ wildcards: "actions" })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(25);
     for (const entry of releaseAllowList({ wildcards: "actions", template: null })) expect(read("docs/engine-runners.md")).toContain(`\n${entry}\n`);
+    // What a build fetches (D11, the owner's decision of 2027-01-01): the guide shows the groups as the worker holds
+    // them, in one block, every name; says of each name that was not observed that it is NOT VERIFIED; and says
+    // plainly what the list means.
+    const page = read("docs/engine-runners.md");
+    const block = BUILD_GROUPS.map((group) => [`# ${group.what}`, ...group.names.map((entry) => entry.name)].join("\n")).join("\n");
+    expect(page).toContain("```\n" + block + "\n```");
+    expect(BUILD_GROUPS.flatMap((group) => group.names)).toHaveLength(19);
+    const unverified = page.split("\n\n").join("\n").split("\n- ").filter((item) => item.startsWith("**NOT VERIFIED")).join(" ").replace(/\s+/g, " ");
+    for (const entry of BUILD_GROUPS.flatMap((group) => group.names)) expect([entry.name, unverified.includes(`\`${entry.name}\``)]).toEqual([entry.name, entry.seen === "not observed"]);
+    expect(unverified).toContain("**NOT VERIFIED — plain HTTP.**");
+    expect(unverified).toContain("The worker's rules are **by host name only**");
+    for (const said of [
+      "**Every job of this kind can reach every one of these hosts**",
+      "**A job can therefore send data to them.**",
+      "npm and PyPI accept a package from whoever holds a token",
+      "**Log storage stays exact.**",
+      "**The list cannot be narrowed on one host.**",
+      "**A private registry is added by its name**",
+      "These names were not tried from inside a sandbox",
+    ]) expect([said, page.replace(/\s+/g, " ").includes(said)]).toEqual([said, true]);
+    expect(page).not.toContain("the registries a build pulls\nfrom, package registries, your own network");
     expect(guide).toContain("running-man-worker engine sbx template");
     expect(guide).toContain(`another version than ${DEFAULT_RUNNER_VERSION}`);
     expect(guide).toContain("**The digest is always yours to give**");
@@ -411,7 +435,21 @@ describe("what the second review corrected in the documents: no sentence promise
     expect(guide).toContain("**and holds no other rule**");
     // The filesystem policy a clean installation was reported to have: recorded, not interpreted, and said so.
     expect(guide).toContain("**The filesystem policy is not interpreted.**");
-    expect(security).toContain("The worker does **not** interpret it");
+    expect(security).toContain("The worker does **not** interpret them");
+    // What the filesystem rules are by default, and what the control is instead: said in both places.
+    for (const page of [guide, flat(security)]) {
+      expect(page).toContain("**allow every path, to read and to write**");
+      expect(page).toContain("is **given no folder**");
+      expect(page).toContain("**read from inside**");
+    }
+    expect(guide).not.toContain("`local-policy`");
+    // The third report is recorded as reported, with the table of every answer of the tool that is read.
+    const proof = read("specs/013-engine-runners/evidence/proof-sbx-mac.md");
+    expect(proof).toContain("**Third report: a read-only look at what `sbx` 0.57.0 prints (reported by the operator; not verified by us; nothing was made or changed).**");
+    expect(proof).toContain("| Command | What is read | Seen on the real tool | If it is absent or otherwise |");
+    for (const command of ["`version`", "`daemon status`", "`diagnose --format json`", "`ls --json`", "`policy ls --format json`", "`secret ls --json`", "`template ls --format json`", "`policy check network", "`policy log <name> --json`", "`exec <name>"]) {
+      expect([command, proof.split("\n").some((line) => line.startsWith(`| ${command}`))]).toEqual([command, true]);
+    }
     expect(read("specs/013-engine-runners/evidence/proof-sbx-mac.md")).toContain("**No wildcard rule is left**");
     expect(guide).toContain("no test of this project decides it in general");
     expect(guide).toContain("covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`");
@@ -447,15 +485,19 @@ describe("what the second review corrected in the documents: no sentence promise
     const rows = acceptance.split("\n").filter((line) => /^\| [SB]-\d+ \|/.test(line));
     const row = (id: string) => rows.find((line) => line.startsWith(`| ${id} |`)) ?? "";
     for (const [id, about] of [
-      ["S-25", "`sbx policy ls --format json` lists a rule of **one sandbox**"],
-      ["S-26", "`sandbox-kit-assembled:<x.y.z>`"],
+      ["S-25", "A rule of **one sandbox** is listed"],
+      ["S-26", "`docker.io/library/sandbox-kit-assembled`"],
       ["S-27", "while the daemon restarts"],
       ["S-28", "`pgrep`, `nc`"],
       ["S-29", "Where a forwarded SSH agent's socket appears"],
       ["S-30", "`--template <name>` on `create`"],
       ["S-31", "onto a name that already exists"],
       ["S-32", "also when something is stored"],
-      ["S-33", "**the two paths** `local-policy` allows"],
+      ["S-33", "allow every path (`**`) to read and to write"],
+      ["S-34", "its name was not reported"],
+      ["S-35", "`docker.io/library/running-man-runner`"],
+      ["S-36", "ls -ld /home/agent /home/agent/actions-runner"],
+      ["S-37", "python3 -m venv"],
       ["B-53", "A rule of your own for all sandboxes"],
       ["B-54", "`sbx daemon restart`"],
       ["B-55", "another digest"],

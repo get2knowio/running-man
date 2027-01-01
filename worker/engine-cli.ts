@@ -30,7 +30,8 @@ import {
   MIN_SBX_VERSION,
   readBlocked,
   readSbxConfig,
-  releaseAllowList,
+  githubAllowList,
+  BUILD_GROUPS,
   SBX_OFFERING,
   writeSbxConfig,
   type SbxConfig,
@@ -40,8 +41,8 @@ import { readLimit, writeOfferingLimit } from "./limits";
 import type { Io } from "./main";
 import type { MethodContext } from "./method";
 import { createSbxMethod, markOf, type SbxMeasurement, type SbxOptions } from "./methods/sbx";
-import { listOf, parseSandboxes, staticCheck, type CheckLine, type Held } from "./methods/sbx-check";
-import { createArgs, createSbx, removeRule, said, startArgs, templateKit, templateName, tokens } from "./methods/sbx-env";
+import { findTemplate, isKit, parseSandboxes, parseTemplates, shownTemplate, staticCheck, templateForms, type CheckLine, type Held, type ListedTemplate } from "./methods/sbx-check";
+import { createArgs, createSbx, removeRule, said, startArgs, templateName, tokens } from "./methods/sbx-env";
 import { DOWNLOAD_RULES, elfOf, sharedMounts } from "./methods/sbx-probe";
 import { makeRoot } from "./methods/sbx-folder";
 import type { Platform } from "./platform";
@@ -171,6 +172,7 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
     runner,
     template: outdated ? null : (values.template ?? kept?.template ?? null),
     templateRunner: outdated || values.template !== undefined ? null : savedWith,
+    templateImage: outdated || values.template !== undefined ? null : (kept?.templateImage ?? null),
     // What the tool was seen to make at that save stays recorded: `engine sbx template --remove` still knows it.
     templateKit: kept?.templateKit ?? null,
     folder: values["empty-folder"] ? "empty" : values["no-folder"] ? "none" : (kept?.folder ?? "none"),
@@ -198,6 +200,7 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
       : "Sandboxes are each given an empty folder of their own (--empty-folder)."
   );
   io.out(config.wildcards === "actions" ? "The allow list uses one pattern, for GitHub's Actions service. Log storage is on it by one exact name only: `running-man-worker engine blocked` shows what a job was not allowed to reach." : "The allow list is written out by name (--wildcards none): a name GitHub adds is not on it.");
+  io.out(`Besides GitHub, every job can reach Docker Hub, GitHub's container registry and the common package registries (${BUILD_GROUPS.reduce((count, group) => count + group.names.length, 0)} names, each written out): \`running-man-worker engine allow --list\` shows them.`);
   const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full", io.env);
   for (const line of fixed.lines) io.out(lineOf(line));
   if (fixed.hold) for (const line of holdLines(fixed.hold)) io.out(line);
@@ -205,7 +208,7 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
   const max = (await readLimit(io.home)).offerings?.[SBX_OFFERING] ?? 0;
   io.out(reserve(config, max));
   io.out("Running Man changes no setting of Docker Sandboxes. Restart the worker for the kind to be offered: `running-man-worker service stop`, then `running-man-worker service start`.");
-  io.out(`Workflows ask for it with: runs-on: [self-hosted, linux-engine, ARM64]`);
+  io.out(`Workflows ask for it with: runs-on: [self-hosted, linux-sandbox, ARM64]`);
   return OK;
 }
 
@@ -225,19 +228,13 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
   if (mark === null) return REFUSED;
   const root = engineRoot(io.home);
   const sbx = createSbx(io.runner, { path: config.sbxPath, mark, root, template: null, ...(io.signal ? { ending: io.signal } : {}) });
-  /** What the tool lists as templates: every name an entry goes by, and its id where it gives one. Null: could not be read. */
-  const images = async (): Promise<Array<{ names: string[]; id: string | null }> | null> => {
+  /** What the tool lists as templates (`parseTemplates`). Null: could not be read. */
+  const images = async (): Promise<ListedTemplate[] | null> => {
     const asked = await sbx.run(["template", "ls", "--format", "json"]);
-    const list = asked.exitCode === 0 ? listOf(asked.stdout, "templates", "items") : null;
-    return list === null
-      ? null
-      : list.map((entry) => {
-          const fields = typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
-          const id = [fields.id, fields.ID, fields.image_id, fields.digest].find((value): value is string => typeof value === "string" && /^[A-Za-z0-9:._-]{1,128}$/.test(value));
-          return { names: [fields.name, fields.tag, fields.reference].filter((name): name is string => typeof name === "string"), id: id ?? null };
-        });
+    return asked.exitCode === 0 ? parseTemplates(asked.stdout) : null;
   };
-  const listed = async (): Promise<string[] | null> => (await images())?.flatMap((image) => image.names) ?? null;
+  const kitName = (entry: ListedTemplate) => `sandbox-kit-assembled:${entry.tag}`;
+  const lookedFor = (name: string) => templateForms(name).repositories.map((repository) => `${repository}:${templateForms(name).tag}`).join(" or ");
 
   if (values.remove) {
     const own = config.template !== null && /^running-man-runner:/.test(config.template) ? config.template : null;
@@ -245,24 +242,25 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
       io.err("No template saved by this command is recorded on this host. Nothing was changed.");
       return REFUSED;
     }
-    const version = own.split(":")[1]!;
-    await sbx.run(["template", "rm", templateName(version)]);
+    await sbx.run(["template", "rm", own]);
     // The second image the tool keeps of a saved template (reported). It is removed only if THIS command was seen
-    // to bring it about at the save — it was not there before, and was there after — and, where the tool gave it
-    // an id then, only while it still has that id. Somebody else's image under the same name is not the worker's.
-    const kit = config.templateKit !== null && config.templateKit.name === templateKit(version) ? config.templateKit : null;
-    const now = kit === null ? undefined : (await images())?.find((image) => image.names.includes(kit.name));
-    const ours = kit !== null && now !== undefined && (kit.id === null || now.id === kit.id);
+    // to bring it about at the save — it was not listed before, and was after — and only while the tool still
+    // lists it under the id it had then. Somebody else's image, or a leftover of an earlier save, is not the worker's.
+    const kit = config.templateKit;
+    const now = kit === null ? undefined : (await images())?.find((image) => isKit(image) && kitName(image) === kit.name);
+    const ours = kit !== null && now !== undefined && now.id === kit.id;
     if (ours) await sbx.run(["template", "rm", kit!.name]);
-    const left = await listed();
-    await writeSbxConfig(io.home, { ...config, template: null, templateRunner: null, templateKit: null });
+    const left = await images();
+    await writeSbxConfig(io.home, { ...config, template: null, templateRunner: null, templateKit: null, templateImage: null });
     io.out(`${own} is no longer what sandboxes are made from: each downloads and verifies the runner again.`);
-    io.out(left === null ? "Whether the tool still holds the template could not be read: `sbx template ls`." : left.includes(own) ? `The tool still lists ${own}: \`sbx template rm ${own}\`.` : `Removed from the tool: ${templateName(version)}.`);
-    if (left !== null && !left.includes(own)) {
+    const still = left === null ? null : findTemplate(left, own).length > 0;
+    io.out(still === null ? "Whether the tool still holds the template could not be read: `sbx template ls`." : still ? `The tool still lists ${own}: \`sbx template rm ${own}\`.` : `Removed from the tool: ${own}.`);
+    if (left !== null && !still) {
+      const kits = left.filter(isKit);
       io.out(
         ours
-          ? left.includes(kit!.name) ? `The tool still lists ${kit!.name}: \`sbx template rm ${kit!.name}\`.` : `Removed as well, because this command was seen to make it: ${kit!.name}.`
-          : `The tool was reported to keep a second image of a saved template, ${templateKit(version)}. This command did not see itself make one (or it is no longer the same image), so it removed none: look with \`sbx template ls\` and your container engine's image list, and remove it yourself if it is there and is not yours.`
+          ? kits.some((image) => kitName(image) === kit!.name) ? `The tool still lists ${kit!.name}: \`sbx template rm ${kit!.name}\`.` : `Removed as well, because this command was seen to make it: ${kit!.name}.`
+          : `The tool keeps a second image of a saved template (\`sandbox-kit-assembled\`). This command did not see itself make one (or it is no longer the same image), so it removed none.${kits.length > 0 ? ` The tool lists ${kits.length} such image(s) now: ${kits.map(shownTemplate).join(", ")}. Remove one yourself only if it is not in use and is not somebody else's: \`sbx template rm <name>\`.` : ""}`
       );
     }
     return OK;
@@ -284,11 +282,12 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
   // Before anything is made: a template of that name that is already there is not saved over. Whether the tool
   // would replace it, refuse, or keep the old one under the new record was not reported.
   const before = await images();
-  if (before === null || before.some((image) => image.names.includes(saved))) {
+  if (before === null || findTemplate(before, saved).length > 0) {
     io.err(before === null ? "The tool's templates could not be listed. Nothing was changed." : `The tool already holds a template named ${saved}. Remove it first (\`running-man-worker engine sbx template --remove\`, or \`sbx template rm ${saved}\`), then run this again. Nothing was changed.`);
     return REFUSED;
   }
-  const kitBefore = before.some((image) => image.names.includes(templateKit(config.runner!.version)));
+  const key = (image: ListedTemplate) => `${image.repository}:${image.tag}@${image.id ?? ""}`;
+  const listedBefore = new Set(before.map(key));
   const failed = (why: string, seen?: string): number => {
     io.err(`${why}${seen ? ` (${seen})` : ""}. No template was saved, and nothing was changed.`);
     return REFUSED;
@@ -318,13 +317,26 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
     const now = after.exitCode === 0 ? parseSandboxes(after.stdout)?.find((sandbox) => sandbox.name === name) : undefined;
     if (now === undefined || now.running !== false) return failed("That sandbox could not be seen to be stopped", said(stopped));
     const save = await sbx.run(["template", "save", name, saved], { timeoutMs: 10 * 60_000 });
+    if (save.exitCode !== 0) return failed("The template could not be saved", said(save));
     const have = await images();
-    if (save.exitCode !== 0 || have === null || !have.some((image) => image.names.includes(saved))) return failed("The template could not be saved, or is not among the tool's templates afterwards", said(save));
-    // The second image, recorded only if this save was seen to bring it about.
-    const kit = kitBefore ? undefined : have.find((image) => image.names.includes(templateKit(config.runner!.version)));
-    await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateKit: kit ? { name: templateKit(config.runner.version), id: kit.id } : null });
+    const fresh = have?.filter((image) => !listedBefore.has(key(image))) ?? [];
+    const mine = have === null ? [] : findTemplate(have, saved);
+    if (have === null || mine.length !== 1) {
+      // The save said it worked, and the tool's list does not show the template where this release looks for it.
+      // Under what repository and tag a saved template is listed was never reported: so this is said in full, the
+      // template is not recorded, and whatever is new in the list is named for the owner to remove.
+      io.err(`\`sbx template save\` exited 0, but ${have === null ? "the tool's templates could not be listed afterwards" : mine.length === 0 ? "the tool's list does not show the template" : "the tool lists it more than once"}. Looked for: ${lookedFor(saved)}.`);
+      if (have !== null) io.err(fresh.length > 0 ? `Listed now and not before the save: ${fresh.map(shownTemplate).join(", ")}.` : "Nothing is listed now that was not listed before the save.");
+      io.err("No template was recorded: sandboxes go on downloading and verifying the runner, as before.");
+      io.err(have === null || fresh.length === 0 ? "Look with `sbx template ls`; if the save left a template or an image behind, remove it with `sbx template rm <name>`." : `If those are what this save left behind, remove them: ${fresh.map((image) => `\`sbx template rm ${shownTemplate(image)}\``).join(", ")}. Please report what was listed: this release does not know that form.`);
+      return REFUSED;
+    }
+    // The second image, recorded only if this save was seen to bring it about: exactly one, not listed before.
+    const kits = fresh.filter(isKit);
+    const kit = kits.length === 1 ? kits[0]! : null;
+    await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateKit: kit ? { name: kitName(kit), id: kit.id } : null, templateImage: { id: mine[0]!.id, digest: mine[0]!.digest } });
     io.out(`Saved ${saved}: the Actions runner ${config.runner.version}, verified by SHA-256, on the tool's stock image.`);
-    io.out("Sandboxes are made from it from now on, without a pull and without a download. No download host is on a job's allow list.");
+    io.out("Sandboxes are made from it from now on, without a pull and without a download by the worker.");
     io.out("`running-man-worker check` tests a sandbox made from it; until that has passed, nothing is started. `running-man-worker engine sbx template --remove` goes back.");
     return OK;
   } finally {
@@ -368,8 +380,14 @@ async function allow(io: Io, name: string | undefined, values: EngineValues): Pr
   const { config } = stored;
   if (values.list || name === undefined) {
     io.out(`A job's sandbox is given rules for these ${allowList(config).length} names and patterns, and for nothing else (the \`*\` stands for one label, never for a dot). That this keeps a job from everything else rests on the tool's own policy denying by default, which every check measures.`);
-    io.out("With this release:");
-    for (const entry of releaseAllowList(config)) io.out(`  ${entry}`);
+    io.out("With this release, for GitHub itself:");
+    for (const entry of githubAllowList(config)) io.out(`  ${entry}`);
+    io.out("With this release, for what a build fetches (every job of this kind can reach these, and so can send data to them):");
+    for (const group of BUILD_GROUPS) {
+      io.out(`  ${group.what}:`);
+      for (const entry of group.names) io.out(`    ${entry.name}`);
+    }
+    io.out("A name of this release cannot be taken off on one host: the list can only be added to.");
     io.out(config.allow.length ? "Added on this host:" : "Added on this host: none");
     for (const entry of config.allow) io.out(`  ${entry}`);
     return OK;
@@ -499,7 +517,7 @@ export async function engineCheck(io: Io, platform: Platform, imageRef: string, 
   const blockedNow = parseBlocked(measured.egress_blocked);
   if (blockedNow && blockedSentence(blockedNow)) lines.push(`  ${blockedSentence(blockedNow)}`);
   if (stored.state === "set") lines.push(`  ${reserve(stored.config, max)}`);
-  lines.push(`  Asked for with: runs-on: [self-hosted, linux-engine, ARM64]`);
+  lines.push(`  Asked for with: runs-on: [self-hosted, linux-sandbox, ARM64]`);
   return { lines, json: { offering: SBX_OFFERING, held: measurement.hold !== null, hold: measurement.hold, measured, max, licence: LICENCE_CONSTRAINT } };
 }
 

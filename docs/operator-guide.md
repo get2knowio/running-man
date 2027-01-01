@@ -349,8 +349,13 @@ and it is held, with the reason and the command shown on the host's row, until
 every check passes. It is experimental: nothing of it has been validated
 against a real `sbx` by the project, and the acceptance checklist is pending.
 Host labels `linux-engine`, `sbx-sandbox`, `proxmox-vm` and any label ending in
-`-engine` are now reserved; a host that already carries one holds engine
-runners everywhere until the label is changed. See
+`-engine` were reserved by that release; a host that already carries a reserved
+label holds engine runners everywhere until the label is changed. **Changed
+after 0.13.1**, before the kind was on anywhere: the kind's label is
+`linux-sandbox` and a host's is `<host label>-sandbox`, so the reserved labels
+are now `linux-sandbox`, `sbx-sandbox`, `proxmox-vm` and any label ending in
+`-sandbox`; `linux-engine` and labels ending in `-engine` are ordinary labels
+again, and no runner is registered with them. See
 [engine runners](./engine-runners.md).
 
 Coming to 0.9.2 from 0.9.1 (the whole landscape on the home page): no
@@ -783,7 +788,7 @@ No live check has been carried out.
 
 A container runner has no container engine, and Running Man never mounts the host's Docker socket
 into one. For a job that runs `docker build` or `docker run`, an Apple Silicon Mac can offer
-**engine runners** (`runs-on: [self-hosted, linux-engine, ARM64]`): each job gets a virtual machine
+**engine runners** (`runs-on: [self-hosted, linux-sandbox, ARM64]`): each job gets a virtual machine
 of its own with an engine inside. The kind is turned on on the Mac, by its owner, and is held
 whenever one of its safety checks was not measured true. It uses Docker's `sbx` under Docker's
 terms — accepted for now; not for commercial or multi-tenant use until re-read — and has not been
@@ -794,7 +799,7 @@ validated live. See [engine-runners.md](./engine-runners.md).
 | Where the job runs | What it can use today |
 | --- | --- |
 | A container runner, on any host (`docker-container`) | **None.** The runner has no engine socket and is never started privileged — by design, and that does not change. A step that runs `docker build`, `docker run` or `docker compose` has no engine to talk to and fails |
-| An Apple Silicon Mac | The sandboxed engine kind, `runs-on: [self-hosted, linux-engine, ARM64]`, **where the Mac's owner has turned it on**. Built; not validated live |
+| An Apple Silicon Mac | The sandboxed engine kind, `runs-on: [self-hosted, linux-sandbox, ARM64]`, **where the Mac's owner has turned it on**. Built; not validated live |
 | A Linux host | **Nothing yet.** Planned, each as an issue: Docker's `sbx` on one bare-metal Linux host, tried first (issue #150); a kind that makes a throwaway Incus (LXC) instance per job (issue #243); and the hypervisor method, a throwaway virtual machine per job (issue #149) |
 
 Until a Linux kind exists, send such a job to a Mac's engine kind or to a cloud

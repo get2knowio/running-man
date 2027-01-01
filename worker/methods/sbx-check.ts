@@ -57,17 +57,6 @@ const json = (text: string): unknown => {
     return undefined;
   }
 };
-/**
- * A list the tool printed, bare or under one of these keys. Null for anything else — also for no output at all:
- * a tool that printed nothing has not said "none", and is never read as if it had.
- */
-export const listOf = (stdout: string, ...keys: string[]): unknown[] | null => {
-  const value = json(stdout.trim());
-  if (Array.isArray(value)) return value;
-  if (typeof value !== "object" || value === null) return null;
-  for (const key of keys) if (Array.isArray((value as Record<string, unknown>)[key])) return (value as Record<string, unknown[]>)[key]!;
-  return null;
-};
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 
@@ -86,6 +75,126 @@ export function storedCount(stdout: string): number | null {
   return lists.reduce((sum: number, list) => sum + (list as unknown[]).length, 0) + count;
 }
 
+/** The one word among an entry's own values that is one of these; null when there is none, or more than one. */
+const oneOf = (fields: Record<string, unknown>, words: readonly string[]): string | null => {
+  const found = new Set(Object.values(fields).filter((value): value is string => typeof value === "string" && words.includes(value)));
+  return found.size === 1 ? [...found][0]! : null;
+};
+const strings = (value: unknown): string[] | null => (Array.isArray(value) && value.every((entry) => typeof entry === "string") ? (value as string[]) : null);
+
+/**
+ * `sbx policy ls --format json`, as REPORTED from a Mac running 0.57.0 with nothing of ours on it (not seen by
+ * this project): `{"rules":[…]}`, three entries —
+ *
+ *   resource_type "filesystem:read",  allow, resources ["**"], actions ["fs:mount:read"]
+ *   resource_type "filesystem:write", allow, resources ["**"], actions ["fs:mount:read","fs:mount:write"]
+ *   resource_type "network",          deny,  resources ["**"], actions ["net:connect:tcp","net:connect:udp"]
+ *
+ * each with scope "global", applies_to "all", status "active". There is no `type`, `kind` or `sandbox` field.
+ *
+ * What is read, and nothing else:
+ *  - the sort, from `resource_type`: what stands before its first ":" — `network` or `filesystem`;
+ *  - allow or deny: the name of that field was not reported, only its value, so it is the one value of the entry
+ *    that is exactly "allow" or "deny" (none, or both, is "cannot be read");
+ *  - for all sandboxes: `scope` "global" and `applies_to` "all". A rule of ONE sandbox was not seen; it counts
+ *    as this host's own only when it is not global and `applies_to` (or a `sandbox` field) is exactly the name
+ *    of a sandbox with this host's mark. Any other scope is unknown;
+ *  - `status`: only "active" makes a deny count. An allow counts whatever its status — one that is not in
+ *    force now may be put in force without the worker hearing of it.
+ */
+export interface PolicyRead {
+  /** A network rule, for all sandboxes, in force, that denies every destination by TCP and by UDP. */
+  denies: boolean;
+  /** Network rules that allow and are not recognisably one of this host's own sandboxes. */
+  foreign: number;
+  /** Entries whose sort, or whose allow/deny, could not be read. */
+  unread: number;
+  /** Filesystem entries: recorded, never judged. */
+  filesystem: string[];
+  count: number;
+}
+export function readPolicy(stdout: string, mark: string): PolicyRead | null {
+  const rules = record(json(stdout.trim()))?.rules;
+  if (!Array.isArray(rules)) return null;
+  const ours = new RegExp(`^rm-${mark}-[A-Za-z0-9_-]{1,80}$`);
+  const read: PolicyRead = { denies: false, foreign: 0, unread: 0, filesystem: [], count: rules.length };
+  for (const rule of rules) {
+    const fields = record(rule);
+    const sort = fields === null ? "" : text(fields.resource_type).split(":")[0]!;
+    if (fields === null || (sort !== "network" && sort !== "filesystem")) {
+      read.unread += 1;
+      continue;
+    }
+    const decision = oneOf(fields, ["allow", "deny"]);
+    const resources = strings(fields.resources);
+    if (sort === "filesystem") {
+      // Not interpreted. Only words the worker itself knows are shown; a path the tool lists is counted.
+      const access = /^filesystem:(read|write)$/.exec(text(fields.resource_type))?.[1] ?? "access of a sort not shown";
+      read.filesystem.push(`${access}: ${decision ?? "allow or deny not read"}, ${resources === null ? "its resources not read" : resources.length === 1 && resources[0] === "**" ? "every path (`**`)" : `${resources.length} path(s)`}`);
+      continue;
+    }
+    if (decision === null) {
+      read.unread += 1;
+      continue;
+    }
+    const all = fields.scope === "global" && fields.applies_to === "all";
+    if (decision === "deny") {
+      const actions = strings(fields.actions) ?? [];
+      // Recognised by what it is, not by what it is called. Any other deny widens nothing and is passed over.
+      if (all && fields.status === "active" && resources?.length === 1 && resources[0] === "**" && actions.includes("net:connect:tcp") && actions.includes("net:connect:udp")) read.denies = true;
+      continue;
+    }
+    const own = !all && fields.scope !== "global" && fields.applies_to !== "all" && (ours.test(text(fields.applies_to)) || ours.test(text(fields.sandbox)));
+    if (!own) read.foreign += 1;
+  }
+  return read;
+}
+
+/**
+ * `sbx template ls --format json`, as REPORTED (0.57.0): a bare list of
+ * `{id, repository, tag, digest, flavor, created_at, size}` — no `name`, no `reference`; `repository` fully
+ * qualified ("docker.io/library/sandbox-kit-assembled"). Null for anything else: an object, an entry without a
+ * `repository` and a `tag`, no output.
+ */
+export interface ListedTemplate {
+  repository: string;
+  tag: string;
+  id: string | null;
+  digest: string | null;
+}
+const IMAGE_ID = /^[A-Za-z0-9:._-]{1,128}$/;
+export function parseTemplates(stdout: string): ListedTemplate[] | null {
+  const list = json(stdout.trim());
+  if (!Array.isArray(list)) return null;
+  const out: ListedTemplate[] = [];
+  for (const entry of list) {
+    const fields = record(entry);
+    if (fields === null || typeof fields.repository !== "string" || fields.repository === "" || typeof fields.tag !== "string" || fields.tag === "") return null;
+    const safe = (value: unknown) => (typeof value === "string" && IMAGE_ID.test(value) ? value : null);
+    out.push({ repository: fields.repository, tag: fields.tag, id: safe(fields.id), digest: safe(fields.digest) });
+  }
+  return out;
+}
+/** `repository:tag`, for a terminal: only if both are plain names — never free text of the tool's. */
+export const shownTemplate = (entry: ListedTemplate): string => (/^[a-z0-9][a-z0-9._/-]{0,120}$/.test(entry.repository) && /^[A-Za-z0-9._-]{1,100}$/.test(entry.tag) ? `${entry.repository}:${entry.tag}` : "(an entry whose name is not shown)");
+/**
+ * What a template name is looked for as. A name without a "/" — the worker's own `running-man-runner:<x.y.z>`
+ * — is the repository `<name>` or `docker.io/library/<name>`, and no other prefix; a name with a "/" is that
+ * repository as written. The tag is the one written, exactly. A name without a tag is looked for under no tag:
+ * it matches nothing, and holds.
+ */
+export const templateForms = (name: string): { repositories: string[]; tag: string | null } => {
+  const at = name.lastIndexOf(":");
+  const [repository, tag] = at > 0 && !name.slice(at).includes("/") ? [name.slice(0, at), name.slice(at + 1)] : [name, null];
+  return { repositories: repository.includes("/") ? [repository] : [repository, `docker.io/library/${repository}`], tag };
+};
+export const findTemplate = (list: ListedTemplate[], name: string): ListedTemplate[] => {
+  const { repositories, tag } = templateForms(name);
+  return tag === null ? [] : list.filter((entry) => repositories.includes(entry.repository) && entry.tag === tag);
+};
+/** The second image the tool keeps of a saved template (reported: `docker.io/library/sandbox-kit-assembled`, a 16-hex tag). */
+export const isKit = (entry: ListedTemplate): boolean => entry.repository === "sandbox-kit-assembled" || entry.repository === "docker.io/library/sandbox-kit-assembled";
+
 const RUNNING = ["running", "up", "active"];
 const NOT_RUNNING = ["stopped", "exited", "created", "paused", "dead", "terminated", "removing"];
 
@@ -94,14 +203,16 @@ const NOT_RUNNING = ["stopped", "exited", "created", "paused", "dead", "terminat
  * word this release does not know — which is never read as "stopped". Null for the whole: it could not be read.
  */
 export function parseSandboxes(stdout: string): Array<{ name: string; running: boolean | null }> | null {
-  const list = listOf(stdout, "sandboxes", "items");
-  if (list === null) return null;
+  // Reported: a bare list (`[]` with nothing there). An object around it was never seen, and is not read.
+  const list = json(stdout.trim());
+  if (!Array.isArray(list)) return null;
   const out: Array<{ name: string; running: boolean | null }> = [];
   for (const entry of list) {
     const fields = record(entry);
-    const name = fields ? text(fields.name) || text(fields.Name) : "";
+    const name = fields ? text(fields.name) : "";
     if (!fields || !name) return null;
-    const state = (text(fields.status) || text(fields.state) || text(fields.Status) || text(fields.State)).toLowerCase();
+    // The field and the words for a sandbox's state were NOT seen: a word that is not listed is "cannot tell".
+    const state = (text(fields.status) || text(fields.state)).toLowerCase();
     out.push({ name, running: RUNNING.includes(state) ? true : NOT_RUNNING.includes(state) ? false : null });
   }
   return out;
@@ -157,17 +268,22 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
   if (scope === "full") {
     // Asked, and never started: a daemon this worker started would carry the worker's own environment.
     const daemon = await sbx.run(["daemon", "status"]);
-    const up = daemon.exitCode === 0 && !/not running|stopped|inactive/i.test(daemon.stdout);
+    // Reported: exit 0 with "Status: running". It has to SAY that it runs; an exit status alone is not read as it.
+    const up = daemon.exitCode === 0 && /\brunning\b/i.test(daemon.stdout) && !/not running|stopped|inactive/i.test(daemon.stdout);
     if (!note("its daemon is running for this account", up ? null : held("engine_daemon_down", null, said(daemon)), up ? "running" : said(daemon))) return done();
 
+    // Reported (0.57.0): `{version, checks[21], summary}`, each check with an id and one of pass / warn / skip.
+    // ONE of them is read: `virtualization`, by that exact id. The others say nothing the worker relies on —
+    // the daemon, the sign-in and the network policy are each measured directly, above and below — so a warn or
+    // a skip on any of them holds nothing. The name of the field that carries the status was not reported: it
+    // is the one value of the entry that is one of the status words.
     const diagnose = await sbx.run(["diagnose", "--format", "json"]);
-    const checks = diagnose.exitCode === 0 || diagnose.stdout.trim() !== "" ? listOf(diagnose.stdout, "checks", "results") : null;
-    const virtual = checks?.map(record).find((entry) => entry !== null && /virtuali[sz]ation/i.test(text(entry.id) || text(entry.name)));
-    const verdict = virtual ? Object.values(virtual).filter((value) => typeof value === "string").join(" ").toLowerCase() : "";
-    const supported = /\bsupported\b|\bok\b|\bpass(ed)?\b/.test(verdict) && !/unsupported|not supported|fail|unavailable/.test(verdict);
-    if (!virtual) {
+    const checks = record(json(diagnose.stdout.trim()))?.checks;
+    const virtual = Array.isArray(checks) ? checks.map(record).filter((entry) => entry !== null && entry.id === "virtualization") : [];
+    const verdict = virtual.length === 1 ? oneOf(virtual[0]!, ["pass", "warn", "skip", "fail", "error"]) : null;
+    if (verdict === null) {
       if (!note("hardware virtualisation", held("engine_tool_not_usable", "cannot_read_diagnose", said(diagnose)), "not read")) return done();
-    } else if (!note("hardware virtualisation", supported ? null : held("virtualisation_unavailable", null, verdict.slice(0, 200)), supported ? "supported" : verdict.slice(0, 80))) return done();
+    } else if (!note("hardware virtualisation", verdict === "pass" ? null : held("virtualisation_unavailable", null, verdict), verdict === "pass" ? "supported" : `the tool's own check says: ${verdict}`)) return done();
 
     const listed = await sbx.run(["ls", "--json"]);
     if (listed.exitCode !== 0 || parseSandboxes(listed.stdout) === null) {
@@ -180,66 +296,24 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
 
   // The policy: read at every launch as well, because it is what makes the allow list mean anything.
   const policy = await sbx.run(["policy", "ls", "--format", "json"]);
-  const rules = policy.exitCode === 0 ? listOf(policy.stdout, "rules", "policies") : null;
-  const names = rules?.map((rule) => text(record(rule)?.name) || text(record(rule)?.id)) ?? null;
-  // Outgoing connections are judged on NETWORK rules only. Reported from a Mac with nothing of ours on it: two
-  // entries, `default-deny-all` (network, deny) and `local-policy` (filesystem, one allow to read and one to
-  // write). Their JSON was not reported, so the sort of an entry is read from a `type` (or `kind`) field and,
-  // where there is none, known only for those two reported names. An entry of any other sort, or of none this
-  // release can read, is not passed over. Beside the deny-by-default rule a network rule must be one of this
-  // host's own sandboxes — recognised by a `sandbox` field naming one — or say itself that it denies: the
-  // owner's own "allow" for all sandboxes would apply to a job's sandbox as well.
-  const ours = new RegExp(`^rm-${sbx.mark}-[A-Za-z0-9_-]{1,80}$`);
-  const sortOf = (fields: Record<string, unknown>): "network" | "filesystem" | null => {
-    const said = (text(fields.type) || text(fields.kind)).toLowerCase();
-    if (said === "network" || said === "filesystem") return said;
-    if (said !== "" || fields.type !== undefined || fields.kind !== undefined) return null;
-    const name = text(fields.name) || text(fields.id);
-    return name === "default-deny-all" ? "network" : name === "local-policy" ? "filesystem" : null;
-  };
-  let foreign = 0;
-  let unread = 0;
-  let denies = false;
-  const filesystem: string[] = [];
-  for (const rule of rules ?? []) {
-    const fields = record(rule);
-    if (fields === null) {
-      foreign += 1;
-      continue;
-    }
-    if (typeof fields.sandbox === "string" && ours.test(fields.sandbox)) continue;
-    const name = text(fields.name) || text(fields.id);
-    const sort = sortOf(fields);
-    if (sort === "filesystem" && fields.sandbox === undefined) {
-      // Not interpreted: what it lets a sandbox read or write of the host is measured from inside, by the mounts.
-      const counts = Object.values(fields).filter((value) => Array.isArray(value)).reduce((sum: number, value) => sum + (value as unknown[]).length, 0);
-      filesystem.push(`${/^[a-z0-9-]{1,40}$/.test(name) ? name : "(a name not shown)"}: filesystem, ${counts > 0 ? `${counts} entr${counts === 1 ? "y" : "ies"} listed` : "its entries not listed here"}`);
-      continue;
-    }
-    if (sort === null) {
-      unread += 1;
-      continue;
-    }
-    if (sort === "network" && name === "default-deny-all" && fields.sandbox === undefined) {
-      denies = true;
-      continue;
-    }
-    const decision = (text(fields.decision) || text(fields.action) || text(fields.effect)).toLowerCase();
-    if (sort === "network" && fields.sandbox === undefined && decision === "deny") continue;
-    foreign += 1;
-  }
-  if (names === null || names.some((name) => name === "")) {
+  // Outgoing connections are judged on NETWORK rules only (`readPolicy`, above, says what is read of an entry).
+  // Beside the rule that denies everything, a network rule that allows must be one of this host's own
+  // sandboxes: the owner's own "allow" for all sandboxes would apply to a job's sandbox as well.
+  const read = policy.exitCode === 0 ? readPolicy(policy.stdout, sbx.mark) : null;
+  if (read === null) {
     if (!note("a network policy is set", held("engine_policy_not_set", "cannot_read_policy", said(policy)), "not read")) return done();
-  } else if (names.length === 0) {
+  } else if (read.count === 0) {
     if (!note("a network policy is set", held("engine_policy_not_set", "no_rule"), "none")) return done();
   } else {
+    const { denies, foreign, unread } = read;
     egress = denies && foreign === 0 && unread === 0 ? "limited" : "not_limited";
-    if (!note("outgoing connections are denied by default", denies ? null : held("engine_egress_not_limited", "egress_policy"), denies ? "deny by default" : "a policy is set, and its network rule does not deny by default")) return done();
-    if (!note("every entry of the policy is of a sort this release can read", unread === 0 ? null : held("engine_egress_not_limited", "policy_unknown_type", `${unread} entr${unread === 1 ? "y" : "ies"}`), unread === 0 ? "network and filesystem only" : `${unread} of another sort: \`sbx policy ls\``)) return done();
-    if (!note("no network rule but that one, and those of this host's own sandboxes", foreign === 0 ? null : held("engine_egress_not_limited", "policy_extra_rule", `${foreign} other rule(s)`), foreign === 0 ? "none" : `${foreign} other network rule(s): \`sbx policy ls\``)) return done();
-    // Recorded, never judged: the control for what of the host a sandbox can read or write is the list of what
-    // is shared in, read inside a test sandbox and inside every job's sandbox.
-    for (const line of filesystem) note("the filesystem policy (recorded, not interpreted)", null, line);
+    if (!note("every entry of the policy can be read", unread === 0 ? null : held("engine_egress_not_limited", "policy_unknown_type", `${unread} entr${unread === 1 ? "y" : "ies"}`), unread === 0 ? "network and filesystem entries only, each saying allow or deny" : `${unread} of another sort, or not saying allow or deny: \`sbx policy ls\``)) return done();
+    if (!note("outgoing connections are denied by default", denies ? null : held("engine_egress_not_limited", "egress_policy"), denies ? "a network rule for all sandboxes, in force, denies every destination" : "no network rule for all sandboxes, in force, denies every destination by TCP and UDP")) return done();
+    if (!note("no network rule allows anything but those of this host's own sandboxes", foreign === 0 ? null : held("engine_egress_not_limited", "policy_extra_rule", `${foreign} other rule(s)`), foreign === 0 ? "none" : `${foreign} other network rule(s) that allow: \`sbx policy ls\``)) return done();
+    // Recorded, never judged. The tool's default was reported to allow every path to read and to write: what a
+    // sandbox really holds of this machine is therefore decided by what is shared INTO it, and that is the
+    // control — the worker passes no folder, and reads the mounts inside a test sandbox and every job's sandbox.
+    for (const line of read.filesystem) note("the filesystem policy (recorded, not interpreted)", null, line);
   }
 
   // The owner's SSH agent. On by default; a setting of the whole installation, which the worker never changes.
@@ -295,13 +369,30 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
   }
 
   if (scope === "full") {
+    const templates = await sbx.run(["template", "ls", "--format", "json"]);
+    const list = templates.exitCode === 0 ? parseTemplates(templates.stdout) : null;
     if (config.template !== null) {
-      const templates = await sbx.run(["template", "ls", "--format", "json"]);
-      const list = templates.exitCode === 0 ? listOf(templates.stdout, "templates", "items") : null;
-      const there = (list ?? []).some((entry) => [text(record(entry)?.name), text(record(entry)?.tag), text(record(entry)?.reference)].includes(config.template!));
-      note("the runner's template is there", there ? null : held("template_missing", list === null ? "cannot_read_templates" : "template_not_listed", config.template), there ? config.template : list === null ? "not read" : "missing");
+      const found = list === null ? [] : findTemplate(list, config.template);
+      const forms = templateForms(config.template);
+      const looked = `looked for ${forms.repositories.map((repository) => `${repository}:${forms.tag ?? "(no tag)"}`).join(" or ")}`;
+      if (found.length !== 1) {
+        note("the runner's template is there", held("template_missing", list === null ? "cannot_read_templates" : "template_not_listed", config.template), list === null ? "not read" : `${found.length === 0 ? "missing" : "listed more than once"}: ${looked}; listed: ${list.map(shownTemplate).join(", ") || "nothing"}`);
+      } else {
+        note("the runner's template is there", null, shownTemplate(found[0]!));
+        // A template of the worker's own is the image it was seen to save: another image under the same name is not.
+        const saved = /^running-man-runner:/.test(config.template) ? config.templateImage : null;
+        if (saved !== null) {
+          const same = saved.id === found[0]!.id && saved.digest === found[0]!.digest;
+          note("the template is the image that was saved", same ? null : held("template_missing", "template_other_image"), same ? "the same id and digest" : "another id or digest than at the save: `running-man-worker engine sbx template --remove`, then save it again");
+        }
+      }
     } else {
       note("the runner to download is named", config.runner ? null : held("template_missing", "no_runner_recorded"), config.runner ? `${config.runner.version}, verified by SHA-256` : "missing");
+    }
+    // Images the tool keeps of saved templates. Counted, and never removed unless this host's own command made them.
+    if (list !== null) {
+      const kits = list.filter(isKit).length;
+      if (kits > 0) note("second images of saved templates the tool keeps (counted, not judged)", null, `${kits}: \`sbx template ls\``);
     }
   }
   return done();

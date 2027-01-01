@@ -30,6 +30,15 @@ interface Sandbox {
 
 export type Leak = "lan" | "loopback" | "direct" | "rule" | "peer";
 
+/** The three rules of a clean installation, as reported (see `policy` below). A new copy each time. */
+export const REPORTED_POLICY = (): Array<Record<string, unknown>> => [
+  { name: "default-fs-read-allow-all", policy_id: "local-policy", resource_type: "filesystem:read", decision: "allow", resources: ["**"], actions: ["fs:mount:read"], scope: "global", applies_to: "all", origin: "local", layer: "local", status: "active", editable: false },
+  { name: "default-fs-write-allow-all", policy_id: "local-policy", resource_type: "filesystem:write", decision: "allow", resources: ["**"], actions: ["fs:mount:read", "fs:mount:write"], scope: "global", applies_to: "all", origin: "local", layer: "local", status: "active", editable: false },
+  { name: "default-deny-all", policy_name: "default-deny-all", reason: "(not reported)", resource_type: "network", decision: "deny", resources: ["**"], actions: ["net:connect:tcp", "net:connect:udp"], scope: "global", applies_to: "all", origin: "local", layer: "local", status: "active", editable: false },
+];
+/** The ids of the tool's own checks, as reported (0.57.0). */
+export const DIAGNOSE_IDS = ["cli-binary", "binary-version", "host-processes", "daemon", "daemon-diagnostics", "virtualization", "mkfs-erofs", "mkfs-ext4", "root-user", "storage-directories", "directory-permissions", "disk-space", "zfs-offset-sync", "ecryptfs", "version-match", "socket", "ssh-client-config", "claude-desktop-ssh-shell", "authentication", "global-network-policy", "tls-trust-store"];
+
 export class FakeSbxMac extends FakeMac {
   /** A real file: the worker reads who owns it and who may write it. */
   readonly sbxPath: string;
@@ -42,18 +51,20 @@ export class FakeSbxMac extends FakeMac {
   daemon = true;
   /** Whether a stopped daemon comes up when started. */
   daemonStarts = true;
-  virtualization = "supported";
+  /** The status of the tool's own `virtualization` check: pass, warn, skip, fail. */
+  virtualization = "pass";
   signedIn = true;
   /**
-   * What `policy ls` lists with nothing of ours present. As REPORTED from a Mac (not seen by this project): two
-   * entries, the network rule that denies everything and a filesystem policy with one allow to read and one to
-   * write. The field names here are assumed; only the names, sorts and counts were reported.
+   * What `policy ls --format json` lists with nothing of ours present, under `rules`. As REPORTED from a Mac
+   * running 0.57.0 (not seen by this project): these three entries. Not reported, and assumed here: the name
+   * of the field that holds a rule's own name (`name`) and of the one that holds allow or deny (`decision`);
+   * the worker reads neither by its name.
    */
-  policy: Array<Record<string, unknown>> = [
-    { name: "default-deny-all", type: "network", decision: "deny", rules: ["**"] },
-    { name: "local-policy", type: "filesystem", read: ["(not reported)"], write: ["(not reported)"] },
-  ];
-  /** Whether `policy ls` also lists the rules of single sandboxes (as `{ name, sandbox }` — a shape nobody reported). */
+  policy: Array<Record<string, unknown>> = REPORTED_POLICY();
+  /**
+   * Whether `policy ls` also lists the rules of single sandboxes. How it would was NOT reported: here as scope
+   * "sandbox", applies_to the sandbox's name.
+   */
   listsScopedRules = true;
   forwarding = "false";
   socketPath = "";
@@ -63,9 +74,23 @@ export class FakeSbxMac extends FakeMac {
   customSecrets: Array<{ name: string }> = [];
   envOnlySecrets = 0;
   templates: Array<{ name: string; id?: string }> = [];
-  /** The second image the tool keeps of a saved template, listed among the templates with an id of its own. */
+  /** The second image the tool keeps of a saved template, listed among the templates with an id of its own (reported: a 16-hex tag). */
   kits: Array<{ name: string; id: string }> = [];
+  /** What a listed template's repository is prefixed with (reported for the second image: fully qualified). */
+  repositoryPrefix = "docker.io/library/";
+  /** A tool that lists a saved template under another repository than this release looks for (its form was never reported). */
+  savesUnder: string | null = null;
   private imageCount = 0;
+  /** What `daemon status` prints while the daemon runs. */
+  daemonSays = "Status: running\n";
+  /** Statuses of the tool's other checks, by id, where a test wants another than was reported. */
+  diagnoseStatus: Record<string, string> = {};
+  /** The whole answer of `diagnose`, `policy ls` or `template ls`, where a test wants another shape. */
+  diagnose: unknown = null;
+  policyRaw: unknown = null;
+  templateList: unknown = null;
+  /** A tool that makes no second image at a save. */
+  noKit = false;
   /** The next listings of the sandboxes answer `[]` although sandboxes are there: a daemon that is coming back. */
   lsEmpty = 0;
   /** Requests inside these sandboxes (by the end of their name) cannot be made at all: the command itself fails. */
@@ -187,9 +212,11 @@ export class FakeSbxMac extends FakeMac {
       case "daemon":
         // Starting it is not this worker's to do; the fake says so loudly if it is ever asked.
         if (second !== "status") return this.fail("the fake was asked to change the daemon", 2);
-        return this.daemon ? this.ok("running\n") : this.fail("the daemon is stopped");
+        // Reported: exit 0 with "Status: running".
+        return this.daemon ? this.ok(this.daemonSays) : this.fail("the daemon is stopped");
       case "diagnose":
-        return this.ok(JSON.stringify({ checks: [{ id: "host-processes", status: "warning" }, { id: "virtualization", status: this.virtualization }] }));
+        // Reported: `{version, checks[21], summary}`, these ids, statuses pass / warn / skip.
+        return this.ok(JSON.stringify(this.diagnose ?? { version: "0.57.0", checks: DIAGNOSE_IDS.map((id) => ({ id, status: id === "virtualization" ? this.virtualization : (this.diagnoseStatus[id] ?? (id === "host-processes" ? "warn" : ["zfs-offset-sync", "ecryptfs", "claude-desktop-ssh-shell"].includes(id) ? "skip" : "pass")), message: "(not reported)" })), summary: { pass: 17, warn: 1, skip: 3 } }));
       case "ls":
         if (!this.signedIn) return this.fail("You are not signed in. Run `sbx login`.");
         if (this.lsFails) return this.fail("cannot reach the daemon");
@@ -208,16 +235,23 @@ export class FakeSbxMac extends FakeMac {
         if (blank("secret ls")) return this.ok("");
         return this.ok(JSON.stringify({ secrets: args.includes("--global") ? this.globalSecrets : [...this.globalSecrets, ...this.scopedSecrets], custom_secrets: this.customSecrets, shadowed_services: [], env_only_count: this.envOnlySecrets }));
       case "template": {
-        if (second === "ls") return this.ok(blank("template ls") ? "" : JSON.stringify([...this.templates, ...this.kits]));
+        // Reported: a bare list of {id, repository, tag, digest, flavor, created_at, size}.
+        if (second === "ls") return this.ok(blank("template ls") ? "" : JSON.stringify(this.templateList ?? [...this.templates, ...this.kits].map((image) => {
+          const at = image.name.lastIndexOf(":");
+          const repository = image.name.slice(0, at);
+          return { id: image.id ?? `sha256:x${image.name.length}`, repository: repository.includes("/") ? repository : `${this.repositoryPrefix}${repository}`, tag: image.name.slice(at + 1), digest: `sha256:d-${image.id ?? image.name.length}`, flavor: "shell", created_at: "2026-01-01T00:00:00Z", size: 218000000 };
+        })));
         if (second === "save") {
           const from = this.sandboxes.get(args[2]!);
           if (!from) return this.fail(`no sandbox named ${args[2]}`);
           // Reported: a sandbox must be stopped before it is saved.
           if (from.running) return this.fail("the sandbox must be stopped before it is saved");
           if (this.saveFails) return this.fail("cannot save the template");
-          this.templates = [...this.templates.filter((template) => template.name !== args[3]), { name: args[3]!, id: `sha256:t${++this.imageCount}` }];
-          const kit = `sandbox-kit-assembled:${args[3]!.split(":")[1]}`;
-          if (!this.kits.some((image) => image.name === kit)) this.kits.push({ name: kit, id: `sha256:k${++this.imageCount}` });
+          const as = this.savesUnder ?? args[3]!;
+          this.templates = [...this.templates.filter((template) => template.name !== as), { name: as, id: `sha256:t${++this.imageCount}` }];
+          // The second image: a tag of sixteen hex characters, of the tool's own choosing (reported).
+          const count = ++this.imageCount;
+          if (!this.noKit) this.kits.push({ name: `sandbox-kit-assembled:${count.toString(16).padStart(16, "0")}`, id: `sha256:k${count}` });
           this.saved.set(args[3]!, from.hasRunner);
           return this.ok();
         }
@@ -237,8 +271,8 @@ export class FakeSbxMac extends FakeMac {
       }
       case "policy":
         if (second === "ls") {
-          const scoped = this.listsScopedRules ? [...this.sandboxes].flatMap(([sandbox, { rules }]) => [...rules].map((name) => ({ name, sandbox }))) : [];
-          return this.ok(blank("policy ls") ? "" : JSON.stringify([...this.policy, ...scoped]));
+          const scoped = this.listsScopedRules ? [...this.sandboxes].flatMap(([sandbox, { rules }]) => [...rules].map((name) => ({ name, resource_type: "network", decision: "allow", resources: [name], actions: ["net:connect:tcp", "net:connect:udp"], scope: "sandbox", applies_to: sandbox, origin: "local", layer: "local", status: "active", editable: true }))) : [];
+          return this.ok(blank("policy ls") ? "" : JSON.stringify(this.policyRaw ?? { rules: [...this.policy, ...scoped] }));
         }
         // As reported: an object whose `blocked` lists what was refused.
         if (second === "log") return this.ok(JSON.stringify(Array.isArray(this.blockedLog) ? { blocked: this.blockedLog } : this.blockedLog));

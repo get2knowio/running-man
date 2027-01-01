@@ -96,7 +96,7 @@ export const engineView = (overrides: Partial<EngineView> = {}): EngineView => (
   innerEngine: 'ok',
   observed: 'The control arrived; nothing else did (5 tests).',
   egress: 'limited',
-  egressNames: 6,
+  egressNames: 25,
   egressBlocked: null,
   machine: { cpus: 2, memoryMb: 4096 },
   survivesWorker: null,
@@ -113,7 +113,7 @@ export const engineOffering = (overrides: Partial<OfferingView> = {}): OfferingV
   offeringView({
     offering: 'linux/arm64/sbx-sandbox',
     method: 'sbx-sandbox',
-    labels: ['self-hosted', 'linux-engine', 'ARM64', 'sbx-sandbox', 'running-man-mac-engine'],
+    labels: ['self-hosted', 'linux-sandbox', 'ARM64', 'sbx-sandbox', 'running-man-mac-sandbox'],
     offeringMax: 1,
     engine: engineView(),
     ...overrides,

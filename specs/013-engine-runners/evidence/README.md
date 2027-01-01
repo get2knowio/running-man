@@ -8,6 +8,7 @@
 | Increment A, the lab: a throwaway Proxmox machine as a method | [proof-proxmox-lab.md](./proof-proxmox-lab.md) | Every row **LIVE VALIDATION PENDING** |
 | Verdict of increment A | sbx: reported "build, subject to row 14 and the untested sleep case"; the design adds P-SBX-18, 19 and 23 as gates before any job is served. Proxmox: not run | sbx **REPORTED**; Proxmox **LIVE VALIDATION PENDING** |
 | Acceptance checklist, increment B (`sbx-sandbox` on a Mac), by hand | [acceptance-sbx-mac.md](./acceptance-sbx-mac.md) | **NOT YET ACCEPTED**: built and tested against a scripted stand-in only; all 44 live rows **LIVE VALIDATION PENDING** |
+| The hosts of the default allow list for builds (D11, the owner's decision of 2027-01-01) | [allow-list-hosts.md](./allow-list-hosts.md) | Thirteen of nineteen names **observed** on 2027-01-01 by anonymous fetches from outside any sandbox; six **NOT VERIFIED**; none tried in a sandbox — acceptance rows B-33a and B-33b **LIVE VALIDATION PENDING** |
 | Acceptance report, increment C (the second method) | written when C is planned | not yet written |
 | Procedure | [quickstart.md](../quickstart.md) | — |
 

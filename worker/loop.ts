@@ -462,6 +462,19 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return failed ?? (silent && !had ? silent : { removed: true });
   }
 
+  /** What a method made ready for a claim that was then refused, and could not be seen to be removed. */
+  const discarded = new Map<string, LaunchMethod>();
+  async function discard(runnerId: string, method: LaunchMethod, self?: Launch): Promise<void> {
+    const result = await removeContainers(runnerId, method).catch((error) => ({ removed: false, detail: message(error) }));
+    if (result.removed) {
+      if (self) self.released = true;
+      if (discarded.delete(runnerId)) log(`${runnerId}: what was made ready for the refused claim is removed now.`);
+      return;
+    }
+    if (!discarded.has(runnerId)) log(`${runnerId}: what was made ready for the refused claim could not be seen to be removed${result.detail ? ` (${secrets.scrub(result.detail).slice(-200)})` : ""}. It keeps its place, and its removal is tried again until it is gone.`);
+    discarded.set(runnerId, method);
+  }
+
   async function cleanUp(runnerId: string, name?: string, self?: Launch): Promise<void> {
     const result = await removeContainers(runnerId);
     // The server may hand out the freed slot before this report has returned.
@@ -535,9 +548,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       claimed = await client.claim(start.id, { sessionId: deps.sessionId, launchId: start.launchId, verification: facts });
     } catch (error) {
       say(`Claim refused: ${message(error)}`);
-      // What was made ready for a claim that was refused has no job and never will: where it would outlive this
-      // process it is taken down now, so that it does not hold one of the machine's places until someone looks.
-      if (method.ready && method.outlives && placed !== null) self.released = (await removeContainers(start.id, method)).removed;
+      // What was made ready for a claim that was refused has no job and never will. It is taken down now, by
+      // the method's own rule for seeing that it is gone — whether it would outlive this process (a guest) or
+      // not (a sandbox) — and its place is free in this same pass. A removal that could not be seen is said, and
+      // tried again at every turn of the loop until it is.
+      if (method.ready && placed !== null) await discard(start.id, method, self);
       return;
     }
     const { jitConfig } = claimed;
@@ -1178,6 +1193,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     log("Waiting for work. Press Ctrl-C to stop.");
     while (!signal.aborted) {
       if (interrupt.signal.aborted) interrupt = new AbortController();
+      for (const [runnerId, method] of [...discarded]) await discard(runnerId, method);
       const reconciling = owed as Owed | null;
       if (reconciling) {
         owed = null;

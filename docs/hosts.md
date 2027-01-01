@@ -392,13 +392,13 @@ taking the launch ticket; nothing is started in another way instead.
 An Apple Silicon Mac can offer a second kind of runner beside its containers: **engine runners**
 (`linux/arm64/sbx-sandbox`), where a job gets a virtual machine of its own with a container engine
 inside, for jobs that run `docker build` or `docker run`. They are asked for with
-`runs-on: [self-hosted, linux-engine, ARM64]`, or on one host with
-`runs-on: [self-hosted, <host label>-engine]`. An engine runner carries neither `linux` nor the
+`runs-on: [self-hosted, linux-sandbox, ARM64]`, or on one host with
+`runs-on: [self-hosted, <host label>-sandbox]`. An engine runner carries neither `linux` nor the
 host's own or extra labels, so a job that names `linux` or a host's label is not given one. **A
 job that names neither is**: `runs-on: self-hosted` and `runs-on: [self-hosted, ARM64]` match an
 engine runner like any other self-hosted ARM64 runner, because GitHub gives a job to any runner
 that has every label it asks for. Give every workflow at least `linux` or a host's label beside
-`self-hosted`. No host's label may be `linux-engine`, `sbx-sandbox` or end in `-engine`. The kind is off until the Mac's owner turns it
+`self-hosted`. No host's label may be `linux-sandbox`, `sbx-sandbox` or end in `-sandbox`. The kind is off until the Mac's owner turns it
 on, has a maximum of its own that starts at 0, and is **held** — shown with the reason, serving
 nothing — whenever one of its safety checks was not measured true. It uses Docker's `sbx` under
 Docker's terms: accepted for now; not for commercial or multi-tenant use until re-read. It has not

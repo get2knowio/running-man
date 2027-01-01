@@ -57,9 +57,9 @@ export const SBX_METHOD = "sbx-sandbox";
 export const MACOS_ARM64_TART = "macos/arm64/tart-vm";
 export const TART_METHOD = "tart-vm";
 /** The label every engine runner carries in place of `linux`: an ordinary job names `linux`, and so is never given one. */
-export const ENGINE_KIND_LABEL = "linux-engine";
+export const ENGINE_KIND_LABEL = "linux-sandbox";
 /** What follows a host's own label on its engine runners. */
-export const ENGINE_LABEL_SUFFIX = "-engine";
+export const ENGINE_LABEL_SUFFIX = "-sandbox";
 
 const known = (
   key: string,
@@ -105,11 +105,15 @@ export const ceilingOf = (key: string): number | null => (kindOf(key) === "guest
 export const endsWithoutStatus = (key: string): boolean => kindOf(key) === "guest";
 
 /**
- * The label an engine runner carries for its host: the host's own label and `-engine`. Null where that would
- * pass GitHub's 64 characters: the runner is then registered without it, and can be named only by its kind.
+ * The label an engine runner carries for its host: the host's own label and `-sandbox`. Null where that would
+ * pass GitHub's 64 characters, or would be a label every runner of a kind or method carries (a host labelled
+ * `sbx` would otherwise name every sandbox runner of the fleet by "its own" label): the runner is then
+ * registered without it, and can be named only by its kind.
  */
-export const engineHostLabel = (deploymentLabel: string): string | null =>
-  deploymentLabel.length + ENGINE_LABEL_SUFFIX.length <= 64 ? `${deploymentLabel}${ENGINE_LABEL_SUFFIX}` : null;
+export const engineHostLabel = (deploymentLabel: string): string | null => {
+  const label = `${deploymentLabel}${ENGINE_LABEL_SUFFIX}`;
+  return label.length <= 64 && !isReservedLabel(label) ? label : null;
+};
 
 /** The method whose runners are containers of the host's container engine. */
 export const ENGINE_METHOD = "docker-container";
@@ -202,8 +206,8 @@ export const RESERVED_LABELS: readonly string[] = [
   "X64",
   "docker-container",
   "tart-vm",
-  "linux-engine",
-  "sbx-sandbox",
+  ENGINE_KIND_LABEL,
+  SBX_METHOD,
   "proxmox-vm",
 ];
 

@@ -154,7 +154,7 @@ export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: strin
   },
   label_collision: {
     sentence: "A host carries a label that is kept for engine runners. Its ordinary runners are registered with that label, so a job asking for an engine runner by it could be given a plain container. No engine runner is started on any host while one does.",
-    fix: "On the dashboard, drain the host named below, then edit it: take the label out of its extra labels, or give the host another label of its own. `linux-engine`, `sbx-sandbox`, `proxmox-vm` and anything ending in `-engine` are kept for engine runners.",
+    fix: "On the dashboard, drain the host named below, then edit it: take the label out of its extra labels, or give the host another label of its own. `linux-sandbox`, `sbx-sandbox`, `proxmox-vm` and anything ending in `-sandbox` are kept for engine runners.",
   },
 };
 

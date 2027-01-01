@@ -17,7 +17,7 @@ afterEach(cleanup)
 const show = (value: Snapshot) => render(<WithState initial={value}><HostList /></WithState>)
 const card = (name: string) => screen.getByRole('heading', { name, level: 2 }).closest('section') as HTMLElement
 const docker = () => offeringView({ labels: ['self-hosted', 'linux', 'ARM64', 'docker-container', 'rm-studio'], capacity: capacityView({ enabled: true, target: 1, localMax: 2, occupied: 1, status: 'idle', sentence: 'Idle — 1 ready.', actual: { starting: 0, idle: 1, busy: 0 } }) })
-const engine = (overrides: Parameters<typeof engineOffering>[0] = {}) => engineOffering({ labels: ['self-hosted', 'linux-engine', 'ARM64', 'sbx-sandbox', 'rm-studio-engine'], ...overrides })
+const engine = (overrides: Parameters<typeof engineOffering>[0] = {}) => engineOffering({ labels: ['self-hosted', 'linux-sandbox', 'ARM64', 'sbx-sandbox', 'rm-studio-sandbox'], ...overrides })
 const mac = (...offerings: ReturnType<typeof offeringView>[]) => snapshot({ hosts: [hostView({ name: 'studio', deploymentLabel: 'rm-studio', extraLabels: ['fleet'], maximum: { value: 2, setOn: 'host', known: true }, offerings })] })
 const engineRow = () => card('studio').querySelector('[data-offering="linux/arm64/sbx-sandbox"]') as HTMLElement
 const dockerRow = () => card('studio').querySelector('[data-offering="linux/arm64/docker-container"]') as HTMLElement
@@ -34,14 +34,23 @@ describe('an engine kind on a host (013)', () => {
     // Never shown as kept apart.
     expect(within(measured).getByText('Your local network').nextElementSibling).toHaveTextContent(/^Not measured: this method answers connections itself/)
     expect(within(measured).getByText('Your SSH agent').nextElementSibling).toHaveTextContent('not reachable from inside')
-    expect(within(measured).getByText('Outgoing').nextElementSibling).toHaveTextContent('limited to 6 allowed names and patterns')
+    expect(within(measured).getByText('Outgoing').nextElementSibling).toHaveTextContent('limited to 25 allowed names and patterns')
     expect(within(measured).getByText('Survives a worker restart').nextElementSibling).toHaveTextContent('not measured')
     const reach = within(row).getByLabelText('How a workflow reaches Linux ARM64 engine runner (Docker Sandboxes) on studio')
-    expect(within(reach).getByText('This kind, any host').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, linux-engine, ARM64]')
-    expect(within(reach).getByText('This host only').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, rm-studio-engine]')
+    expect(within(reach).getByText('This kind, any host').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, linux-sandbox, ARM64]')
+    expect(within(reach).getByText('This host only').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, rm-studio-sandbox]')
     // The host's extra label is not a way to an engine runner.
     expect(within(reach).queryByText('Any host with fleet')).toBeNull()
     expect(within(row).queryByText(/Held:/)).toBeNull()
+  })
+
+  it('does not take the method label for the host\'s own: a host with no label of its own for this kind is reached by the kind only', () => {
+    // A host whose own label would be too long, or would be the method's (a host labelled `sbx`): four labels.
+    show(mac(docker(), engine({ labels: ['self-hosted', 'linux-sandbox', 'ARM64', 'sbx-sandbox'] })))
+    const reach = within(engineRow()).getByLabelText('How a workflow reaches Linux ARM64 engine runner (Docker Sandboxes) on studio')
+    expect(within(reach).getByText('This kind, any host').nextElementSibling).toHaveTextContent('runs-on: [self-hosted, linux-sandbox, ARM64]')
+    expect(within(reach).queryByText('This host only')).toBeNull()
+    expect(reach).not.toHaveTextContent('runs-on: [self-hosted, sbx-sandbox]')
   })
 
   it('leaves the container kind of the same host as it is on a host that has only that', () => {
@@ -87,7 +96,7 @@ describe('an engine kind on a host (013)', () => {
     const note = within(card('studio')).getByRole('note', { name: 'Kinds of runner on studio' })
     expect(note).toHaveTextContent('studio runs 2 kinds of runner, which share its maximum of 2.')
     expect(note).not.toHaveTextContent('Every runner')
-    expect(note).toHaveTextContent("An engine runner carries none of the host's labels: a job that names [self-hosted, rm-studio] is never given one, and a job that asks for linux-engine is given nothing else.")
+    expect(note).toHaveTextContent("An engine runner carries none of the host's labels: a job that names [self-hosted, rm-studio] is never given one, and a job that asks for linux-sandbox is given nothing else.")
   })
 
   it('names both kinds in the host row', () => {

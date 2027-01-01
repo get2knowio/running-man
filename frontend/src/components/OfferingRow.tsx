@@ -109,7 +109,9 @@ const INNER: Record<EngineView['innerEngine'], string> = { ok: 'its own, inside 
  */
 function EngineOffering({ host, offering, engine }: { host: HostView; offering: OfferingView; engine: EngineView }) {
   const title = offeringTitle(offering)
-  const own = offering.labels.find((label) => label.toLowerCase().endsWith('-engine') && label !== 'linux-engine')
+  // The host's own label for this kind: the one ending as such a label does that is neither the kind's nor the method's.
+  const method = offering.offering.split('/')[2]
+  const own = offering.labels.find((label) => label.toLowerCase().endsWith('-sandbox') && label !== 'linux-sandbox' && label !== method)
   const blocked = engine.egressBlocked ? blockedSentence(engine.egressBlocked) : null
   const outgoing =
     engine.egress === 'limited'
@@ -159,7 +161,7 @@ function EngineOffering({ host, offering, engine }: { host: HostView; offering: 
         </dl>
         <p className="offering-note">
           Engine runners carry neither <code>linux</code> nor this host’s own or extra labels: a job that does not ask for
-          {' '}<code>linux-engine</code> is never given one.
+          {' '}<code>linux-sandbox</code> is never given one.
         </p>
       </div>
     </div>

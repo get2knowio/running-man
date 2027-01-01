@@ -10,12 +10,12 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
 import { HOLD_NOTES, holdOf } from "../../shared/separation";
-import { allowList, allowProblem, engineRoot, isLocalAddress, OBSERVED_STORAGE, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
+import { allowList, allowProblem, BUILD_GROUPS, engineRoot, githubAllowList, isLocalAddress, OBSERVED_STORAGE, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
 import { PLATFORMS } from "../platform";
 import { DEFAULT_RUNNER_LIMITS } from "../../shared/resources";
-import { FAKE_LAN, FakeSbxMac } from "../testing-sbx";
+import { FAKE_LAN, FakeSbxMac, REPORTED_POLICY } from "../testing-sbx";
 import { methodsOf, METHODS, sbxSandbox, dockerContainer } from "./index";
 import { listen, MAX_CONNECTIONS, type Listen, type ProbeListener } from "./probe-listener";
 import { createSbxMethod, LAUNCHER, markOf, PROBE_MAX_AGE_MS, sandboxName, type SbxMeasurement, type SbxOptions } from "./sbx";
@@ -24,6 +24,21 @@ import { answer, createSbx, createArgs, execArgs, isAllowName, makeArgs, parseAl
 import { assertWorkspace, FolderRefused, makeRoot, makeWorkspace, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, LISTEN_WINDOW_MS, sharedMounts } from "./sbx-probe";
 
+/**
+ * The names a build fetches, on every job's list by the owner's decision of 2027-01-01 (D11), written out here
+ * a second time on purpose: a name that joins or leaves the worker's list changes this file too, and is seen.
+ */
+const BUILD_NAMES = [
+  "registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com",
+  "ghcr.io", "pkg-containers.githubusercontent.com",
+  "registry.npmjs.org",
+  "pypi.org", "files.pythonhosted.org",
+  "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
+  "dl-cdn.alpinelinux.org",
+  "proxy.golang.org", "sum.golang.org",
+  "crates.io", "static.crates.io", "index.crates.io",
+];
+const GITHUB_NAMES = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"];
 const IMAGE = "ghcr.io/example/runner:1";
 const HOST = "host_test";
 const MARK = markOf(HOST);
@@ -40,6 +55,7 @@ const config = (mac: FakeSbxMac, over: Partial<SbxConfig> = {}): SbxConfig => ({
   template: null,
   templateRunner: null,
   templateKit: null,
+  templateImage: null,
   folder: "none",
   wildcards: "actions",
   allow: [],
@@ -378,7 +394,7 @@ describe("the commands the worker may run", () => {
     expect(measurement.hold).toBeNull();
     await start(method, measurement);
     await method.remove(RUNNER);
-    expect(new Set(mac.verbs())).toEqual(new Set(["version", "daemon status", "diagnose", "ls", "policy ls", "settings get", "secret ls", "create", "run", "exec", "policy allow", "policy rm", "policy check", "policy log", "rm"]));
+    expect(new Set(mac.verbs())).toEqual(new Set(["version", "daemon status", "diagnose", "ls", "policy ls", "settings get", "secret ls", "template ls", "create", "run", "exec", "policy allow", "policy rm", "policy check", "policy log", "rm"]));
     for (const args of mac.sbxArgs()) {
       if (args[0] === "policy" && args[1] === "allow") expect(args.slice(2, 4)).toEqual(["network", "--sandbox"]);
       if (args[0] === "rm") expect(args).toEqual(["rm", "--force", expect.stringMatching(new RegExp(`^rm-${MARK}-`))]);
@@ -463,18 +479,32 @@ describe("held: an offering whose gates were not measured true serves no job", (
     ["engine_tool_too_old", (mac) => (mac.version = "sbx version 0.56.9")],
     ["engine_tool_missing", (mac) => (mac.version = "")],
     ["engine_daemon_down", (mac) => (mac.daemon = false)],
-    ["virtualisation_unavailable", (mac) => (mac.virtualization = "unsupported")],
+    ["virtualisation_unavailable", (mac) => (mac.virtualization = "fail")],
+    ["virtualisation_unavailable", (mac) => (mac.virtualization = "warn")],
+    ["virtualisation_unavailable", (mac) => (mac.virtualization = "skip")],
+    // A status in a word nobody reported, no such check, or another shape: not read, and never "supported".
+    ["engine_tool_not_usable", (mac) => (mac.virtualization = "supported")],
+    ["engine_tool_not_usable", (mac) => (mac.diagnose = { version: "0.57.0", checks: [{ id: "daemon", status: "pass" }], summary: {} })],
+    ["engine_tool_not_usable", (mac) => (mac.diagnose = [{ id: "virtualization", status: "pass" }])],
+    ["engine_tool_not_usable", (mac) => (mac.diagnose = { checks: [{ id: "hardware-virtualization", status: "pass" }] })],
+    ["engine_tool_not_usable", (mac) => (mac.diagnose = { checks: [{ id: "virtualization", status: "pass", detail: "fail" }] })],
+    // A daemon that exits 0 and does not say that it runs.
+    ["engine_daemon_down", (mac) => (mac.daemonSays = "")],
+    ["engine_daemon_down", (mac) => (mac.daemonSays = "Status: not running\n")],
     ["engine_sign_in_needed", (mac) => (mac.signedIn = false)],
     ["engine_policy_not_set", (mac) => (mac.policy = [])],
     // Read, and it printed nothing: that is not "none", "off", "unset" or "empty".
     ["engine_tool_not_usable", (mac) => mac.blank.add("ls")],
     ["engine_policy_not_set", (mac) => mac.blank.add("policy ls")],
-    ["engine_policy_not_set", (mac) => (mac.policy = [{ unnamed: true } as never])],
+    // Not the object the tool was reported to print: a bare list, another key.
+    ["engine_policy_not_set", (mac) => (mac.policyRaw = REPORTED_POLICY())],
+    ["engine_policy_not_set", (mac) => (mac.policyRaw = { policies: REPORTED_POLICY() })],
+    ["engine_egress_not_limited", (mac) => (mac.policy = [{ unnamed: true } as never])],
     ["host_agent_forwarded", (mac) => mac.blank.add("settings get ssh.agentSocketPath")],
     ["host_credential_injectable", (mac) => mac.blank.add("secret ls")],
     ["template_missing", (mac) => mac.blank.add("template ls"), { template: "running-man/runner:2.330.0" }],
     // The allow list restricts nothing unless connections are denied by default — by the policy, and as seen in the test.
-    ["engine_egress_not_limited", (mac) => (mac.policy = [{ name: "default-allow-all" }])],
+    ["engine_egress_not_limited", (mac) => (mac.policy = REPORTED_POLICY().map((rule) => (rule.resource_type === "network" ? { ...rule, name: "default-allow-all", decision: "allow" } : rule)))],
     ["engine_egress_not_limited", (mac) => (mac.openEgress = true)],
     ["engine_egress_not_limited", (mac) => (mac.statusBlank = true)],
     ["host_agent_forwarded", (mac) => (mac.forwarding = "true")],
@@ -617,7 +647,7 @@ describe("the test by data", () => {
       // Never shown as kept apart: nothing of the worker's listens on the network.
       "sep.lan": "not_measured",
       egress: "limited",
-      egress_names: "6",
+      egress_names: "25",
       cpus: "2",
       memory_mb: "4096",
       own_kernel: "by_method",
@@ -737,14 +767,17 @@ describe("a job", () => {
     expect([made!.options.cwd, started!.options.cwd]).toEqual([root, root]);
     expect(mac.sandboxes.get(name)!.ws).toBeNull();
     expect(existsSync(join(root, RUNNER))).toBe(false);
-    // The job's list: four names, one pattern, one exact storage name. `release-assets` is on it by the owner's
-    // decision, by its exact name; nothing with a `*` but the one pattern under GitHub's own domain.
+    // The job's list. GitHub's own: four names, one pattern, one exact storage name (`release-assets` by the
+    // owner's decision, by its exact name). Then what a build fetches, by the owner's decision of 2027-01-01:
+    // nineteen whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
     const rules = [...mac.sandboxes.get(name)!.rules].sort();
-    expect(rules).toEqual(["*.actions.githubusercontent.com", "api.github.com", "codeload.github.com", "github.com", "productionresultssa4.blob.core.windows.net", "release-assets.githubusercontent.com"]);
+    expect(rules).toEqual([...GITHUB_NAMES, ...BUILD_NAMES].sort());
+    expect(rules).toHaveLength(25);
+    expect(rules.filter((rule) => rule.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
     expect(rules).toEqual([...allowList(config(mac))].sort());
     expect(mac.rulesAtDownload).toEqual(["github.com", "release-assets.githubusercontent.com"]);
     // The two names the runner is fetched through first, the rest only after it was verified; nothing is taken away.
-    expect(mac.ruleOrder.map((line) => line.split(" ")[1])).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
+    expect(mac.ruleOrder.map((line) => line.split(" ")[1])).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net", ...BUILD_NAMES]);
     expect(mac.sbxArgs().some((args) => args[0] === "policy" && args[1] === "rm")).toBe(false);
     expect(rules.some((target) => target === "*" || target.startsWith("localhost") || /^\d/.test(target))).toBe(false);
     // In order: made, its mounts read, the runner fetched, the rest of the list — and only then the session.
@@ -861,7 +894,7 @@ describe("a job", () => {
     await start(method, measurement);
     const made = mac.sbxArgs().find((args) => args[0] === "create")!;
     expect(made.slice(-5)).toEqual(["--pull", "never", "--template", template, "shell"]);
-    expect(mac.ruleOrder.map((line) => line.split(" ")[1])).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
+    expect(mac.ruleOrder.map((line) => line.split(" ")[1])).toEqual([...GITHUB_NAMES, ...BUILD_NAMES]);
     expect(mac.sbxArgs().some((args) => args.at(-3) === "bash")).toBe(false);
   });
 
@@ -878,11 +911,12 @@ describe("a job", () => {
     expect(made.options.cwd).toBe(ws);
     expect(mac.sbxArgs().some((args) => args[0] === "create")).toBe(false);
     const rules = [...mac.sandboxes.get(name)!.rules];
-    expect(rules).toHaveLength(11);
+    expect(rules).toHaveLength(30);
     expect(rules.some((target) => target.includes("*"))).toBe(false);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(11);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(6);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
+    expect(githubAllowList({ wildcards: "none" })).toHaveLength(11);
+    expect(githubAllowList({ wildcards: "actions" })).toEqual(GITHUB_NAMES);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual([...GITHUB_NAMES, ...BUILD_NAMES]);
     // A sandbox whose size is not a whole number of gigabytes is asked for in megabytes.
     expect(createArgs({ cpus: 2, memoryMb: 3000, template: null }, name)).toContain("3000m");
   });
@@ -1262,7 +1296,7 @@ describe("what a job is started on is minutes old, never days", () => {
   test("the network policy is read at the launch itself: turned to allow-all after the check, nothing is started", async () => {
     const { mac, check, launchMeasure } = await setUp();
     expect((await check()).hold).toBeNull();
-    mac.policy = [{ name: "default-allow-all" }];
+    mac.policy = REPORTED_POLICY().slice(0, 2);
     const launch = await launchMeasure();
     expect(launch.hold).toMatchObject({ code: "engine_egress_not_limited", note: "egress_policy" });
     expect(launch.facts.measured!.egress).toBe("not_limited");
@@ -1500,6 +1534,24 @@ describe("what the tool was given, and what it leaves behind", () => {
       expect([name, allowProblem(name) !== null]).toEqual([name, true]);
     }
     for (const name of ["registry-1.docker.io", "ghcr.io", "auth.docker.io", "pkg-containers.githubusercontent.com"]) expect([name, isAllowName(name), allowProblem(name)]).toEqual([name, true, null]);
+    // What a build fetches (D11, the owner's decision of 2027-01-01): nineteen names in eight groups, each a whole
+    // name `engine allow` itself would take and the wrapper lets through; no pattern, no name twice, none of
+    // GitHub's log storage, and each marked as observed or not.
+    const build = BUILD_GROUPS.flatMap((group) => group.names);
+    expect(build.map((entry) => entry.name)).toEqual(BUILD_NAMES);
+    expect(BUILD_GROUPS.map((group) => [group.id, group.names.length])).toEqual([["docker-hub", 3], ["ghcr", 2], ["npm", 1], ["pypi", 2], ["apt", 5], ["alpine", 1], ["go", 2], ["rust", 3]]);
+    expect(new Set(BUILD_NAMES).size).toBe(19);
+    // The layer host Docker published before: left out by the owner's decision (2027-01-01), no pull having been sent to it.
+    expect(BUILD_NAMES).not.toContain("production.cloudflare.docker.com");
+    const scope: SbxScope = { mark: MARK, root: "/r", template: null, loopback: new Map(), loopbackEver: new Map() };
+    for (const { name } of build) {
+      expect([name, isAllowName(name), allowProblem(name)]).toEqual([name, true, null]);
+      expect([name, sbxRefusal(["policy", "allow", "network", "--sandbox", sandboxName(MARK, RUNNER), name], scope)]).toEqual([name, null]);
+      expect([name, /blob\.core|\*|githubusercontent\.com$/.test(name) && name !== "pkg-containers.githubusercontent.com"]).toEqual([name, false]);
+    }
+    expect(build.filter((entry) => entry.seen === "not observed").map((entry) => entry.name)).toEqual([
+      "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
+    ]);
     // The name only the runner's own archive was once fetched through is on nobody's list.
     for (const wildcards of ["none", "actions"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain("objects.githubusercontent.com");
   });
@@ -1603,46 +1655,96 @@ describe("what the second review found", () => {
     expect(existsSync(join(stuck.root, RUNNER))).toBe(true);
   });
 
-  test("a clean Mac as reported — deny-all for the network and a filesystem policy — is not held; the filesystem policy is recorded and not judged", async () => {
+  test("a clean Mac as reported (sbx 0.57.0): three rules under `rules` — two filesystem allows and the network deny — is not held, at a check and at a launch", async () => {
     const { mac, check, launchMeasure } = await setUp();
-    expect(mac.policy.map((rule) => [rule.name, rule.type])).toEqual([["default-deny-all", "network"], ["local-policy", "filesystem"]]);
+    // The fixture is the reported shape: no `type`, `kind` or `sandbox` field anywhere.
+    const printed = JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout);
+    expect(Object.keys(printed)).toEqual(["rules"]);
+    expect(printed.rules.map((rule: any) => [rule.resource_type, rule.resources, rule.actions, rule.scope, rule.applies_to, rule.origin, rule.layer, rule.status, rule.editable])).toEqual([
+      ["filesystem:read", ["**"], ["fs:mount:read"], "global", "all", "local", "local", "active", false],
+      ["filesystem:write", ["**"], ["fs:mount:read", "fs:mount:write"], "global", "all", "local", "local", "active", false],
+      ["network", ["**"], ["net:connect:tcp", "net:connect:udp"], "global", "all", "local", "local", "active", false],
+    ]);
+    expect(printed.rules.some((rule: any) => "type" in rule || "kind" in rule || "sandbox" in rule)).toBe(false);
     const measurement = await check();
     expect(measurement.hold).toBeNull();
     expect(measurement.facts.measured!.egress).toBe("limited");
     expect((await launchMeasure()).hold).toBeNull();
+    // The filesystem rules allow every path: recorded in those words, and not judged.
     const lines = (await staticCheck(createSbx(mac, { path: mac.sbxPath, mark: MARK }), config(mac), "full", {})).lines;
-    expect(lines.filter((line) => line.what.includes("filesystem policy"))).toEqual([{ what: "the filesystem policy (recorded, not interpreted)", ok: true, observed: "local-policy: filesystem, 2 entries listed" }]);
-    // The same two entries with no field for their sort: known by the two reported names, and by those only.
-    const bare = await setUp({}, (m) => (m.policy = [{ name: "default-deny-all" }, { name: "local-policy" }]));
-    expect((await bare.check()).hold).toBeNull();
-    // A filesystem policy alone denies nothing on the network; a deny rule of the owner's for all widens nothing.
-    const alone = await setUp({}, (m) => (m.policy = [{ name: "local-policy", type: "filesystem" }]));
-    expect((await alone.check()).hold).toMatchObject({ code: "engine_egress_not_limited", note: "egress_policy" });
-    const denied = await setUp({}, (m) => m.policy.push({ name: "no-ads", type: "network", decision: "deny" }));
+    expect(lines.filter((line) => line.what.includes("filesystem policy")).map((line) => [line.ok, line.observed])).toEqual([
+      [true, "read: allow, every path (`**`)"],
+      [true, "write: allow, every path (`**`)"],
+    ]);
+    // Allow or deny is read by its value, whatever the field is called (its name was not reported).
+    for (const field of ["effect", "action", "verdict"]) {
+      const renamed = await setUp({}, (m) => (m.policy = REPORTED_POLICY().map(({ decision, ...rest }) => ({ ...rest, [field]: decision }))));
+      expect([field, (await renamed.check()).hold]).toEqual([field, null]);
+    }
+    // The rule that denies is known by what it is, not by what it is called.
+    const renamed = await setUp({}, (m) => (m.policy = REPORTED_POLICY().map((rule) => ({ ...rule, name: "x", policy_name: "x" }))));
+    expect((await renamed.check()).hold).toBeNull();
+    // A deny of the owner's for all widens nothing.
+    const denied = await setUp({}, (m) => m.policy.push({ ...REPORTED_POLICY()[2]!, name: "no-ads", resources: ["ads.example.org"] }));
     expect((await denied.check()).hold).toBeNull();
-    // What the tool printed of the filesystem policy never leaves as a name the tool chose freely.
-    const odd = await setUp({}, (m) => (m.policy[1] = { name: "/Users/owner secret", type: "filesystem" }));
-    expect((await staticCheck(createSbx(odd.mac, { path: odd.mac.sbxPath, mark: MARK }), config(odd.mac), "full", {})).lines.find((line) => line.what.includes("filesystem policy"))!.observed).toBe("(a name not shown): filesystem, its entries not listed here");
+    // Nothing the tool lists for a filesystem rule is shown but words this worker knows: a path is counted.
+    const odd = await setUp({}, (m) => (m.policy[0] = { ...m.policy[0]!, name: "/Users/owner secret", resource_type: "filesystem:exec", resources: ["/Users/owner/secret", "/tmp"] }));
+    expect((await staticCheck(createSbx(odd.mac, { path: odd.mac.sbxPath, mark: MARK }), config(odd.mac), "full", {})).lines.find((line) => line.what.includes("filesystem policy"))!.observed).toBe("access of a sort not shown: allow, 2 path(s)");
   });
 
-  test("a policy that denies by default and ALSO holds another rule limits nothing: held at a check and at a launch", async () => {
-    const network = (rule: Record<string, unknown>) => ({ type: "network", ...rule });
+  test("the rule that denies counts only as what was reported: network, for all, in force, every destination, TCP and UDP", async () => {
+    const deny = () => REPORTED_POLICY()[2]!;
+    for (const [change, why] of [
+      [{ status: "disabled" }, "egress_policy"],
+      [{ status: undefined }, "egress_policy"],
+      [{ scope: "sandbox", applies_to: "somebody-elses" }, "egress_policy"],
+      [{ applies_to: "some" }, "egress_policy"],
+      [{ resources: ["example.org"] }, "egress_policy"],
+      [{ resources: ["**", "x"] }, "egress_policy"],
+      [{ resources: "**" }, "egress_policy"],
+      [{ actions: ["net:connect:tcp"] }, "egress_policy"],
+      [{ actions: undefined }, "egress_policy"],
+      // Neither allow nor deny can be read, or both are said: not read at all.
+      [{ decision: undefined }, "policy_unknown_type"],
+      [{ decision: "DENY" }, "policy_unknown_type"],
+      [{ decision: "deny", effect: "allow" }, "policy_unknown_type"],
+      // The sort, from `resource_type` alone.
+      [{ resource_type: undefined }, "policy_unknown_type"],
+      [{ resource_type: undefined, type: "network" }, "policy_unknown_type"],
+      [{ resource_type: "process" }, "policy_unknown_type"],
+      [{ resource_type: "Network" }, "policy_unknown_type"],
+      [{ resource_type: 7 }, "policy_unknown_type"],
+    ] as const) {
+      const { check } = await setUp({}, (m) => (m.policy = [...REPORTED_POLICY().slice(0, 2), { ...deny(), ...change }]));
+      const measurement = await check();
+      expect([change, measurement.hold?.code, measurement.hold?.note]).toEqual([change, "engine_egress_not_limited", why]);
+    }
+    // The filesystem rules alone deny nothing on the network.
+    const alone = await setUp({}, (m) => (m.policy = REPORTED_POLICY().slice(0, 2)));
+    expect((await alone.check()).hold).toMatchObject({ code: "engine_egress_not_limited", note: "egress_policy" });
+  });
+
+  test("a policy that denies by default and ALSO holds a network rule that allows limits nothing: held at a check and at a launch", async () => {
+    const allow = (rule: Record<string, unknown>) => ({ name: "x", resource_type: "network", decision: "allow", resources: ["example.org"], actions: ["net:connect:tcp"], scope: "global", applies_to: "all", origin: "local", layer: "local", status: "active", editable: true, ...rule });
     for (const [extra, why] of [
-      // A network rule for all sandboxes, or for somebody else's: it would apply to a job's sandbox.
-      [network({ name: "allow-all" }), "policy_extra_rule"],
-      [network({ name: "**", decision: "allow" }), "policy_extra_rule"],
-      [network({ name: "localhost:5432" }), "policy_extra_rule"],
-      [network({ name: "github.com", sandbox: "somebody-elses" }), "policy_extra_rule"],
-      [network({ name: "github.com", sandbox: `rm-${"0".repeat(8)}-rnr_x` }), "policy_extra_rule"],
-      [network({ name: "default-deny-all", sandbox: "x" }), "policy_extra_rule"],
-      [network({ name: "x", decision: "DENY-not" }), "policy_extra_rule"],
-      // A filesystem policy of one sandbox that is not ours is nothing this release was told of.
-      [{ name: "local-policy", type: "filesystem", sandbox: "somebody-elses" }, "policy_extra_rule"],
-      // A sort that is neither, or none that can be read: not passed over.
+      // A network rule for all sandboxes: it would apply to a job's sandbox.
+      [allow({}), "policy_extra_rule"],
+      [allow({ resources: ["**"] }), "policy_extra_rule"],
+      [allow({ resources: ["localhost:5432"] }), "policy_extra_rule"],
+      // Not in force now: counted all the same.
+      [allow({ status: "disabled" }), "policy_extra_rule"],
+      // For somebody else's sandbox, for another host's, in a scope this release cannot read, or said two ways.
+      [allow({ scope: "sandbox", applies_to: "somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: "sandbox", applies_to: `rm-${"0".repeat(8)}-rnr_x` }), "policy_extra_rule"],
+      [allow({ scope: "sandbox", applies_to: `rm-${MARK}-rnr_x; all` }), "policy_extra_rule"],
+      [allow({ scope: "team", applies_to: "engineering" }), "policy_extra_rule"],
+      [allow({ scope: undefined, applies_to: undefined }), "policy_extra_rule"],
+      [allow({ scope: "global", applies_to: `rm-${MARK}-rnr_x` }), "policy_extra_rule"],
+      [allow({ scope: "sandbox", applies_to: "all", sandbox: `rm-${MARK}-rnr_x` }), "policy_extra_rule"],
+      // An entry that is no object, or of no sort that can be read: not passed over.
+      ["allow-all", "policy_unknown_type"],
       [{ name: "allow-all" }, "policy_unknown_type"],
-      [{ name: "something", type: "process" }, "policy_unknown_type"],
-      [{ name: "local-policy", type: 7 }, "policy_unknown_type"],
-      [{ name: "default-deny-all", kind: "mcp" }, "policy_unknown_type"],
+      [allow({ resource_type: "mcp" }), "policy_unknown_type"],
     ] as const) {
       const { mac, check } = await setUp({}, (m) => m.policy.push(extra as never));
       const measurement = await check();
@@ -1651,10 +1753,13 @@ describe("what the second review found", () => {
       // Nothing was made: no sandbox while the policy is wider than this release understands.
       expect(mac.sbxArgs().some((args) => args[0] === "create" || args[0] === "run")).toBe(false);
     }
+    // A rule of one of this host's own sandboxes, named exactly, holds nothing.
+    const own = await setUp({}, (m) => m.policy.push(allow({ scope: "sandbox", applies_to: `rm-${MARK}-rnr_x` })));
+    expect((await own.check()).hold).toBeNull();
     // Added after a check that passed: seen at the launch, before a sandbox is made or anything is claimed.
     const { mac, method, check, launchMeasure } = await setUp();
     expect((await check()).hold).toBeNull();
-    mac.policy.push({ name: "allow-all", type: "network" });
+    mac.policy.push(allow({ resources: ["**"] }));
     mac.sbxCalls.length = 0;
     const atLaunch = await launchMeasure();
     expect(atLaunch.hold).toMatchObject({ code: "engine_egress_not_limited", note: "policy_extra_rule" });
@@ -1665,7 +1770,7 @@ describe("what the second review found", () => {
     mac.holdSessions = true;
     void start(method, await launchMeasure(), "rnr_a");
     await until(() => mac.sessions.size === 1);
-    expect(JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).length).toBeGreaterThan(3);
+    expect(JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules.length).toBeGreaterThan(3);
     expect((await launchMeasure()).hold).toBeNull();
   });
 

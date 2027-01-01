@@ -8,16 +8,16 @@
 | --- | --- | --- | --- |
 | `linux/arm64/docker-container` | `container` | `linux`, `ARM64`, `docker-container` | `linux/arm64` |
 | `linux/x64/docker-container` | `container` | `linux`, `X64`, `docker-container` | `linux/amd64` |
-| `linux/arm64/sbx-sandbox` | `engine` | `linux-engine`, `ARM64`, `sbx-sandbox` | — |
-| `linux/x64/sbx-sandbox` | `engine` | `linux-engine`, `X64`, `sbx-sandbox` | — |
-| `linux/x64/proxmox-vm` | `engine` | `linux-engine`, `X64`, `proxmox-vm` | — |
+| `linux/arm64/sbx-sandbox` | `engine` | `linux-sandbox`, `ARM64`, `sbx-sandbox` | — |
+| `linux/x64/sbx-sandbox` | `engine` | `linux-sandbox`, `X64`, `sbx-sandbox` | — |
+| `linux/x64/proxmox-vm` | `engine` | `linux-sandbox`, `X64`, `proxmox-vm` | — |
 
 `KnownOffering` gains `kind: "container" | "engine"`; `platform` becomes `string | null`. `labelsOf(offering, deploymentLabel, extraLabels)`:
 
 - `container`: unchanged — `self-hosted`, the three, the deployment label, the extra labels.
-- `engine`: `self-hosted`, the three, then `<deploymentLabel>-engine` if that is at most 64 characters. Extra labels are **not** appended.
+- `engine`: `self-hosted`, the three, then `<deploymentLabel>-sandbox` if that is at most 64 characters. Extra labels are **not** appended.
 
-`RESERVED_LABELS` gains `linux-engine`, `sbx-sandbox`, `proxmox-vm`. `isValidDeploymentLabel` and the extra-label rules refuse a label that ends in `-engine` (any letter case). `linux/arm64/proxmox-vm` is deliberately not known.
+`RESERVED_LABELS` gains `linux-sandbox`, `sbx-sandbox`, `proxmox-vm`. `isValidDeploymentLabel` and the extra-label rules refuse a label that ends in `-sandbox` (any letter case). `linux/arm64/proxmox-vm` is deliberately not known.
 
 ## Existing tables, new values
 
@@ -79,7 +79,7 @@ A held offering has no launch issued, makes no registration, and its capacity ro
 
 **May a launch be issued for (host, offering)?** As today, and `kind = engine` ⇒ not held.
 
-**Own label sets** (labels contract §4): for an engine offering, the set above. `eligible(labels)` is unchanged: containment. A job naming `[self-hosted, linux, ARM64]` is contained in no engine set; a job naming `[self-hosted, linux-engine]` in no container set.
+**Own label sets** (labels contract §4): for an engine offering, the set above. `eligible(labels)` is unchanged: containment. A job naming `[self-hosted, linux, ARM64]` is contained in no engine set; a job naming `[self-hosted, linux-sandbox]` in no container set.
 
 **"No host offers this"**: a job whose labels are contained only in sets of held or drained engine offerings is listed as waiting with the hold's reason, not as unknown.
 
@@ -91,7 +91,7 @@ Beside the pairing, in the worker account's configuration directory (009's layou
 
 | File | Holds | Leaves the host |
 | --- | --- | --- |
-| `engine-sbx.json` | `sbxPath` (absolute, as the operator's shell gave it to `engine sbx enable`; what it leads to is verified at every check), `cpus`, `memoryMb`, `pageSize`, `runner` (version and SHA-256, the operator's), `template` (the name `engine sbx template` saved, or none: the stock image and a download per sandbox), `folder` (`none` by default; `empty`), `templateRunner` (the runner a template of the worker's own was saved with), `templateKit` (the second image that save was seen to make, with its id), `wildcards` (`actions` by default: the one pattern; `none`), `allow` (names), `probeLan` | only as the measurements above |
+| `engine-sbx.json` | `sbxPath` (absolute, as the operator's shell gave it to `engine sbx enable`; what it leads to is verified at every check), `cpus`, `memoryMb`, `pageSize`, `runner` (version and SHA-256, the operator's), `template` (the name `engine sbx template` saved, or none: the stock image and a download per sandbox), `folder` (`none` by default; `empty`), `templateRunner` (the runner a template of the worker's own was saved with), `templateImage` (the id and digest the tool listed for that template right after the save), `templateKit` (the second image that save was seen to make, with its id), `wildcards` (`actions` by default: the one pattern; `none`), `allow` (names), `probeLan` | only as the measurements above |
 | `engine-proxmox.json` | `url`, `caFile` or `fingerprint`, `node`, `pool`, `template` (a machine id), `idFrom`, `idTo`, `tokenId`, `tokenSecret` | **never**, in any part |
 | the journal (existing) | per engine runner: runner id, method, the machine's id, for Proxmox the guest process id; never a secret | as today's journal does, on reconcile |
 
