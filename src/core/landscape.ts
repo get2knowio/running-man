@@ -35,6 +35,38 @@ export interface LandscapeFacts {
   scaleSetsLeft?: Array<{ id: string; account: string; name: string }>;
 }
 
+/**
+ * A job that names this scale set waits for nothing but a slot its own scale set holds with a running job (#302,
+ * the owner's decision of 2027-01-01). All of these are so: the set is listening; no job has been given to it
+ * without a runner, none waits for a place and none was taken back; it is offered nothing because no slot of its
+ * kind is free (`no_free_slot`) or because its organization is at its maximum (`account_max`); and every slot it
+ * could have had is held by a runner of this same scale set that is busy. Such a wait ends by itself when that job
+ * does, so it is said without the tone of a warning. Any one of these not so, and it needs a look like any other
+ * job that waits.
+ *
+ * The slots it could have had are those of the scale sets' runners of its kind. A standing runner's slot is not
+ * one: it is kept for the account it is registered with, and cannot take a job that names a scale set (the live
+ * run of 2027-01-01: a host of two slots, the organization's idle standing runner on one, the scale set's one job
+ * on the other). Where no slot is free, another organization's scale-set runner on one of them is a reason to
+ * look. At its organization's maximum, only its own runners count: the others' slots were never its to have.
+ */
+export function waitsBehindOwnSlot(set: ScaleSetView, active: RunnerView[]): boolean {
+  if (set.state !== "listening") return false;
+  if (set.jobs.noRunner.count > 0 || set.place.waiting > 0 || set.place.takenBack > 0) return false;
+  if (set.offer.state !== "no_free_slot" && set.offer.state !== "account_max") return false;
+  // A scale set's runner carries the set's name on its target; the name is one in every organization, so the target tells whose it is.
+  const mine = (runner: RunnerView) => runner.target?.id === set.targetId && runner.target.scaleSet === set.runsOn;
+  const ofSets = active.filter((runner) => runner.offering === set.kind && runner.target?.scaleSet !== undefined);
+  const holders = set.offer.state === "account_max" ? ofSets.filter(mine) : ofSets;
+  return holders.length > 0 && holders.every((runner) => runner.state === "busy" && mine(runner));
+}
+
+/** Every one of these waiting jobs of a target's repository names a scale set of that target that `waitsBehindOwnSlot`. False for none. */
+export function waitQuietly(waiting: string[][], targetId: string, sets: ScaleSetView[], active: RunnerView[]): boolean {
+  const mine = sets.filter((set) => set.targetId === targetId && waitsBehindOwnSlot(set, active));
+  return waiting.length > 0 && waiting.every((labels) => mine.some((set) => labels.some((label) => label.toLowerCase() === set.runsOn.toLowerCase())));
+}
+
 const minutesOf = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -57,6 +89,8 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
   const hostName = new Map(facts.hosts.map((host) => [host.id, host.name]));
   const active = facts.runners.filter((runner) => runner.endedAt === null);
 
+  /** What each waiting job of a repository asks for: the strip tells a wait behind a scale set's own slot from any other. */
+  const waitingLabels = new Map<number, string[][]>();
   const repositoryOf = (target: TargetView, repo: { id: number; fullName: string }): LandscapeRepository => {
     const entry = watched.get(repo.id);
     const reason: NotLookedAt | null = entry ? entry.notLookedAt : null;
@@ -64,6 +98,7 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
     // whether a host offers them (`own`) or none does (`no_host`). One that names a cloud runner is not ours to count.
     const asked = reason !== null ? [] : queuedJobs(core.db, repo.id).map((job) => ({ job, ask: askFor(job.labels, context).kind }));
     const waiting = asked.filter((entry) => entry.ask === "own" || entry.ask === "no_host").map((entry) => entry.job);
+    waitingLabels.set(repo.id, waiting.map((job) => job.labels));
     const unoffered = asked.filter((entry) => entry.ask === "no_host").map((entry) => entry.job);
     const lastSeen = entry && reason !== null ? lastKnownQueue(core, entry) : null;
     const sets = new Map(unoffered.map((job) => [job.labels.map((label) => label.toLowerCase()).sort().join(","), job.labels]));
@@ -141,7 +176,7 @@ export function landscapeView(core: Core, facts: LandscapeFacts): LandscapeView 
       waiting: repositories.reduce((sum, repo) => sum + (repo.waiting ?? 0), 0),
       waitingAtLeast: waitingNow(core)?.atLeast ?? repositories.some((repo) => repo.notLookedAt !== null),
     },
-    attention: attention(facts, senders, now, (hostId) => hostSpace(core, hostId)),
+    attention: attention(facts, senders, now, (hostId) => hostSpace(core, hostId), (repoId, targetId) => waitQuietly(waitingLabels.get(repoId) ?? [], targetId, facts.scaleSets ?? [], active)),
     senders,
     nothingServed,
     actsOn: getSettings(core.db).repo?.fullName ?? null,
@@ -159,7 +194,13 @@ export function lowSpaceLine(space: HostSpace): string {
 }
 
 /** What needs a look, most pressing first: hosts, then accounts and repositories, then jobs, then money and the switch. */
-function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: number, spaceOf: (hostId: string) => HostSpace | undefined = () => undefined): AttentionEntry[] {
+function attention(
+  facts: LandscapeFacts,
+  senders: LandscapeSender[],
+  now: number,
+  spaceOf: (hostId: string) => HostSpace | undefined = () => undefined,
+  quietWait: (repoId: number, targetId: string) => boolean = () => false,
+): AttentionEntry[] {
   const entries: AttentionEntry[] = [];
   for (const host of facts.hosts) {
     const mine = facts.runners.filter((runner) => runner.hostId === host.id && runner.endedAt === null).length;
@@ -203,7 +244,9 @@ function attention(facts: LandscapeFacts, senders: LandscapeSender[], now: numbe
         if (repo.waiting && repo.oldestWaitingSince !== null && now - repo.oldestWaitingSince > UNSERVED_AFTER_MS) {
           const waited = `${count(repo.waiting, "job")} waiting, the oldest ${minutesOf(now - repo.oldestWaitingSince)} min`;
           const labels = repo.noHostOffers.map((set) => set.join(", ")).join("; ");
-          entries.push({ kind: "job", ref: target.id, name: repo.fullName, line: labels ? `${waited}; no host offers ${labels}` : waited });
+          // Behind a slot its own scale set holds with a running job: said, and nothing to look at (#302).
+          const quiet = !labels && quietWait(repo.id, target.id);
+          entries.push({ kind: "job", ref: target.id, name: repo.fullName, line: labels ? `${waited}; no host offers ${labels}` : waited, ...(quiet ? { quiet: true as const } : {}) });
         }
       }
     }

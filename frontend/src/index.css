@@ -760,6 +760,11 @@ form.ss-create { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 1
 .attention ul { display: contents; margin: 0; padding: 0; list-style: none; }
 .attention a { color: inherit; font-weight: 600; }
 .attention-count::before { content: "\26A0\FE0E  "; }
+/* Said, with nothing to look at: the strip's lines without its tone. */
+.attention-quiet { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.attention-quiet ul { display: contents; margin: 0; padding: 0; list-style: none; }
+.attention-quiet a { font-weight: 600; }
+.attention + .attention-quiet { margin-top: -4px; }
 .attention-none { display: block; padding: 0; color: var(--muted); background: none; border: 0; font-size: 12px; }
 .land { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; margin-bottom: 12px; }
 .land > .stack { gap: 8px; }

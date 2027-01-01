@@ -34,7 +34,10 @@ header:
   repository that is not being looked at, a job that has waited more than two
   minutes (with the labels no host offers, when that is why), a revoked host
   GitHub still lists, a budget mark, a cloud switch that needs a decision.
-  "Nothing needs a look." when nothing does.
+  "Nothing needs a look." when nothing does. A job that waits only behind a
+  job its own scale set is running is said under the strip, in plain words:
+  it is not counted and does not colour the strip
+  ([scale-sets.md](./scale-sets.md)).
 - **Activity**, as before.
 - **Runners, by host.** Under each host, one line per runner: its state, and
   which repository its job comes from, or what it is ready for. A host that
