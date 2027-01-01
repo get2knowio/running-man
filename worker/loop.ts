@@ -151,6 +151,12 @@ interface Launch {
   /** Its container is gone, or will never exist: it no longer counts towards the limit. */
   released: boolean;
   /**
+   * Its method was asked to make something for it before its claim (`ready`), and that has not been seen to be
+   * gone. From then on "will never exist" is not true of it: asked to stop, it keeps its place and its count
+   * until the launch itself has removed what was made (#296).
+   */
+  made: boolean;
+  /**
    * The place its method chose for a runner that may not be listed yet. Only that gap is
    * covered from here; a runner that exists says which place it holds itself. Null until one is chosen.
    */
@@ -173,6 +179,7 @@ function newLaunch(runnerId: string, name: string, up: boolean, method: LaunchMe
     containerRunning: up,
     started: up,
     released: false,
+    made: false,
     placement: null,
     exitKept: promise,
     keptExit: resolve,
@@ -534,6 +541,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         const stopped = new AbortController();
         const watching = setInterval(() => (self.stopRequested || signal.aborted) && stopped.abort(), Math.min(delayMs, 250));
         let unready: string | null;
+        // From here something of this launch may exist that no `run` has started: a stop does not free its place.
+        self.made = true;
         try {
           unready = await method.ready({ runner: { id: start.id, name: start.name }, hostId: deps.hostId, measurement, placement: chosen.placement, stopped: stopped.signal, deadline: start.launchExpiresAt });
         } finally {
@@ -854,7 +863,8 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       for (const current of launches.values()) {
         if (current.containerRunning) continue;
         current.stopRequested = true;
-        current.released = true;
+        // (What its method already made for it is removed by the launch itself, and holds its place until then.)
+        if (!current.made) current.released = true;
       }
     }
     era++;
@@ -1042,8 +1052,10 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   async function stop(current: Launch): Promise<void> {
     current.stopRequested = true;
     if (current.containerRunning) await removeContainers(current.runnerId);
-    // With no `docker run` under way none will come.
-    else current.released = true;
+    // With no `docker run` under way none will come. Where its method has already made something for it, before
+    // its claim, that is still there: the launch notices the stop, removes it, and frees its place only then —
+    // a place is not free while what holds it exists. The worker's end waits for that launch (`done`).
+    else if (!current.made) current.released = true;
   }
 
   /** The server has withdrawn the registration; only a job already here may keep the container. */
