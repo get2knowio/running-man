@@ -100,6 +100,31 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.15.0
+
+No stored-data change. Update the server first, then every worker.
+
+- **Sandbox kind.** A runner's sandbox now has a name the tool accepts (0.14.2
+  and before could not start one: the tool refuses an underscore). Every
+  sandbox is measured before it is given a runner, and test sandboxes are no
+  longer made by the clock: a full check runs when the kind is turned on, when
+  the worker starts or is updated, when the tool's version or a setting
+  changes, and on `running-man-worker check`. After a hold from a failed
+  launch or measurement the worker makes one full check by itself, five
+  minutes on, and no more. On a host that has the kind on, run
+  `running-man-worker check` after the update. The kind is still experimental
+  and has not run a job on a real machine. See
+  [engine runners](../engine-runners.md).
+- **Scale sets** (only with `SCALE_SETS=true`). A host that is draining, held
+  or out of contact no longer counts toward what a scale set offers, so a job
+  is not assigned to it; a cancelled job is no longer shown as taken back, and
+  that mark lapses or can be marked seen; a job counts as running as soon as
+  its runner is busy. Not yet seen on a real installation: that lowering the
+  number under a running job ends none. Update a host under a scratch job
+  before one under real work. See [scale sets](../scale-sets.md).
+- **Dashboard.** Captions fit on a phone; a job waiting only behind its own
+  scale set's busy slot is shown without a warning.
+
 ### Upgrading to 0.14.2
 
 No stored-data change. This release corrects the sandbox kind after its second

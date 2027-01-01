@@ -5,7 +5,7 @@ import { compareVersions, MIN_DRAINING_SERVER, MIN_RECONCILING_WORKER, MIN_SELF_
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.14.2");
+    expect(VERSION).toBe("0.15.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -66,6 +66,15 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.15.0 validates every sandbox before it is given a runner, names it as the tool accepts, and corrects scale sets after their first live run: no stored-data change, no worker refused", () => {
+    // A worker of 0.14.2 or before keeps testing stand-ins on the server's timer and is served as before; its sandbox kind
+    // cannot start a runner (the tool refuses the name), which is what updating the worker puts right.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_DRAINING_SERVER).toBe("0.12.0");
+    expect(UPDATE_FLOOR).toBeNull();
+    expect(compareVersions("0.15.0", "0.14.2")).toBe(1);
   });
 
   test("0.14.2 corrects the sandbox kind after its second run on a real machine: a worker change, no stored-data change, no worker refused", () => {
