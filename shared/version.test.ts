@@ -5,7 +5,7 @@ import { compareVersions, MIN_DRAINING_SERVER, MIN_RECONCILING_WORKER, MIN_SELF_
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.13.0");
+    expect(VERSION).toBe("0.13.1");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -66,6 +66,15 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.13.1 changes how the dashboard looks and nothing else: no stored-data change, and nothing new is asked of a worker", () => {
+    // The dashboard takes the project's colours, dark first. The server's behaviour, the protocol and the worker are those of 0.13.0.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_DRAINING_SERVER).toBe("0.12.0");
+    expect(UPDATE_FLOOR).toBeNull();
+    expect(compareVersions("0.13.1", "0.13.0")).toBe(1);
   });
 
   test("0.13.0 adds scale sets, switched off, with one stored-data change: server first, and no worker is refused or needs updating for them", () => {

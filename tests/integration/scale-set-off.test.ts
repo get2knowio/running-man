@@ -15,7 +15,8 @@
  * The digests take in the version the release states (the default runner image carries it), so they move with
  * every release. For 0.13.0 they were taken in a checkout of main at 1a27360 whose `package.json` alone was
  * changed to say 0.13.0: with 0.12.0 there it gave the three digests this file held before, with 0.13.0 these,
- * and the counts did not change.
+ * and the counts did not change. For 0.13.1 the same was done: 0.13.0 there gave the digests this file held, 0.13.1
+ * gave these, and the counts did not change.
  */
 import { describe, expect, test } from "bun:test";
 import { listScaleSets } from "../../src/db/scale-sets";
@@ -28,17 +29,17 @@ const MAIN: Record<number, { total: number; rest: Record<string, number>; trace:
   1: {
     total: 693,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, listInstallations: 12, listRunJobs: 18, listRunners: 381, listRuns: 132 },
-    trace: "079ed2f687f1fd5edbdf093a1c5f0955dd4bf5ad5c24ff70da26e729caa890dd",
+    trace: "07c7cd65954cc95a3df2188601b3a6e78b7152f34ad7b9fbc364c5ece235b547",
   },
   3: {
     total: 1388,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 272 },
-    trace: "f6e4aeadb98b1370da50d704b655d466642068d4c7c2cd3daf080f9a05d4108a",
+    trace: "fdc8c16bee46c72d1e75cc11fcb6a14877665348fe8ee04f71f0ecb81f58df1a",
   },
   10: {
     total: 1437,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 321 },
-    trace: "1520188674b7f0a662fea2cf762cd18aff43bd433dc64f3b237c95d9b0b2ec58",
+    trace: "5a7f4387064181403c0c7f1ff3120fdd514a506636e9df19b1d25be359ad8544",
   },
 };
 
