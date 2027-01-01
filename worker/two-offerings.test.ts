@@ -240,6 +240,74 @@ describe("issue #59 on the worker: two launch methods in one run loop", () => {
     await never.finish();
   });
 
+  // ── #296: a stop that comes while something exists that no `run` has started ─────────────────────────────
+  // The instance is made inside `ready`; the loop counts its runner as running only just before `run`. These stop
+  // exactly in between, by the stand-in's own gates: nothing is waited for but the loop's own next step.
+
+  test("the worker stops while a runner is being made ready: it does not end before what was made is removed, and nothing is asked of GitHub (#296)", async () => {
+    for (const answer of [null, "stopped before it was ready"]) {
+      const gate = Promise.withResolvers<string | null>();
+      const w = await running(2, (fake) => (fake.readying = () => gate.promise));
+      const { h, fake } = w;
+      expect((await setCapacity(h, SECOND, { enabled: true, target: 1 })).status).toBe(200);
+      await until(async () => (await w.tick(), fake.order.some((entry) => entry.startsWith("ready:"))));
+      const [runner] = listSlotRunners(h.db, w.hostId(), SECOND);
+      expect(fake.instances.has(runner!.id)).toBe(true);
+      // The stop, exactly here: the instance exists and `ready` has not answered.
+      let ended = false;
+      const done = w.finish().then(() => void (ended = true));
+      // The loop has taken it: its own signal to `ready` is aborted, and it says that it is removing what is active.
+      await until(() => fake.readyStops.get(runner!.id)!.aborted && w.c.output().includes("Stopping: removing the active runner containers first."));
+      // It waits: the worker has not ended, and what was made is still there to be removed.
+      expect(ended).toBe(false);
+      expect(fake.instances.has(runner!.id)).toBe(true);
+      // `ready` answers — that it was stopped, or (the other edge of the window) that the runner is ready after all.
+      gate.resolve(answer);
+      await done;
+      expect(fake.instances.size).toBe(0);
+      expect(fake.removed).toEqual([runner!.id]);
+      expect(fake.starts).toHaveLength(0);
+      expect(h.github.jitCalls).toHaveLength(0);
+      expect(w.events.filter((event) => event.body.type === "declined").map((event) => event.body.detail)).toEqual(["could not be made ready: stopped before it was ready"]);
+    }
+  });
+
+  test("a runner stopped after it was made ready and claimed, before it is started, keeps its place until what was made for it is gone: another start is placed beside it, not in its place (#296)", async () => {
+    const held = Promise.withResolvers<void>();
+    let prepared = 0;
+    const w = await running(3, (fake) => {
+      fake.readying = async () => null;
+      // The first launch waits here: made ready, claimed, and not yet counted as running.
+      fake.preparing = () => (prepared++ === 0 ? held.promise : undefined);
+    });
+    const { h, fake } = w;
+    expect((await setCapacity(h, SECOND, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), prepared === 1));
+    const [first] = listSlotRunners(h.db, w.hostId(), SECOND);
+    expect(fake.instances.has(first!.id)).toBe(true);
+    expect(fake.heldAtPlace).toEqual([0]);
+    expect(fake.starts).toHaveLength(0);
+    // The operator stops it, exactly here, and the loop takes the stop.
+    expect((await h.operator("POST", `/api/runners/${first!.id}/stop`, { confirmBusy: true })).status).toBe(202);
+    await until(async () => (await w.tick(), w.c.output().includes(`${first!.name}: Stop requested.`)));
+    // Nothing was removed by that stop — no `run` was under way — and what was made is still there.
+    expect(fake.instances.has(first!.id)).toBe(true);
+    expect(fake.removed).toEqual([]);
+    // One more is wanted meanwhile: it is placed BESIDE the first. A place is not free while what holds it exists.
+    expect((await setCapacity(h, SECOND, { enabled: true, target: 2 })).status).toBe(200);
+    await until(async () => (await w.tick(), fake.heldAtPlace.length === 2));
+    expect(fake.instances.has(first!.id)).toBe(true);
+    expect(fake.heldAtPlace).toEqual([0, 1]);
+    // The first launch goes on, notices the stop, and removes what was made: never started, reported as cleaned up.
+    held.resolve();
+    await until(() => w.events.some((event) => event.runnerId === first!.id && event.body.type === "cleanup" && event.body.containerRemoved === true));
+    expect(fake.instances.has(first!.id)).toBe(false);
+    expect(fake.removed).toEqual([first!.id]);
+    expect(fake.starts.some((start) => start.runnerId === first!.id)).toBe(false);
+    await w.finish();
+    expect(fake.instances.size).toBe(0);
+  });
+
   test("a method that cannot list what it has is named as unable: the list stays whole for the other method, and nothing of the silent one is said to be gone", async () => {
     const w = await running(2);
     const { h, fake } = w;

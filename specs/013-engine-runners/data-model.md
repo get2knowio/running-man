@@ -33,7 +33,7 @@
 
 ### `measured` keys of an engine offering
 
-All values are short text. None is a secret, an address of a hypervisor, an account, a pool or a template id.
+Stored as sent, in one JSON column: a key added here changes no stored data. All values are short text. None is a secret, an address of a hypervisor, an account, a pool or a template id.
 
 | Key | Values | Meaning |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ All values are short text. None is a secret, an address of a hypervisor, an acco
 | `engine_is_hosts` | `no`, `yes`, `not_measured` | engine id inside against the host's |
 | `host_mounts` | `none`, `found`, `not_measured` | |
 | `own_kernel` | `measured`, `by_method` | `measured` only where a host kernel exists to differ from |
-| `sep.host`, `sep.hypervisor`, `sep.lan`, `sep.peer` | `reached`, `not_reached`, `not_measured` | FR-017, FR-018 |
+| `sep.host`, `sep.hypervisor`, `sep.lan`, `sep.peer` | `reached`, `not_reached`, `not_measured` — and, for `sep.peer` only, `not_applicable` | FR-017, FR-018. `not_applicable`: the host runs one instance of the kind at a time (its maximum is 1 or 0), so there is no neighbour; accepted by the server only beside such a maximum ([launch-method.md](./contracts/launch-method.md) §5.3) |
 | `sep.control` | `reached`, `not_reached` | the internet; without it the four above are `not_measured` |
 | `sep.observed` | free text, at most 300 characters | what was seen, in words |
 | `sep.how` | `by_connecting`, `by_data` | `by_data` where the method answers connections itself ([launch-method.md](./contracts/launch-method.md) §5); a finding `by_connecting` on such a method is never accepted |
@@ -57,6 +57,11 @@ All values are short text. None is a secret, an address of a hypervisor, an acco
 | `cpus`, `memory_mb` | numbers | what one machine is given |
 | `clone` | `linked`, `full` | Proxmox |
 | `survives_worker` | `yes`, `no`, `not_measured` | whether a job outlives a worker stop on this method here |
+| `probed_at` | a time in milliseconds | when the last full check — the one with probes — was made. No age limit is applied to it by a worker that sends `validates` |
+| `validates` | `each`, or absent | the worker measures every instance before it is given a runner (FR-017a) and makes its full check when something changes, not on a timer. Absent: a worker of 0.14.1 or before, which the server asks for a check every five minutes |
+| `validated_ok`, `validated_failed` | counts | instances that passed and failed that validation since the worker process started |
+| `validated_last`, `validated_last_at` | a hold code; a time in milliseconds | the last that failed, or absent |
+| `recheck_at` | a time in milliseconds | when the one automatic full check of a hold was last made by this worker process, or absent |
 | `hold` | a code of the list below, or absent | |
 | `hold_detail` | the **name** of one fixed sentence (`shared/separation.ts` `HOLD_NOTES`), or absent | never free text: no path of the host and nothing a tool printed reaches the server; a name the server does not know is shown as nothing |
 
@@ -91,7 +96,7 @@ Beside the pairing, in the worker account's configuration directory (009's layou
 
 | File | Holds | Leaves the host |
 | --- | --- | --- |
-| `engine-sbx.json` | `sbxPath` (absolute, as the operator's shell gave it to `engine sbx enable`; what it leads to is verified at every check), `cpus`, `memoryMb`, `pageSize`, `runner` (version and SHA-256, the operator's), `template` (the name `engine sbx template` saved, or none: the stock image and a download per sandbox), `folder` (`none` by default; `empty`), `templateRunner` (the runner a template of the worker's own was saved with), `templateImage` (the id and digest the tool listed for that template right after the save), `templateKit` (always empty since the second live run of 2027-01-01: the image it once named is the tool's own cache, and the worker removes none), `wildcards` (`actions` by default: the one pattern; `none`), `allow` (names), `probeLan` | only as the measurements above |
+| `engine-sbx.json` | `sbxPath` (absolute, as the operator's shell gave it to `engine sbx enable`; what it leads to is verified at every check), `cpus`, `memoryMb`, `pageSize`, `runner` (version and SHA-256, the operator's), `template` (the name `engine sbx template` saved, or none: the stock image and a download per sandbox), `folder` (`none` by default; `empty`), `templateRunner` (the runner a template of the worker's own was saved with), `templateImage` (the id and digest the tool listed for that template right after the save), (a `templateKit` left by a release through 0.14.2 is not read and is left out at the next write), `wildcards` (`actions` by default: the one pattern; `none`), `allow` (names), `probeLan` | only as the measurements above |
 | `engine-proxmox.json` | `url`, `caFile` or `fingerprint`, `node`, `pool`, `template` (a machine id), `idFrom`, `idTo`, `tokenId`, `tokenSecret` | **never**, in any part |
 | the journal (existing) | per engine runner: runner id, method, the machine's id, for Proxmox the guest process id; never a secret | as today's journal does, on reconcile |
 
@@ -106,13 +111,14 @@ kind: "container" | "engine"
 method: string                       // already derivable from the key
 engine?: {
   ownKernel: "measured" | "by_method"
-  separation: { host, hypervisor, lan, peer: "reached" | "not_reached" | "not_measured" }
+  separation: { host, hypervisor, lan, peer: "reached" | "not_reached" | "not_measured" }   // peer also "not_applicable"
   observed: string
   egress: "limited" | "not_limited" | "not_measured"
   egressNames: number | null
   machine: { cpus: number | null, memoryMb: number | null }
   survivesWorker: boolean | null
-  measuredAt: number
+  measuredAt: number                 // the last full check
+  validation: { passed: number, failed: number, lastFailure: { code: string, at: number | null } | null } | null   // null: a worker of 0.14.1 or before
   hold: { code: string, sentence: string, fix: string, detail: string | null } | null
 }
 ```

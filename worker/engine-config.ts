@@ -30,6 +30,7 @@ export const LICENCE_CONSTRAINT = "Docker's terms accepted for now; not for comm
 export const engineConfigPath = (home: string) => join(directory(home), "engine-sbx.json");
 export const engineRoot = (home: string) => join(directory(home), "engine-sbx");
 export const blockedPath = (home: string) => join(directory(home), "engine-sbx-blocked.json");
+export const checkAskedPath = (home: string) => join(directory(home), "engine-sbx-asked.json");
 
 export type Wildcards = "none" | "actions";
 
@@ -46,9 +47,8 @@ export interface SbxConfig {
   /** The Actions runner each sandbox is given, by version and by the SHA-256 of its archive. */
   runner: { version: string; sha256: string } | null;
   template: string | null;
-  /** The runner the worker's own template was saved with; and the second image the tool made at that save, if it was seen to. */
+  /** The runner the worker's own template was saved with. */
   templateRunner: { version: string; sha256: string } | null;
-  templateKit: { name: string; id: string | null } | null;
   /** The id and digest the tool listed for the worker's own template right after it was saved. */
   templateImage: { id: string | null; digest: string | null } | null;
   folder: "empty" | "none";
@@ -90,8 +90,8 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
   if (template !== null && !isTemplateName(template)) return bad("a template name");
   const saved = stored.templateRunner ?? null;
   if (saved !== null && !(isRunnerVersion(saved.version) && isSha256(saved.sha256))) return bad("the runner a template was saved with");
-  const kit = stored.templateKit ?? null;
-  if (kit !== null && !(typeof kit === "object" && /^sandbox-kit-assembled:[A-Za-z0-9._-]{1,64}$/.test(kit.name ?? "") && (kit.id === null || (typeof kit.id === "string" && /^[A-Za-z0-9:._-]{1,128}$/.test(kit.id))))) return bad("what was saved with a template");
+  // (`templateKit`, which releases through 0.14.1 wrote, is not read: the image it named is the tool's own, and
+  // nothing is done with it. A file that still has it — whatever it holds there — is read as one without it.)
   const image = stored.templateImage ?? null;
   const imageId = (value: unknown): value is string | null => value === null || (typeof value === "string" && /^[A-Za-z0-9:._-]{1,128}$/.test(value));
   if (image !== null && !(typeof image === "object" && imageId(image.id) && imageId(image.digest))) return bad("the image a template was saved as");
@@ -106,7 +106,6 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
       runner: runner === null ? null : { version: runner.version, sha256: runner.sha256 },
       template,
       templateRunner: saved === null ? null : { version: saved.version, sha256: saved.sha256 },
-      templateKit: kit === null ? null : { name: kit.name, id: kit.id },
       templateImage: image === null ? null : { id: image.id, digest: image.digest },
       folder: stored.folder === "empty" ? "empty" : "none",
       wildcards: stored.wildcards === "none" ? "none" : "actions",
@@ -117,6 +116,17 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
 }
 
 export const writeSbxConfig = (home: string, config: SbxConfig) => writePrivate(home, engineConfigPath(home), config);
+
+/**
+ * That a full check was asked for on this machine, and when: written by `running-man-worker check` once its own
+ * check is over, and read by the running worker, which then makes a full check of its own — the one thing that
+ * lifts a hold. Only a time: nothing a check by hand found is taken over from a file. Null when none was asked.
+ */
+export async function readCheckAsked(home: string): Promise<number | null> {
+  const stored = await readJson<{ at?: unknown }>(checkAskedPath(home)).catch(() => null);
+  return typeof stored?.at === "number" && Number.isFinite(stored.at) ? stored.at : null;
+}
+export const noteCheckAsked = (home: string, at: number) => writePrivate(home, checkAskedPath(home), { at });
 
 // ── The allow list (contracts/sbx-method.md §9) ─────────────────────────────────────────────
 

@@ -81,7 +81,7 @@ export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: strin
     fix: `On the host, as the account the worker runs as: \`sbx settings set ssh.agentForwardingEnabled false\`, then \`sbx daemon restart\` (the setting takes effect only then), leave \`ssh.agentSocketPath\` unset, and keep \`SBX_SSH_AGENT_SOCK\` out of the environment the worker is started with. What it costs: no sandbox of that account, your own included, can use your SSH agent for Git or commit signing until it is set back. Running Man does not change this setting for you. ${CHECK_AGAIN}`,
   },
   host_agent_reachable: {
-    sentence: "An SSH agent could be reached from inside a test sandbox although forwarding is set off.",
+    sentence: "An SSH agent could be reached from inside a sandbox under test although forwarding is set off.",
     fix: "Do not use this kind on this host. `running-man-worker check` there says what was found; report it.",
   },
   host_credential_injectable: {
@@ -93,7 +93,7 @@ export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: strin
     fix: "On the host: `running-man-worker check` runs the test again and says which step did not succeed.",
   },
   separation_failed: {
-    sentence: "Data sent from inside a test sandbox arrived where it must not.",
+    sentence: "Data sent from inside a sandbox under test arrived where it must not.",
     fix: "Do not use this kind on this host. `running-man-worker check` there says what arrived; report it.",
   },
   engine_tool_missing: {
@@ -125,15 +125,15 @@ export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: strin
     fix: "On the host: `running-man-worker engine sbx enable --runner-version <x.y.z> --runner-sha256 <digest>`, with the version and the SHA-256 of `actions-runner-linux-arm64-<x.y.z>.tar.gz` as its release page gives them.",
   },
   inner_engine_missing: {
-    sentence: "No container engine that can build and run an image was found inside a test sandbox.",
+    sentence: "No container engine that can build and run an image was found inside a sandbox under test.",
     fix: "On the host: `running-man-worker check` says what the engine inside answered. Update `sbx`, or prepare the runner again.",
   },
   host_engine_reachable: {
-    sentence: "The container engine inside a test sandbox is the host's own.",
+    sentence: "The container engine inside a sandbox under test is the host's own.",
     fix: "Do not use this kind on this host: a job must never reach the host's engine. `running-man-worker check` says what was seen; report it.",
   },
   host_path_mounted: {
-    sentence: "A folder of the host's, other than the empty one made for it, is shared into a test sandbox.",
+    sentence: "A folder of the host's, other than the empty one made for it, is shared into a sandbox under test.",
     fix: "Do not use this kind on this host. `running-man-worker check` names the mount; report it.",
   },
   secret_channel_unavailable: {
