@@ -13,6 +13,7 @@ import { evaluateEngineKind, evaluateNative, parseFacts } from "../../shared/ver
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { ENGINE_CHECK_EVERY_MS } from "../../shared/recovery";
 import { parseOfferingReport } from "../../shared/protocol";
+import { engineHoldNote } from "../../src/core/offerings";
 import { launchGate } from "../../src/core/reconcile";
 import { recordCheck } from "../../src/core/preflight";
 import { getHost } from "../../src/db/hosts";
@@ -407,7 +408,7 @@ describe("a host that offers the engine kind", () => {
     expect(getHost(h.db, other.hostId)!.extraLabels).toEqual(["gpu", "fast"]);
   });
 
-  test("a kind that passes is checked again by itself every five minutes, and a check of the host's containers in between does not put that off", async () => {
+  test("a host whose worker is 0.14.1 or before (it does not say that it tests each sandbox): its kind that passes is checked again by itself every five minutes, and a check of the host's containers in between does not put that off", async () => {
     const m = await mac(MEASURED);
     await m.poll();
     expect(m.gate()).toBeNull();
@@ -439,5 +440,150 @@ describe("a host that offers the engine kind", () => {
     expect(again[1]! - again[0]!).toBeGreaterThanOrEqual(ENGINE_CHECK_EVERY_MS);
     expect(again[1]! - again[0]!).toBeLessThan(ENGINE_CHECK_EVERY_MS + 2 * 60_000);
     expect(m.gate()).toBeNull();
+  });
+  // ── Every sandbox validated before it is given a runner (#189): what the server does with a host that says so ──
+
+  /** As a worker after 0.14.1 reports it: every sandbox is tested before its runner, and it counts them. */
+  const EACH = { ...MEASURED, validates: "each", validated_ok: "0", validated_failed: "0", probed_at: "1700000000000" };
+  const checkedAtOf = (m: Awaited<ReturnType<typeof mac>>) => {
+    const host = getHost(m.h.db, m.hostId)!;
+    return host.lastCheck!.offering === LINUX_ARM64_SBX ? host.lastCheckAt! : (host.lastCheck!.also?.[LINUX_ARM64_SBX]?.at ?? null);
+  };
+
+  test("a host that says it tests each sandbox is not asked for a check by the clock, passing or held, for hours; a check it sends by itself is taken", async () => {
+    const m = await mac(EACH);
+    await m.poll();
+    expect(m.gate()).toBeNull();
+    const first = checkedAtOf(m)!;
+    expect(getHost(m.h.db, m.hostId)!.checkRequestedAt).toBeNull();
+    for (let minute = 1; minute <= 180; minute++) {
+      m.h.clock.advance(60_000);
+      await m.poll();
+      expect(getHost(m.h.db, m.hostId)!.checkRequestedAt).toBeNull();
+    }
+    // Three hours on: the check of the start is still the one, and the kind is still open — no test is too old.
+    expect(checkedAtOf(m)).toBe(first);
+    expect(m.gate()).toBeNull();
+    expect((await m.engineOffering()).engine).toMatchObject({ hold: null, measuredAt: 1_700_000_000_000, validation: { passed: 0, failed: 0, lastFailure: null } });
+
+    // A sandbox failed its validation on the host: said with the next report — held at once, and counted.
+    const failed = { ...EACH, hold: "host_path_mounted", hold_detail: "mount_found", validated_failed: "1", validated_last: "host_path_mounted", validated_last_at: "1700000500000" };
+    m.set(failed);
+    await m.poll();
+    expect(m.gate()).toBe("offering_held");
+    expect((await m.engineOffering()).engine).toMatchObject({ hold: { code: "host_path_mounted", detail: HOLD_NOTES.mount_found }, validation: { passed: 0, failed: 1, lastFailure: { code: "host_path_mounted", at: 1_700_000_500_000 } } });
+    // Held, it is not asked by the clock either: asking would make nothing, and lift nothing.
+    for (let minute = 1; minute <= 60; minute++) {
+      m.h.clock.advance(60_000);
+      await m.poll();
+      expect(getHost(m.h.db, m.hostId)!.checkRequestedAt).toBeNull();
+    }
+    expect(checkedAtOf(m)).toBe(first);
+    expect(m.gate()).toBe("offering_held");
+    // The host makes its full check (its owner ran `check`) and sends it unasked: taken, and the hold is gone.
+    const passed = { ...EACH, validated_failed: "1", validated_last: "host_path_mounted", validated_last_at: "1700000500000", probed_at: "1700014000000" };
+    m.set(passed);
+    const host = getHost(m.h.db, m.hostId)!;
+    recordCheck(m.h.core, host, { imageRef: host.lastCheck!.imageRef, trigger: "requested", offering: LINUX_ARM64_SBX, verification: { ...nativeFacts(host.lastCheck!.imageRef), measured: passed } });
+    expect(getHost(m.h.db, m.hostId)!.checkRequestedAt).toBeNull();
+    await m.poll();
+    expect(m.gate()).toBeNull();
+    expect(checkedAtOf(m)).toBeGreaterThan(first);
+    // What failed is still shown, with when.
+    expect((await m.engineOffering()).engine).toMatchObject({ hold: null, measuredAt: 1_700_014_000_000, validation: { passed: 0, failed: 1, lastFailure: { code: "host_path_mounted" } } });
+  });
+
+  test("a held check of a host that tests each sandbox asks for nothing again; the same check from a host that does not is asked again in five minutes", async () => {
+    for (const [evidence, again] of [[{ ...HELD, validates: "each" }, false], [HELD, true]] as const) {
+      const m = await mac(evidence);
+      await m.poll();
+      expect(m.gate()).toBe("offering_held");
+      const host = getHost(m.h.db, m.hostId)!;
+      const at = m.h.clock.now();
+      recordCheck(m.h.core, host, { imageRef: host.lastCheck!.imageRef, trigger: "requested", offering: LINUX_ARM64_SBX, verification: { ...nativeFacts(host.lastCheck!.imageRef), measured: evidence } });
+      expect(getHost(m.h.db, m.hostId)!.checkRequestedAt).toBe(again ? at + ENGINE_CHECK_EVERY_MS : null);
+    }
+  });
+
+  test("the neighbour said to be not applicable: accepted from a host that runs one sandbox at a time, and held where its maximum is above one", async () => {
+    const alone = { ...EACH, "sep.peer": "not_applicable" };
+    for (const [max, held] of [[0, false], [1, false], [2, true], [8, true]] as const) {
+      const m = await mac(alone, max);
+      await m.poll();
+      expect([max, m.gate()]).toEqual([max, held ? "offering_held" : null]);
+      const shown = (await m.engineOffering()).engine!;
+      expect(shown.separation.peer).toBe("not_applicable");
+      expect(shown.hold?.code ?? null).toBe(held ? "separation_not_measured" : null);
+    }
+    // Only for the neighbour: no other finding may be "not applicable".
+    const m = await mac({ ...alone, "sep.host": "not_applicable" });
+    await m.poll();
+    expect(m.gate()).toBe("offering_held");
+  });
+
+  test("the dashboard says that separation passed where only the clean-up of the test's rules failed: the note changes the hold's own sentence, as on the host (#304)", async () => {
+    const m = await mac(MEASURED);
+    const PROVED_NOTHING = ENGINE_HOLDS.separation_not_measured.sentence;
+    // The note the worker sends when every test passed and only a rule was not seen to be taken away again.
+    m.set({ ...EACH, hold: "separation_not_measured", hold_detail: "rules_left_after_test" });
+    await m.poll();
+    expect(m.gate()).toBe("offering_held");
+    const cleanUp = (await m.engineOffering()).engine!.hold!;
+    expect(cleanUp).toEqual({ code: "separation_not_measured", ...engineHoldText("separation_not_measured", "rules_left_after_test"), detail: HOLD_NOTES.rules_left_after_test });
+    expect(cleanUp.sentence).toStartWith("The test of separation passed");
+    expect(cleanUp.sentence).not.toBe(PROVED_NOTHING);
+    expect(cleanUp.fix).toBe(ENGINE_HOLDS.separation_not_measured.fix);
+    // Any other note of that code, no note, and a note this release does not know: the code's own sentence, as before.
+    for (const note of ["rule_not_removed", "test_sandbox_left", undefined, "rules_left_after_test; rm -rf /"]) {
+      m.set({ ...EACH, hold: "separation_not_measured", ...(note === undefined ? {} : { hold_detail: note }) });
+      await m.poll();
+      const other = (await m.engineOffering()).engine!.hold!;
+      expect(other.sentence).toBe(PROVED_NOTHING);
+      expect(other.detail).toBe(holdNoteText(note));
+    }
+    // The same note beside another code changes nothing of that code's sentence.
+    m.set({ ...EACH, hold: "host_path_mounted", hold_detail: "rules_left_after_test" });
+    await m.poll();
+    expect((await m.engineOffering()).engine!.hold!.sentence).toBe(ENGINE_HOLDS.host_path_mounted.sentence);
+    // A hold the server found itself is never said with a note of the host's: only the host's own word carries its note.
+    const state = (measured: Record<string, string>) => ({ key: LINUX_ARM64_SBX, reported: { measured } }) as Parameters<typeof engineHoldNote>[0];
+    const said = { ...EACH, hold: "separation_not_measured", hold_detail: "rules_left_after_test" };
+    expect(engineHoldNote(state(said), holdOf(said, "arm64"))).toBe("rules_left_after_test");
+    expect(engineHoldNote(state(said), { code: "separation_not_measured", detail: "sep.peer = not_applicable beside a maximum above 1" })).toBeNull();
+    expect(engineHoldNote(state(said), { code: "label_collision", detail: "studio carries sbx" })).toBeNull();
+    expect(engineHoldNote(state(said), null)).toBeNull();
+    expect(engineHoldNote(state({ ...EACH, hold: "separation_not_measured" }), holdOf({ ...EACH, hold: "separation_not_measured" }, "arm64"))).toBeNull();
+  });
+
+  test("the sentences of a hold are true of a job's own sandbox too: only what a full check's stand-in alone can meet is said of \"a test sandbox\" (#312)", () => {
+    // What only a stand-in of a full check can meet: it could not be made, one was left, and the listener started inside one.
+    const STAND_IN_ONLY = ["test_sandbox_left", "sandbox_not_made", "no_inner_listener", "inner_address_unread", "inner_listener_deaf", "inner_listener_unread"];
+    for (const [note, sentence] of Object.entries(HOLD_NOTES)) {
+      if (STAND_IN_ONLY.includes(note)) expect(sentence).toMatch(/test sandbox/i);
+      else expect(sentence).not.toMatch(/test sandbox/i);
+    }
+    for (const { sentence, fix } of Object.values(ENGINE_HOLDS)) expect(sentence + fix).not.toMatch(/test sandbox/i);
+    expect(engineHoldText("separation_not_measured", "rules_left_after_test").sentence).not.toMatch(/test sandbox/i);
+    expect(HOLD_NOTES.mount_found).toStartWith("Something of the host's is shared into a sandbox under test");
+    expect(ENGINE_HOLDS.separation_failed.sentence).toBe("Data sent from inside a sandbox under test arrived where it must not.");
+    const reached = judgeProbe({ control: true, controlAfter: true, hostLan: null, hostLoopback: true, hostDirect: null, peerRule: false, peerDirect: false });
+    expect(reached.observed).toStartWith("Data sent from inside a sandbox under test arrived at");
+  });
+
+  test("what a host says of its validations is read strictly, and only from a host that says it tests each sandbox", () => {
+    expect(engineView(MEASURED, null).validation).toBeNull();
+    expect(engineView({ ...MEASURED, validated_ok: "4", validated_failed: "1" }, null).validation).toBeNull();
+    expect(engineView({ ...EACH, validated_ok: "12", validated_failed: "3", validated_last: "separation_failed", validated_last_at: "1700000000123" }, null).validation).toEqual({ recheckAt: null, passed: 12, failed: 3, lastFailure: { code: "separation_failed", at: 1_700_000_000_123 } });
+    // Words of a host's own never reach the dashboard through it: a code is lower-case letters, a count is digits.
+    expect(engineView({ ...EACH, validated_ok: "many", validated_failed: "-1", validated_last: "rm -rf / <script>", validated_last_at: "yesterday" }, null).validation).toEqual({ recheckAt: null, passed: 0, failed: 0, lastFailure: null });
+    // The one automatic re-check of a hold: when it was made, or nothing.
+    expect(engineView({ ...EACH, recheck_at: "1700000300000" }, null).validation?.recheckAt).toBe(1_700_000_300_000);
+    expect(engineView({ ...EACH, recheck_at: "soon" }, null).validation?.recheckAt).toBeNull();
+    expect(engineView({ ...MEASURED, recheck_at: "1700000300000" }, null).validation).toBeNull();
+    expect(engineView({ ...EACH, validates: "sometimes" }, null).validation).toBeNull();
+    // The new keys are among what a report may carry, in the order they are sent, within the limit of keys.
+    for (const key of ["validates", "validated_ok", "validated_failed", "validated_last", "validated_last_at"] as const) expect(MEASURED_KEYS).toContain(key);
+    expect(MEASURED_KEYS.length).toBeLessThanOrEqual(32);
+    expect(orderedMeasured({ ...EACH, "sep.peer": "not_applicable" })).toMatchObject({ validates: "each", "sep.peer": "not_applicable" });
   });
 });

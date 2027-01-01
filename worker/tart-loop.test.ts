@@ -659,15 +659,54 @@ describe("a guest outlives the worker (FR-031)", () => {
 });
 
 describe("what the worker leaves when it stops is only a guest that runs and that nobody asked to stop", () => {
+  // #296. A guest exists from inside `ready`; the loop counts its runner as running only just before `run`. A stop
+  // of the worker in between is noticed twice, at once: by the loop's end, which says "Stopping: …" if it still
+  // holds the launch when it gets there, and by the launch itself, which is told within its own `ready` and takes
+  // the guest down. Which is first is not decided by anything — so only what is true in both orders is asserted
+  // here, and the order that this test once took for granted is made by hand in the next one. (That the worker
+  // does not end before such a removal, and that the place stays held until it, is in two-offerings.test.ts.)
+  const MADE_READY_STOPPED = "Declined: could not be made ready: stopped before the guest answered";
+
   test("a guest that is still being made ready when the worker stops is not left: it is removed, and nothing is asked of GitHub for it", async () => {
     // Its agent never answers: the guest stays "being made ready".
     const w = await running();
     const { h, mac } = w;
     mac.bootExecs = 1_000_000;
     expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
-    await until(async () => (await w.tick(), mac.running().some((name) => name.startsWith("running-man-rnr_"))));
+    // The loop's own state: it asked for this runner's start, and its guest is up and not answering — inside `ready`.
+    await until(async () => (await w.tick(), w.c.output().includes("Start requested: ") && mac.running().some((name) => name.startsWith("running-man-rnr_"))));
+    const [runner] = w.runners();
     await w.finish();
-    expect(w.c.output()).toContain("Stopping: removing the active runner containers first.");
+    // Said by the launch itself, in either order: it was stopped while it was being made ready, and is given nothing.
+    expect(w.c.output()).toContain(`${runner!.name}: ${MADE_READY_STOPPED}`);
+    expect([...mac.vms.keys()]).toEqual([IMAGE]);
+    expect(JSON.parse(readFileSync(ledgerPath(w.c.io.home), "utf8")).vms).toEqual([]);
+    expect(h.github.jitCalls).toEqual([]);
+    expect(mac.launched).toEqual([]);
+  });
+
+  test("the same stop, when the launch has taken its guest down before the loop gets to its end: nothing is left either, and the loop has nothing to say it is removing (#296)", async () => {
+    // The loop is kept inside one request to the server — as a slow answer keeps it — from just before the stop
+    // until the launch has finished by itself. No time is waited for: only these steps, in this order.
+    let hold: PromiseWithResolvers<void> | null = null;
+    let waiting = 0;
+    const w = await running({ beforeSent: (path) => (hold !== null && path.endsWith("/poll") ? (waiting++, hold.promise) : undefined) });
+    const { h, mac } = w;
+    mac.bootExecs = 1_000_000;
+    expect((await setCapacity(h, MACOS_OFFERING, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.c.output().includes("Start requested: ") && mac.running().some((name) => name.startsWith("running-man-rnr_"))));
+    const [runner] = w.runners();
+    hold = Promise.withResolvers<void>();
+    await until(() => waiting > 0);
+    // The stop, exactly here: a guest exists, its runner is not yet counted as running, and the loop is elsewhere.
+    const done = w.finish();
+    await until(() => w.c.output().includes(`${runner!.name}: ${MADE_READY_STOPPED}`) && !mac.running().some((name) => name.startsWith("running-man-rnr_")));
+    expect([...mac.vms.keys()]).toEqual([IMAGE]);
+    // Only now does the loop get to its end: the launch is over, so there is nothing active to remove or to say.
+    expect(w.c.output()).not.toContain("Stopping: removing the active runner containers first.");
+    hold.resolve();
+    await done;
+    expect(w.c.output()).not.toContain("Stopping: removing the active runner containers first.");
     expect([...mac.vms.keys()]).toEqual([IMAGE]);
     expect(JSON.parse(readFileSync(ledgerPath(w.c.io.home), "utf8")).vms).toEqual([]);
     expect(h.github.jitCalls).toEqual([]);

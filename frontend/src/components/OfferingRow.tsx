@@ -1,4 +1,4 @@
-import { blockedSentence, FINDING_WORDS, LAN_NOT_MEASURED, type EngineView } from '../../../shared/separation'
+import { blockedSentence, FINDING_WORDS, LAN_NOT_MEASURED, PEER_WORDS, type EngineView } from '../../../shared/separation'
 import type { HostView, OfferingView } from '../../../shared/snapshot'
 import CapacityCard from './CapacityCard'
 import { formatTime } from './format'
@@ -103,6 +103,22 @@ const AGENT: Record<EngineView['hostAgent'], string> = {
 const INNER: Record<EngineView['innerEngine'], string> = { ok: 'its own, inside the sandbox', missing: 'none found', not_usable: 'there, and not usable', not_measured: 'not measured' }
 
 /**
+ * What a host says of the sandboxes it made for jobs: each is tested before it is given a runner, and counted. A
+ * worker that does not test them one by one (0.14.1 or before) is said to be that, with what it does instead.
+ */
+function validationWords(validation: EngineView['validation']): string {
+  if (validation === null) {
+    return 'not tested one by one: this host’s worker is 0.14.1 or older. It tests stand-in sandboxes every five minutes instead, and starts no job on a test older than fifteen. Update the worker.'
+  }
+  const { passed, failed, lastFailure, recheckAt } = validation
+  const counted = `${passed} passed, ${failed} failed since the worker started`
+  // The one full check the worker makes by itself for a hold: said with its time, so nobody waits for a second.
+  const rechecked = recheckAt != null ? ` One automatic re-check of a hold was made, ${formatTime(recheckAt)}; no other is made for that hold.` : ''
+  if (lastFailure === null) return `tested: ${counted}.${rechecked}`
+  return `tested: ${counted}. The last that failed${lastFailure.at !== null ? `, ${formatTime(lastFailure.at)}` : ''} (${lastFailure.code}), was removed and given no runner; nothing was asked of GitHub for it.${rechecked}`
+}
+
+/**
  * An engine runner's kind on a host (013): a job is given a machine of its own with a container engine inside. What
  * holds it comes first, with the command its owner runs; then what was measured, in three values and never rounded
  * up — "not measured" is said as that, and the local network is never said to be kept apart.
@@ -143,7 +159,7 @@ function EngineOffering({ host, offering, engine }: { host: HostView; offering: 
         <dl className="facts" aria-label={`What ${host.name} measured of ${title}`}>
           <div><dt>Tool</dt><dd>{engine.tool ?? 'not measured'}</dd></div>
           <div><dt>This host, from inside</dt><dd>{FINDING_WORDS[engine.separation.host]}</dd></div>
-          <div><dt>Another job’s sandbox</dt><dd>{FINDING_WORDS[engine.separation.peer]}</dd></div>
+          <div><dt>Another job’s sandbox</dt><dd>{PEER_WORDS[engine.separation.peer]}</dd></div>
           <div><dt>Your local network</dt><dd>{engine.separation.lan === 'not_measured' ? LAN_NOT_MEASURED : FINDING_WORDS[engine.separation.lan]}</dd></div>
           <div><dt>Your SSH agent</dt><dd>{AGENT[engine.hostAgent]}</dd></div>
           <div><dt>Container engine</dt><dd>{INNER[engine.innerEngine]}</dd></div>
@@ -152,7 +168,16 @@ function EngineOffering({ host, offering, engine }: { host: HostView; offering: 
             <div><dt>Each sandbox</dt><dd>{engine.machine.cpus} CPUs, up to {engine.machine.memoryMb} MB of this host’s memory</dd></div>
           )}
           <div><dt>Survives a worker restart</dt><dd>{engine.survivesWorker === null ? 'not measured' : engine.survivesWorker ? 'yes' : 'no'}</dd></div>
-          {engine.measuredAt !== null && <div><dt>Measured</dt><dd>{formatTime(engine.measuredAt)}{engine.observed ? ` — ${engine.observed}` : ''}</dd></div>}
+          <div><dt>Each sandbox, before its runner</dt><dd>{validationWords(engine.validation)}</dd></div>
+          {engine.measuredAt !== null && (
+            <div>
+              <dt>{engine.validation === null ? 'Measured' : 'Last full check'}</dt>
+              <dd>
+                {formatTime(engine.measuredAt)}{engine.observed ? ` — ${engine.observed}` : ''}
+                {engine.validation !== null && ' Made with stand-in sandboxes when the kind is turned on, the worker starts, a check is run on the host, or something read of the tool changes: not by the clock.'}
+              </dd>
+            </div>
+          )}
         </dl>
         <dl className="facts facts-mono" aria-label={`How a workflow reaches ${title} on ${host.name}`}>
           <div><dt>Runner labels</dt><dd>{offering.labels.join(', ')}</dd></div>

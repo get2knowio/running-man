@@ -48,6 +48,12 @@ export class FakeMethod {
   readying: (() => Promise<string | null>) | null = null;
   /** Set: a reconciliation waits here, at its first step, until what this returns settles — so a test can place something inside it. */
   sweeping: ((cause: string) => Promise<void> | void) | null = null;
+  /** The loop's own signal to each `ready`, by runner: aborted once the loop has taken a stop of that launch, or of the worker. */
+  readyStops = new Map<string, AbortSignal>();
+  /** How many places other launches of this method held, at each `place`, in order. */
+  heldAtPlace: number[] = [];
+  /** Set: `prepare` waits here — after the claim, before the start — so a test can act exactly then. */
+  preparing: ((runnerId: string) => Promise<void> | void) | null = null;
   /** What happened, in order: `ready:<runner>`, `run:<runner>`, `sweep:<cause>`. */
   order: string[] = [];
   removed: string[] = [];
@@ -103,6 +109,7 @@ export class FakeMethod {
       },
       async place(reservations) {
         if (fake.refusePlace) return { refused: fake.refusePlace };
+        fake.heldAtPlace.push(reservations.held().length);
         const placement = { place: reservations.held().length };
         reservations.hold(placement);
         return { placement };
@@ -115,13 +122,15 @@ export class FakeMethod {
         ? {
             async ready(input) {
               fake.order.push(`ready:${input.runner.id}`);
+              fake.readyStops.set(input.runner.id, input.stopped);
               // Something is made before the claim, as a machine being booted would be.
               fake.place(input.runner.id, input.hostId);
               return fake.readying!();
             },
           }
         : {}),
-      prepare: async () => {
+      prepare: async (runnerId) => {
+        await fake.preparing?.(runnerId);
         if (fake.throwPrepare !== null) throw new Error(fake.throwPrepare);
         return fake.failPrepare;
       },
