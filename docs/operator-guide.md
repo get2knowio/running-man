@@ -221,6 +221,10 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.13.1 from 0.13.0: no stored-data change, and no worker has to be
+updated. Only the dashboard's look changes: the project's colours, dark by
+default, with a light theme behind the sun button in the header.
+
 Coming to 0.13.0 from 0.12.0: **one stored-data change (12)**, which adds four
 tables and nine columns for [runner scale sets](./scale-sets.md) (experimental,
 off unless `SCALE_SETS` is set) and changes no row. A database it has touched is

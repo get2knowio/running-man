@@ -100,6 +100,16 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.13.1
+
+No stored-data change: 0.13.0 opens a database 0.13.1 has opened. The
+dashboard takes the project's colours, dark by default, with a light theme
+behind the sun button in the header; the choice is kept in the browser.
+Nothing else changes. No worker has to be updated. If no image was ever named
+in **Settings → Runner image**, each host pulls
+`ghcr.io/get2knowio/running-man-runner:0.13.1` at its next check; its contents
+are those of 0.13.0.
+
 ### Upgrading to 0.13.0
 
 **Copy the data directory first.** This release has one stored-data change
