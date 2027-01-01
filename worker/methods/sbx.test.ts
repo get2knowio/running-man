@@ -11,7 +11,7 @@ import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
 import { engineView, HOLD_NOTES, holdOf, judgeProbe, validatesEach } from "../../shared/separation";
 import { engineHoldText } from "../../shared/reasons";
-import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, OBSERVED_STORAGE, parseBlockedLog, readBlocked, readSbxConfig, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
+import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, RESULTS_STORAGE, parseBlockedLog, readBlocked, readSbxConfig, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
 import { PLATFORMS } from "../platform";
@@ -36,11 +36,12 @@ const BUILD_NAMES = [
   "registry.npmjs.org",
   "pypi.org", "files.pythonhosted.org",
   "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
-  "dl-cdn.alpinelinux.org",
+  "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org",
   "proxy.golang.org", "sum.golang.org",
   "crates.io", "static.crates.io", "index.crates.io",
+  "dhi.io",
 ];
-const GITHUB_NAMES = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"];
+const GITHUB_NAMES = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", ...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`)];
 const IMAGE = "ghcr.io/example/runner:1";
 const HOST = "host_test";
 const MARK = markOf(HOST);
@@ -724,7 +725,7 @@ describe("the test by data", () => {
       // Never shown as kept apart: nothing of the worker's listens on the network.
       "sep.lan": "not_measured",
       egress: "limited",
-      egress_names: "25",
+      egress_names: "46",
       cpus: "2",
       memory_mb: "4096",
       own_kernel: "by_method",
@@ -862,12 +863,12 @@ describe("a job", () => {
     expect([made!.options.cwd, started!.options.cwd]).toEqual([root, root]);
     expect(mac.sandboxes.get(name)!.ws).toBeNull();
     expect(existsSync(join(root, REST))).toBe(false);
-    // The job's list. GitHub's own: four names, one pattern, one exact storage name (`release-assets` by the
-    // owner's decision, by its exact name). Then what a build fetches, by the owner's decision of 2027-01-01:
-    // nineteen whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
+    // The job's list. GitHub's own: four names, one pattern, the twenty exact storage names (`release-assets` by
+    // the owner's decision, by its exact name). Then what a build fetches, by the owner's decisions of 2027-01-01:
+    // 21 whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
     const rules = [...mac.sandboxes.get(name)!.rules].sort();
     expect(rules).toEqual([...GITHUB_NAMES, ...BUILD_NAMES].sort());
-    expect(rules).toHaveLength(25);
+    expect(rules).toHaveLength(46);
     expect(rules.filter((rule) => rule.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
     expect(rules).toEqual([...allowList(config(mac))].sort());
     expect(mac.rulesAtDownload).toEqual(["github.com", "release-assets.githubusercontent.com"]);
@@ -876,7 +877,7 @@ describe("a job", () => {
     // the rest only after it was verified; nothing of the list is taken away.
     const rules_in_order = mac.ruleOrder.map((line) => line.split(" ")[1]!);
     expect(rules_in_order.slice(0, 2)).toEqual([expect.stringMatching(/^localhost:\d+$/), `-${rules_in_order[0]}`]);
-    expect(rules_in_order.slice(2)).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net", ...BUILD_NAMES]);
+    expect(rules_in_order.slice(2)).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", ...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`), ...BUILD_NAMES]);
     // The one rule that is taken away is the control's; when the session starts the sandbox holds no rule for this host.
     expect(mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "rm").map((args) => args.slice(5))).toEqual([["--resource", rules_in_order[0]!, "--force"]]);
     expect(rules.some((target) => target === "*" || target.startsWith("localhost") || /^\d/.test(target))).toBe(false);
@@ -886,7 +887,7 @@ describe("a job", () => {
     expect(order.indexOf("mounts")).toBeLessThan(order.indexOf("policy allow"));
     // The control's rule is gone — asked of the tool — before the runner is fetched, and before anything of the list is allowed.
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("download"));
-    expect(order.filter((step) => step === "policy allow").length).toBe(26);
+    expect(order.filter((step) => step === "policy allow").length).toBe(47);
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("policy allow", order.indexOf("policy allow") + 1));
     expect(order.indexOf("download")).toBeLessThan(order.lastIndexOf("policy allow"));
     expect(order.lastIndexOf("policy allow")).toBeLessThan(order.indexOf("session"));
@@ -1101,11 +1102,11 @@ describe("a job", () => {
     expect(made.options.cwd).toBe(ws);
     expect(mac.sbxArgs().some((args) => args[0] === "create")).toBe(false);
     const rules = [...mac.sandboxes.get(name)!.rules];
-    expect(rules).toHaveLength(30);
+    expect(rules).toHaveLength(51);
     expect(rules.some((target) => target.includes("*"))).toBe(false);
-    expect(githubAllowList({ wildcards: "none" })).toHaveLength(11);
+    expect(githubAllowList({ wildcards: "none" })).toHaveLength(30);
     expect(githubAllowList({ wildcards: "actions" })).toEqual(GITHUB_NAMES);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(51);
     expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual([...GITHUB_NAMES, ...BUILD_NAMES]);
     // A sandbox whose size is not a whole number of gigabytes is asked for in megabytes.
     expect(createArgs({ cpus: 2, memoryMb: 3000, template: null }, name)).toContain("3000m");
@@ -1957,13 +1958,13 @@ describe("what the tool was given, and what it leaves behind", () => {
       expect([name, allowProblem(name) !== null]).toEqual([name, true]);
     }
     for (const name of ["registry-1.docker.io", "ghcr.io", "auth.docker.io", "pkg-containers.githubusercontent.com"]) expect([name, isAllowName(name), allowProblem(name)]).toEqual([name, true, null]);
-    // What a build fetches (D11, the owner's decision of 2027-01-01): nineteen names in eight groups, each a whole
+    // What a build fetches (D11, the owner's decision of 2027-01-01): 21 names in nine groups, each a whole
     // name `engine allow` itself would take and the wrapper lets through; no pattern, no name twice, none of
     // GitHub's log storage, and each marked as observed or not.
     const build = BUILD_GROUPS.flatMap((group) => group.names);
     expect(build.map((entry) => entry.name)).toEqual(BUILD_NAMES);
-    expect(BUILD_GROUPS.map((group) => [group.id, group.names.length])).toEqual([["docker-hub", 3], ["ghcr", 2], ["npm", 1], ["pypi", 2], ["apt", 5], ["alpine", 1], ["go", 2], ["rust", 3]]);
-    expect(new Set(BUILD_NAMES).size).toBe(19);
+    expect(BUILD_GROUPS.map((group) => [group.id, group.names.length])).toEqual([["docker-hub", 3], ["ghcr", 2], ["npm", 1], ["pypi", 2], ["apt", 5], ["alpine", 2], ["go", 2], ["rust", 3], ["sandbox-image", 1]]);
+    expect(new Set(BUILD_NAMES).size).toBe(21);
     // The layer host Docker published before: left out by the owner's decision (2027-01-01), no pull having been sent to it.
     expect(BUILD_NAMES).not.toContain("production.cloudflare.docker.com");
     const scope: SbxScope = { mark: MARK, root: "/r", template: null, loopback: new Map(), loopbackEver: new Map() };
@@ -1973,7 +1974,7 @@ describe("what the tool was given, and what it leaves behind", () => {
       expect([name, /blob\.core|\*|githubusercontent\.com$/.test(name) && name !== "pkg-containers.githubusercontent.com"]).toEqual([name, false]);
     }
     expect(build.filter((entry) => entry.seen === "not observed").map((entry) => entry.name)).toEqual([
-      "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
+      "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org", "dhi.io",
     ]);
     // The name only the runner's own archive was once fetched through is on nobody's list.
     for (const wildcards of ["none", "actions"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain("objects.githubusercontent.com");
@@ -2418,9 +2419,13 @@ describe("what the second review found", () => {
       expect([pattern, sbxRefusal(["policy", "allow", "network", "--sandbox", ours, pattern], scope) !== null]).toEqual([pattern, true]);
       for (const wildcards of ["actions", "none"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain(pattern);
     }
-    // Log storage is on the list by the one exact name the operator's runs recorded.
-    expect(OBSERVED_STORAGE).toEqual(["productionresultssa4.blob.core.windows.net"]);
-    expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("blob.core"))).toEqual([...OBSERVED_STORAGE]);
+    // GitHub's storage: the twenty names 0 to 19, each exact (the owner's decision of 2027-01-01), and no other.
+    expect(RESULTS_STORAGE).toEqual([...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`)]);
+    expect(RESULTS_STORAGE).toHaveLength(20);
+    expect([RESULTS_STORAGE[0], RESULTS_STORAGE[9], RESULTS_STORAGE[19]]).toEqual(["productionresultssa0.blob.core.windows.net", "productionresultssa9.blob.core.windows.net", "productionresultssa19.blob.core.windows.net"]);
+    for (const name of RESULTS_STORAGE) expect([name, name.includes("*"), isAllowName(name)]).toEqual([name, false, true]);
+    expect(allowList(config(new FakeSbxMac())).some((name) => /^productionresultssa(2\d|\d{3,})\./.test(name) || name === "*.blob.core.windows.net")).toBe(false);
+    expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("blob.core"))).toEqual([...RESULTS_STORAGE]);
     expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
     for (const [address, local] of [["127.0.0.1", true], ["10.1.2.3", true], ["172.16.0.9", true], ["172.32.0.9", false], ["192.168.1.1", true], ["169.254.169.254", true], ["100.64.0.1", true], ["0.0.0.0", true], ["::1", true], ["fd00::1", true], ["fe80::1", true], ["::ffff:10.0.0.1", true], ["140.82.112.3", false], ["2606:50c0:8000::154", false], ["not an address", true]] as const) {
       expect([address, isLocalAddress(address)]).toEqual([address, local]);

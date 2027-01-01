@@ -263,15 +263,17 @@ closed the moment the last one was read (135 seconds is only their ceiling).
 <runner>: sandbox step: runner can be asked about, 0.3 s
 <runner>: sandbox step: data to this host, 9.0 s
 <runner>: sandbox step: runner program read, 0.3 s
-<runner>: sandbox step: 25 of 25 allow rule(s), 12.0 s
+<runner>: sandbox step: 46 of 46 allow rule(s), 22.0 s
 <runner>: sandbox step: outgoing connections, 2.5 s
-<runner>: its sandbox passed validation: 11 steps, 29.0 s in all. The launch is claimed now.
+<runner>: its sandbox passed validation: 11 steps, 39.0 s in all. The launch is claimed now.
 ```
 
 The numbers above are an illustration of the form, not a measurement. What was **reported** from
 the first real jobs (2027-01-01, not verified by this project): from launch to "Verified" 36.5
 seconds without a template and 33.6 with one, of which the allow rules — one command for each
-name — took about 12. Those jobs ran before these lines existed; per step, nothing has been
+name — took about 12 for the 25 names the list then had. **The list has 46 since** (below), so
+expect the rules to take nearer 22 seconds until it is known whether the tool takes several
+names in one command. Those jobs ran before these lines existed; per step, nothing has been
 measured on a real Mac yet (acceptance row B-58). Without a template there are two more lines:
 the two rules the download needs, and "runner downloaded and verified".
 
@@ -393,8 +395,8 @@ time", on a host whose maximum for the kind is 1 or 0. Raise the maximum and it 
 ## What a job may connect to
 
 A job's sandbox is given rules for what is on its allow list and for nothing else. The list has
-two parts. The first is what GitHub itself needs — four names, one pattern, and one name of log
-storage:
+two parts: 46 entries in all. The first is what GitHub itself needs, 25 entries — four names, one
+pattern, and the twenty names of its storage for logs, artifacts and caches:
 
 ```
 github.com
@@ -402,12 +404,32 @@ api.github.com
 codeload.github.com
 release-assets.githubusercontent.com
 *.actions.githubusercontent.com
+productionresultssa0.blob.core.windows.net
+productionresultssa1.blob.core.windows.net
+productionresultssa2.blob.core.windows.net
+productionresultssa3.blob.core.windows.net
 productionresultssa4.blob.core.windows.net
+productionresultssa5.blob.core.windows.net
+productionresultssa6.blob.core.windows.net
+productionresultssa7.blob.core.windows.net
+productionresultssa8.blob.core.windows.net
+productionresultssa9.blob.core.windows.net
+productionresultssa10.blob.core.windows.net
+productionresultssa11.blob.core.windows.net
+productionresultssa12.blob.core.windows.net
+productionresultssa13.blob.core.windows.net
+productionresultssa14.blob.core.windows.net
+productionresultssa15.blob.core.windows.net
+productionresultssa16.blob.core.windows.net
+productionresultssa17.blob.core.windows.net
+productionresultssa18.blob.core.windows.net
+productionresultssa19.blob.core.windows.net
 ```
 
 The second is **what a typical image build fetches**: Docker Hub, GitHub's container registry and
-the common package registries. It is on every job's list by the owner's decision (2027-01-01),
-nineteen names, each written out in full — no pattern among them:
+the common package registries — and the package source the sandbox's own image is set up with. It
+is on every job's list by the owner's decisions (2027-01-01), 21 names, each written out in full —
+no pattern among them:
 
 ```
 # Docker Hub: pulling images
@@ -430,6 +452,7 @@ security.ubuntu.com
 ports.ubuntu.com
 # Alpine packages (apk)
 dl-cdn.alpinelinux.org
+cdn.alpinelinux.org
 # Go modules
 proxy.golang.org
 sum.golang.org
@@ -437,6 +460,8 @@ sum.golang.org
 crates.io
 static.crates.io
 index.crates.io
+# The sandbox image's own package source (apt in the sandbox itself)
+dhi.io
 ```
 
 `running-man-worker engine allow --list` prints both parts on the Mac, and what you added.
@@ -450,8 +475,8 @@ index.crates.io
   container registries and crates.io. A job would have to hold such a token — its own, or one it
   was given as a secret — and anything a job can read it can then publish there. The list keeps a
   job from the rest of the internet; it does not keep a job's data in.
-- **Log storage stays exact.** Nothing of this changes it: one account, by its whole name, and no
-  pattern (below).
+- **Log storage stays exact.** Nothing of this changes it: twenty accounts, each by its whole
+  name, and no pattern (below).
 - **The list cannot be narrowed on one host.** There is no setting that takes a name of the
   release off; `engine allow` only adds. If a host must not reach these, do not serve the kind
   from it.
@@ -477,13 +502,23 @@ has not been run live.
   `dl-cdn.alpinelinux.org`). They are the names those distributions' images are configured with
   (`ports.ubuntu.com` is where Ubuntu serves ARM64 from) and could not be tried from where the list
   was written. Whether one of them sends a download on to a mirror under another name was not seen.
+  *Reported* from the first real jobs (2027-01-01, not verified by this project): Debian's packages
+  were fetched from inside a job.
+- **NOT VERIFIED — the two names added after the first real jobs** (`cdn.alpinelinux.org`,
+  `dhi.io`; the owner's decision of 2027-01-01). Both are names a real job was *reported* to have
+  asked for and been refused: `apk`, in a `docker build` of an Alpine base, asked
+  `cdn.alpinelinux.org`; and `dhi.io` is the package source the sandbox's own image is set up
+  with, so `apt-get update` in the sandbox itself failed without it. Nobody has seen either answer
+  from inside a sandbox, and whether either sends a download on to a further name was not
+  reported. `dhi.io` is a registry of Docker's: like the others on this list it may take an upload
+  from whoever holds a token for it.
 - **NOT VERIFIED — plain HTTP.** `apt` fetches from the Debian and Ubuntu archives over plain HTTP
   (port 80) unless an image is set up otherwise. The worker's rules are **by host name only**: it
-  gives the tool a name, never a port or a scheme, and cannot ask for "only HTTPS". What the tool
-  does with a rule for a bare name — every port, or only some — was never reported to this project.
-  So it is not known whether `apt-get update` works as it stands. If it does, a job may also talk to
-  these hosts unencrypted; if it does not, `engine blocked` shows the name with the port that was
-  refused.
+  gives the tool a name, never a port or a scheme, and cannot ask for "only HTTPS". *Reported* from
+  the first real jobs (2027-01-01, not verified by this project): Debian's packages were fetched
+  over plain HTTP under such a rule. So a job may talk to these hosts unencrypted. Which ports a
+  rule for a bare name covers beyond that was not reported; where one is refused, `engine blocked`
+  shows the name with the port.
 - **That the list is complete** for your builds is not claimed. A registry that moves its downloads
   to another host breaks pulls until that host is added: `engine blocked` names it.
 
@@ -516,12 +551,18 @@ test below for the paths it tries, and no test of this project decides it in gen
 covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`. Under
 that domain, which is GitHub's, it matches any such name, also ones GitHub has not made yet.
 
-**Log storage is on the list by one exact name**, the one the first run on a Mac recorded as
-used. GitHub stores job logs, step summaries, artifacts and caches in storage accounts named
-`productionresultssa<number>.blob.core.windows.net`, and which one a job uses is GitHub's choice.
-There is deliberately **no pattern** for them: `productionresultssa*` would also match an account
+**Log storage is on the list by twenty exact names**, `productionresultssa0` to
+`productionresultssa19` — the twenty accounts GitHub's own list for self-hosted runners is
+understood to name (that page could not be fetched from where this release was written: compare
+it yourself, the link is below). GitHub stores job logs, step summaries, artifacts and caches in storage
+accounts named `productionresultssa<number>.blob.core.windows.net`, and which one a job uses is
+GitHub's choice. Until the first real jobs the list held number 4 only; a job was given number 9,
+and its log never reached GitHub (reported, 2027-01-01) — so, by the owner's decision of that day,
+all twenty are listed.
+There is deliberately **no pattern** for them: `productionresultssa*`, or
+`*.blob.core.windows.net`, would also match an account
 that anybody registered under such a name, and a job could send data there. So a job whose log
-goes to another account passes **and has no log** (below). `running-man-worker engine blocked`
+goes to an account beyond these twenty passes **and has no log** (below). `running-man-worker engine blocked`
 shows the exact name that was blocked, as a plain host; compare it with
 [GitHub's own list](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github)
 and allow it by that exact name if it is there.

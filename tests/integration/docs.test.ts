@@ -361,10 +361,10 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(seam).toContain("within **2 s**");
     expect(seam).toContain("**135 s**");
     expect(seam).not.toContain("no job's sandbox ever gets such a rule");
-    expect(githubAllowList({ wildcards: "none" })).toHaveLength(11);
-    expect(githubAllowList({ wildcards: "actions" })).toHaveLength(6);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(25);
+    expect(githubAllowList({ wildcards: "none" })).toHaveLength(30);
+    expect(githubAllowList({ wildcards: "actions" })).toHaveLength(25);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(51);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(46);
   });
 });
 
@@ -409,8 +409,8 @@ describe("what the operator reported from the Mac is recorded as reported, and t
   });
 
   test("the guide and the security page say the same as the code: the list, the template, the folder, --force, and what is unproven", () => {
-    expect(githubAllowList({ wildcards: "actions" })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(25);
+    expect(githubAllowList({ wildcards: "actions" })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", ...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`)]);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(46);
     for (const entry of releaseAllowList({ wildcards: "actions", template: null })) expect(read("docs/engine-runners.md")).toContain(`\n${entry}\n`);
     // What a build fetches (D11, the owner's decision of 2027-01-01): the guide shows the groups as the worker holds
     // them, in one block, every name; says of each name that was not observed that it is NOT VERIFIED; and says
@@ -418,7 +418,7 @@ describe("what the operator reported from the Mac is recorded as reported, and t
     const page = read("docs/engine-runners.md");
     const block = BUILD_GROUPS.map((group) => [`# ${group.what}`, ...group.names.map((entry) => entry.name)].join("\n")).join("\n");
     expect(page).toContain("```\n" + block + "\n```");
-    expect(BUILD_GROUPS.flatMap((group) => group.names)).toHaveLength(19);
+    expect(BUILD_GROUPS.flatMap((group) => group.names)).toHaveLength(21);
     const unverified = page.split("\n\n").join("\n").split("\n- ").filter((item) => item.startsWith("**NOT VERIFIED")).join(" ").replace(/\s+/g, " ");
     for (const entry of BUILD_GROUPS.flatMap((group) => group.names)) expect([entry.name, unverified.includes(`\`${entry.name}\``)]).toEqual([entry.name, entry.seen === "not observed"]);
     expect(unverified).toContain("**NOT VERIFIED — plain HTTP.**");
@@ -521,7 +521,9 @@ describe("what the second review corrected in the documents: no sentence promise
 
   test("log storage has no pattern anywhere a reader would copy it from; the exact name and the owner's decision are said", () => {
     expect(RELEASE_PATTERNS).toEqual(["*.actions.githubusercontent.com"]);
-    expect(guideRaw).toContain("\nproductionresultssa4.blob.core.windows.net\n");
+    for (let number = 0; number < 20; number++) expect(guideRaw).toContain(`\nproductionresultssa${number}.blob.core.windows.net\n`);
+    expect(guideRaw).not.toContain("productionresultssa20");
+    expect(guideRaw).not.toContain("\n*.blob.core.windows.net\n");
     expect(guideRaw).not.toContain("\nproductionresultssa*.blob.core.windows.net\n");
     expect(guide).toContain("There is deliberately **no pattern** for them");
     expect(guide).toContain("It does not call such a name GitHub's and does not print the command to allow it");
@@ -913,7 +915,7 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(ownSandboxOf({ scope: "global", applies_to: "all" })).toBeNull();
     for (const text of [read("specs/013-engine-runners/contracts/sbx-method.md"), read("SECURITY.md"), read("docs/engine-runners.md")]) expect(text.replace(/\s+/g, " ")).toContain("the plain name in `sandbox_id`");
     // The lines a launch says of its steps are in the guide in the worker's own form.
-    expect(read("docs/engine-runners.md")).toContain("<runner>: sandbox step: 25 of 25 allow rule(s), 12.0 s");
+    expect(read("docs/engine-runners.md")).toContain("<runner>: sandbox step: 46 of 46 allow rule(s), 22.0 s");
   });
 
   test("the shapes of the third run are recorded as reported, in a file of their own: what was not captured is said, and the rows and the documents follow", () => {

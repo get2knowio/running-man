@@ -164,8 +164,8 @@ server first, then the workers.
   together: an older worker still prints the old line.
 - **Its default allow list is wider.** Besides what GitHub Actions needs, every
   sandbox job can reach Docker Hub, GitHub's container registry and the common
-  package registries, nineteen names in all; `running-man-worker engine allow
-  --list` prints them. A job can send data to those hosts. Log storage stays
+  package registries, and the sandbox image's own package source — 21 names
+  in all; `running-man-worker engine allow --list` prints them. A job can send data to those hosts. Log storage stays
   limited to exact names. See [engine runners](../engine-runners.md).
 - **A worker that is updated** reads the sandbox tool's answers in the shapes
   it really gives, and removes at once what it made ready for a runner whose

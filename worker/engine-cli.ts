@@ -211,8 +211,8 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
       ? "Sandboxes are made with no folder of this Mac's. Every check, and every sandbox before its runner starts, reads from inside that nothing is shared but /etc/resolv.conf, read-only."
       : "Sandboxes are each given an empty folder of their own (--empty-folder)."
   );
-  io.out(config.wildcards === "actions" ? "The allow list uses one pattern, for GitHub's Actions service. Log storage is on it by one exact name only: `running-man-worker engine blocked` shows what a job was not allowed to reach." : "The allow list is written out by name (--wildcards none): a name GitHub adds is not on it.");
-  io.out(`Besides GitHub, every job can reach Docker Hub, GitHub's container registry and the common package registries (${BUILD_GROUPS.reduce((count, group) => count + group.names.length, 0)} names, each written out): \`running-man-worker engine allow --list\` shows them.`);
+  io.out(config.wildcards === "actions" ? "The allow list uses one pattern, for GitHub's Actions service. GitHub's storage for logs, artifacts and caches is on it by twenty exact names (productionresultssa0 to 19) and no pattern: `running-man-worker engine blocked` shows what a job was not allowed to reach." : "The allow list is written out by name (--wildcards none): a name GitHub adds is not on it.");
+  io.out(`Besides GitHub, every job can reach Docker Hub, GitHub's container registry, the common package registries and the sandbox image's own package source (${BUILD_GROUPS.reduce((count, group) => count + group.names.length, 0)} names, each written out): \`running-man-worker engine allow --list\` shows them.`);
   const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full", io.env);
   for (const line of fixed.lines) io.out(lineOf(line));
   if (fixed.hold) for (const line of holdLines(fixed.hold)) io.out(line);
@@ -510,7 +510,7 @@ async function allow(io: Io, name: string | undefined, values: EngineValues): Pr
     io.out(`A job's sandbox is given rules for these ${allowList(config).length} names and patterns, and for nothing else (the \`*\` stands for one label, never for a dot). That this keeps a job from everything else rests on the tool's own policy denying by default, which every check measures.`);
     io.out("With this release, for GitHub itself:");
     for (const entry of githubAllowList(config)) io.out(`  ${entry}`);
-    io.out("With this release, for what a build fetches (every job of this kind can reach these, and so can send data to them):");
+    io.out("With this release, for what a build fetches and what the sandbox's own image installs from (every job of this kind can reach these, and so can send data to them):");
     for (const group of BUILD_GROUPS) {
       io.out(`  ${group.what}:`);
       for (const entry of group.names) io.out(`    ${entry.name}`);
