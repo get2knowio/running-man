@@ -74,8 +74,8 @@ one falls short.
 | link on the page | 10.21 (#35D9F4 on #101A30) | 5.35 (#0A6F84 on #F2F6FC) | 4.5 |
 | link / focus ring on a card | 9.04 (#35D9F4 on #1A2440) | 5.80 (#0A6F84 on #FFFFFF) | 4.5 |
 | link on a hovered row | 8.10 (#35D9F4 on #212C4C) | 5.35 (#0A6F84 on #F2F6FC) | 4.5 |
-| primary button | 10.21 (#101A30 on #35D9F4) | 17.32 (#FFFFFF on #101A30) | 4.5 |
-| primary button, hovered | 11.97 (#101A30 on #7BE6F8) | 11.21 (#FFFFFF on #2A3A60) | 4.5 |
+| main button | 10.21 (#101A30 on #35D9F4) | 17.32 (#FFFFFF on #101A30) | 4.5 |
+| main button, hovered | 11.97 (#101A30 on #7BE6F8) | 11.21 (#FFFFFF on #2A3A60) | 4.5 |
 | busy count, 'updating' | 9.04 (#35D9F4 on #1A2440) | 5.80 (#0A6F84 on #FFFFFF) | 4.5 |
 | info chip | 6.29 (#35D9F4 on #1E415D) | 5.11 (#0A6F84 on #E1F4F8) | 4.5 |
 | info message | 9.07 (#CFF3FB on #1E415D) | 6.39 (#0A5F72 on #E1F4F8) | 4.5 |
