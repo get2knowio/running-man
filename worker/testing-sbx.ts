@@ -68,10 +68,13 @@ export class FakeSbxMac extends FakeMac {
    */
   policy: Array<Record<string, unknown>> = REPORTED_POLICY();
   /**
-   * Whether `policy ls` also lists the rules of single sandboxes. How it would was NOT reported: here as scope
-   * "sandbox", applies_to the sandbox's name.
+   * Whether `policy ls` also lists the rules of single sandboxes, and how. As REPORTED 2027-01-01 from the first
+   * real jobs (sbx 0.57.0; not seen by this project): `scope` and `applies_to` both `"sandbox:<name>"`, and the
+   * plain name in `sandbox_id`. "plain" is what this stand-in printed before that report — scope "sandbox",
+   * applies_to the bare name — a form nobody has seen of the tool, kept so that the worker's reading of it is tested.
    */
   listsScopedRules = true;
+  scopedRuleShape: "reported" | "plain" = "reported";
   forwarding = "false";
   socketPath = "";
   globalSecrets: Array<{ name: string }> = [];
@@ -327,7 +330,7 @@ export class FakeSbxMac extends FakeMac {
       }
       case "policy":
         if (second === "ls") {
-          const scoped = this.listsScopedRules ? [...this.sandboxes].flatMap(([sandbox, { rules }]) => [...rules].map((name) => ({ name, resource_type: "network", decision: "allow", resources: [name], actions: ["net:connect:tcp", "net:connect:udp"], scope: "sandbox", applies_to: sandbox, origin: "local", layer: "local", status: "active", editable: true }))) : [];
+          const scoped = this.listsScopedRules ? [...this.sandboxes].flatMap(([sandbox, { rules }]) => [...rules].map((name) => ({ name, resource_type: "network", decision: "allow", resources: [name], actions: ["net:connect:tcp", "net:connect:udp"], ...(this.scopedRuleShape === "reported" ? { scope: `sandbox:${sandbox}`, applies_to: `sandbox:${sandbox}`, sandbox_id: sandbox } : { scope: "sandbox", applies_to: sandbox }), origin: "local", layer: "local", status: "active", editable: true }))) : [];
           return this.ok(blank("policy ls") ? "" : JSON.stringify(this.policyRaw ?? { rules: [...this.policy, ...scoped] }));
         }
         // As reported: an object whose `blocked` lists what was refused.

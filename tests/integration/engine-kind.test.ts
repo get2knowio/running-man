@@ -313,6 +313,28 @@ describe("a host that offers the engine kind", () => {
     }
   });
 
+  test("a hold reported while a launch is under way: the claim, with facts measured before it, is refused and said as a hold, not as a reconciliation owed (the first real jobs, 2027-01-01)", async () => {
+    const m = await mac(MEASURED);
+    const { h } = m;
+    await m.poll();
+    expect((await setCapacity(h, { enabled: true, target: 1 }, m.hostId, LINUX_ARM64_SBX)).status).toBe(200);
+    await h.reconciler.tick();
+    const command = await m.poll();
+    expect(command).toMatchObject({ command: "start", runner: { offering: LINUX_ARM64_SBX } });
+    // The host's report on its timer says "held" while the sandbox is being made ready.
+    m.set(HELD);
+    await m.poll();
+    const before = h.github.jitCalls.length;
+    const late = await claim(h, m.token, command.runner, { ...nativeFacts(command.runner.imageRef), measured: MEASURED });
+    expect(late.status).toBe(409);
+    const said = await h.json(late);
+    expect(said).toMatchObject({ error: "reconcile_required" });
+    expect(said.message).toContain("held on the host");
+    expect(said.message).not.toContain("Reconcile");
+    expect(h.github.jitCalls.length).toBe(before);
+    expect(listSlotRunners(h.db, m.hostId, LINUX_ARM64_SBX).filter((runner) => runner.state !== "failed")).toEqual([]);
+  });
+
   test("the machine's own last check stays its containers': the engine kind's check, made again while it is held, does not replace it", async () => {
     const m = await mac(HELD);
     await m.poll();

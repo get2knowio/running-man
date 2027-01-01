@@ -2149,6 +2149,8 @@ describe("what the second review found", () => {
 
   test("a policy that denies by default and ALSO holds a network rule that allows limits nothing: held at a check and at a launch", async () => {
     const allow = (rule: Record<string, unknown>) => ({ name: "x", resource_type: "network", decision: "allow", resources: ["example.org"], actions: ["net:connect:tcp"], scope: "global", applies_to: "all", origin: "local", layer: "local", status: "active", editable: true, ...rule });
+    /** A sandbox of this host's, named as a runner's is. */
+    const OURS = sandboxName(MARK, RUNNER);
     for (const [extra, why] of [
       // A network rule for all sandboxes: it would apply to a job's sandbox.
       [allow({}), "policy_extra_rule"],
@@ -2164,6 +2166,23 @@ describe("what the second review found", () => {
       [allow({ scope: undefined, applies_to: undefined }), "policy_extra_rule"],
       [allow({ scope: "global", applies_to: `rm-${MARK}-rnr_x` }), "policy_extra_rule"],
       [allow({ scope: "sandbox", applies_to: "all", sandbox: `rm-${MARK}-rnr_x` }), "policy_extra_rule"],
+      // The form the tool was REPORTED to print for one sandbox (2027-01-01): a sandbox that is not this host's,
+      // another host's, and every way the fields that name it can disagree or be of another sort.
+      [allow({ scope: "sandbox:somebody-elses", applies_to: "sandbox:somebody-elses", sandbox_id: "somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:rm-${"0".repeat(8)}-abc`, applies_to: `sandbox:rm-${"0".repeat(8)}-abc`, sandbox_id: `rm-${"0".repeat(8)}-abc` }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: "somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: "sandbox:somebody-elses", applies_to: "sandbox:somebody-elses", sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: "sandbox:somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: "sandbox:somebody-elses", applies_to: `sandbox:${OURS}` }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: "all", sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: "global", applies_to: `sandbox:${OURS}`, sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: "global", applies_to: "all", sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: 7 }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: OURS, sandbox: "somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:sandbox:${OURS}`, applies_to: `sandbox:sandbox:${OURS}` }), "policy_extra_rule"],
+      [allow({ scope: `team:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS} `, sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, sandbox_id: OURS, applies_to: undefined }), "policy_extra_rule"],
       // An entry that is no object, or of no sort that can be read: not passed over.
       ["allow-all", "policy_unknown_type"],
       [{ name: "allow-all" }, "policy_unknown_type"],
@@ -2179,6 +2198,18 @@ describe("what the second review found", () => {
     // A rule of one of this host's own sandboxes, named exactly, holds nothing.
     const own = await setUp({}, (m) => m.policy.push(allow({ scope: "sandbox", applies_to: `rm-${MARK}-rnr_x` })));
     expect((await own.check()).hold).toBeNull();
+    // And in the form the tool was REPORTED to print (2027-01-01): `scope` and `applies_to` as "sandbox:<name>",
+    // the plain name in `sandbox_id` — with it, without it, and the older form with it.
+    for (const named of [
+      { scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: OURS },
+      { scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}` },
+      { scope: "sandbox", applies_to: OURS, sandbox_id: OURS },
+      { scope: `sandbox:rm-${MARK}-probe-1800000000000-a`, applies_to: `sandbox:rm-${MARK}-probe-1800000000000-a`, sandbox_id: `rm-${MARK}-probe-1800000000000-a` },
+      { scope: `sandbox:rm-${MARK}-template-1800000000000`, applies_to: `sandbox:rm-${MARK}-template-1800000000000`, sandbox_id: `rm-${MARK}-template-1800000000000` },
+    ]) {
+      const reported = await setUp({}, (m) => m.policy.push(allow(named)));
+      expect([named, (await reported.check()).hold]).toEqual([named, null]);
+    }
     // Added after a check that passed: seen at the launch, before a sandbox is made or anything is claimed.
     const { mac, method, check, launchMeasure } = await setUp();
     expect((await check()).hold).toBeNull();
@@ -2195,6 +2226,67 @@ describe("what the second review found", () => {
     await until(() => mac.sessions.size === 1);
     expect(JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules.length).toBeGreaterThan(3);
     expect((await launchMeasure()).hold).toBeNull();
+  });
+
+  test("the rules of this host's own sandboxes never hold the kind, at any moment of a job's life, a check's or a template's build (reported shape and the older one)", async () => {
+    const template = "running-man-runner:2.330.0";
+    for (const shape of ["reported", "plain"] as const) {
+      for (const over of [{}, { template, templateRunner: { version: "2.330.0", sha256: "a".repeat(64) } }] as Array<Partial<SbxConfig>>) {
+        const { mac, method, check, launchMeasure, advance } = await setUp(over, (m) => {
+          m.scopedRuleShape = shape;
+          if (over.template) m.templates = [{ name: template }];
+        });
+        // After EVERY command the worker gives the tool, the cheap read the 60-second report makes is made — as if
+        // the timer fell exactly there — and the full reading of the tool as well. What each found is kept.
+        const seen: Array<{ after: string; rules: number; hold: unknown; full: unknown }> = [];
+        const original = mac.run.bind(mac);
+        let looking = false;
+        mac.run = async (argv, options) => {
+          const result = await original(argv, options);
+          if (looking || argv[0] !== mac.sbxPath) return result;
+          looking = true;
+          try {
+            advance(STATIC_EVERY_MS + 1);
+            const [offered] = (await method.offerings({} as never))!;
+            const full = await staticCheck(createSbx({ run: original } as never, { path: mac.sbxPath, mark: MARK }), config(mac, over), "light", {});
+            const rules = JSON.parse((await original([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules.length - 3;
+            seen.push({ after: argv.slice(1, 3).join(" "), rules, hold: offered!.evidence!.hold_detail, full: full.hold?.note ?? null });
+          } finally {
+            looking = false;
+          }
+          return result;
+        };
+        const foundHolds = () => seen.filter((look) => look.hold === "policy_extra_rule" || look.full !== null);
+        // A full check: its stand-ins have rules of their own while it runs.
+        expect((await check()).hold).toBeNull();
+        expect(seen.some((look) => look.rules > 0)).toBe(true);
+        expect(foundHolds()).toEqual([]);
+        // A job: from the sandbox being made, through each name of its allow list, its validation, the session, its removal.
+        seen.length = 0;
+        mac.holdSessions = true;
+        const running = start(method, await launchMeasure());
+        await until(() => mac.sessions.size === 1);
+        const listed = allowList(config(mac, over)).length;
+        // Every count of rules from none to the whole list was looked at, and the whole list while the job ran.
+        expect([...new Set(seen.map((look) => look.rules))].sort((a, b) => a - b)).toEqual(Array.from({ length: listed + 1 }, (_, index) => index));
+        advance(STATIC_EVERY_MS + 1);
+        expect((await method.offerings({} as never))![0]!.evidence!.hold).toBeUndefined();
+        mac.endSession(sandboxName(MARK, RUNNER));
+        expect((await running).unready).toBeNull();
+        await method.remove(RUNNER);
+        expect(mac.names()).toEqual([]);
+        expect(seen.at(-1)!.rules).toBe(0);
+        expect(foundHolds()).toEqual([]);
+        // The sandbox a template is built in by `engine sbx template`, in another process: its two download rules.
+        mac.sandboxes.set(`rm-${MARK}-template-1800000000000`, { running: true, rules: new Set(DOWNLOAD_RULES), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
+        advance(STATIC_EVERY_MS + 1);
+        expect((await method.offerings({} as never))![0]!.evidence!.hold).toBeUndefined();
+        // Somebody else's sandbox with a rule, in the same shape, holds — the reading is of whose it is, not of its form.
+        mac.sandboxes.set("somebody-elses", { running: true, rules: new Set(["example.org"]), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
+        advance(STATIC_EVERY_MS + 1);
+        expect((await method.offerings({} as never))![0]!.evidence).toMatchObject({ hold: "engine_egress_not_limited", hold_detail: "policy_extra_rule" });
+      }
+    }
   });
 
   test("a template of the worker's own is used only with the runner it was saved with", async () => {

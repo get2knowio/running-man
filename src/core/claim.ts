@@ -75,10 +75,21 @@ export async function claimLaunch(
   // Claimed by a process that has not said what it has, or not been checked since it did, so
   // nothing is registered for it. Its own facts may have been measured before the host came back.
   const reported = getHost(core.db, host.id)!;
-  if (launchGate(core, reported, runner.offering) !== null || request.sessionId !== reported.reconcileSession) {
-    failUnlaunched(core, runnerId, "launch_abandoned: The host had not finished reconciling, or had not been checked since, when it asked to start this runner.");
+  const gate = launchGate(core, reported, runner.offering);
+  if (gate !== null || request.sessionId !== reported.reconcileSession) {
+    // A kind the host itself reported as held between the start and this claim is said as that: it is not a
+    // reconciliation the host owes (the first real sandbox jobs, 2027-01-01, were answered "Reconcile before
+    // claiming a launch" for exactly this, and nobody could tell why). The code on the wire is the same.
+    const held = gate === "offering_held" && request.sessionId === reported.reconcileSession;
+    failUnlaunched(
+      core,
+      runnerId,
+      held
+        ? "launch_abandoned: The host reported this kind of runner as held after it was asked to start this runner and before it claimed the launch."
+        : "launch_abandoned: The host had not finished reconciling, or had not been checked since, when it asked to start this runner."
+    );
     core.kick();
-    throw new AppError(409, "reconcile_required", "Reconcile before claiming a launch.");
+    throw new AppError(409, "reconcile_required", held ? "This kind of runner is held on the host now (what it last reported is not as required); nothing is started for it." : "Reconcile before claiming a launch.");
   }
 
   const facts = parseFacts(request.verification);
