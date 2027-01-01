@@ -47,7 +47,7 @@ import {
 } from "../engine-config";
 import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered } from "../method";
 import { listen as realListen, type Listen } from "./probe-listener";
-import { held, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
+import { held, KITS_LINE, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
 import { answer, createSbx, NAMED_PROBE_ID, namedProbeId, runnerOfRest, runnerRest, said, SANDBOX_NAME, SCRIPTS, tokens, type Sbx } from "./sbx-env";
 import { listWorkspaces, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, elfOf, makeSandbox, probe } from "./sbx-probe";
@@ -135,7 +135,7 @@ interface Probed {
 }
 
 /** What `staticCheck` found, as a text that is the same while nothing read of the tool has changed: each line and whether it passed. */
-const printOf = (result: StaticCheck): string => JSON.stringify([result.tool, result.egress, result.lines.map((line) => [line.what, line.ok])]);
+const printOf = (result: StaticCheck): string => JSON.stringify([result.tool, result.egress, result.lines.filter((line) => line.what !== KITS_LINE).map((line) => [line.what, line.ok])]);
 
 export function createSbxMethod(context: MethodContext, options: SbxOptions = {}): LaunchMethod {
   const home = context.home;
@@ -404,7 +404,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       if (purpose === "check" && staticHold(fixed) === null && root !== null && why !== null) {
         made = true;
         const stamp = context.now();
-        context.log(`Engine runners (sbx-sandbox): a full check, with ${neighbour ? "two stand-in sandboxes" : "one stand-in sandbox"} (${why}).`);
+        context.log(`Engine runners (sbx-sandbox): a full check, with one sandbox named as a runner's is, then ${neighbour ? "two stand-in sandboxes" : "one stand-in sandbox"} (${why}).`);
         // Whatever comes of it, it was tried: nothing is owed until the next change, so nothing repeats by itself.
         owed = null;
         if (why === AUTO_RECHECK) {

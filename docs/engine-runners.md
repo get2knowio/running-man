@@ -153,7 +153,16 @@ running-man-worker check
   The template is looked for in `sbx template ls` as `running-man-runner` or `docker.io/library/running-man-runner` with exactly its tag, and is used only while it has the id and digest it was saved with. If a save succeeds and the list does not show it there — how the tool lists a saved template was never reported — the command says exactly that, records nothing, and prints what is new in the list for you to remove. A template
   is used only with the runner it was saved with: record another runner with `enable` and the
   template goes out of use (the command says so) until you save one again. `engine sbx template`
-  refuses while the tool already holds a template of that name. Without a template each sandbox downloads and verifies the runner
+  refuses while the tool already holds a template of that name, and says which of two cases it is.
+  Recorded on this host: it is the one in use. **Not recorded on this host** — a template of the
+  worker's name that it did not see saved, as `engine disable sbx` left one behind through 0.15.0:
+  the worker cannot know what is in it, so it never takes it over. In both cases
+  `engine sbx template --replace` removes that one name (`sbx template rm <name> --force`, and the
+  list read again to see it gone) and saves a fresh one; `--remove` removes a template of that name
+  that is not recorded as well, and says that it was not recorded. Neither touches a
+  `sandbox-kit-assembled` image — the tool was reported (2027-01-01) to list a second one, with the
+  template's own id, once a sandbox was made from the template: it is the tool's, and is counted
+  only. No `sbx` command has to be typed by hand for any of this. Without a template each sandbox downloads and verifies the runner
   itself before anything is registered at GitHub.
 - `--empty-folder` and `--wildcards none` bring back two earlier variants: a sandbox that is given
   an empty folder of its own, and an allow list written out name by name.
@@ -593,7 +602,14 @@ running-man-worker engine disable sbx
 
 It refuses while a sandbox of this host is still there, and while it cannot list the sandboxes at
 all: a list that cannot be read is not an empty one. It changes nothing of Docker Sandboxes
-itself: settings you changed stay as you set them.
+itself: settings you changed stay as you set them, and **a template you saved stays in the tool**.
+The worker keeps its record of that template (its name, the runner in it, its id and digest; in
+`engine-sbx-template.json` beside its other files) and says so. `engine sbx enable` takes it back
+— with the runner it was saved with, unless you name another — and it is used only while the tool
+still lists it with that id and digest. To have the template removed instead, run
+`engine sbx template --remove` before you turn the kind off. (Through 0.15.0 the record was lost
+here and the template stayed: on such a host `engine sbx enable --runner-sha256 …`, then
+`engine sbx template --replace` or `--remove`.)
 
 `running-man-worker remove` deletes the worker's files, the folders above among them, but does not
 yet look for sandboxes. Run `engine disable sbx` first.

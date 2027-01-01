@@ -195,6 +195,13 @@ export const findTemplate = (list: ListedTemplate[], name: string): ListedTempla
 /** The second image the tool keeps of a saved template (reported: `docker.io/library/sandbox-kit-assembled`, a 16-hex tag). */
 export const isKit = (entry: ListedTemplate): boolean => entry.repository === "sandbox-kit-assembled" || entry.repository === "docker.io/library/sandbox-kit-assembled";
 
+/**
+ * The line that counts the tool's own images. It is no finding: the tool makes such an image when a sandbox is
+ * made (reported 2027-01-01: one with the first sandbox from the stock kit, one more with the first from a saved
+ * template), so the line appearing is not "something read of the tool changed", and owes no full check.
+ */
+export const KITS_LINE = "second images of saved templates the tool keeps (counted, not judged)";
+
 const RUNNING = ["running", "up", "active"];
 export const NOT_RUNNING = ["stopped", "exited", "created", "paused", "dead", "terminated", "removing"];
 
@@ -211,7 +218,8 @@ export function parseSandboxes(stdout: string): Array<{ name: string; running: b
     const fields = record(entry);
     const name = fields ? text(fields.name) : "";
     if (!fields || !name) return null;
-    // The field and the words for a sandbox's state were NOT seen: a word that is not listed is "cannot tell".
+    // REPORTED 2027-01-01: the field is `status`, and the words seen are "running" and "stopped" (also for a
+    // sandbox just made). The other words listed were not seen: a word that is not listed is "cannot tell".
     const state = (text(fields.status) || text(fields.state)).toLowerCase();
     out.push({ name, running: RUNNING.includes(state) ? true : NOT_RUNNING.includes(state) ? false : null });
   }
@@ -392,7 +400,7 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
     // Images the tool keeps of saved templates. Counted, and never removed unless this host's own command made them.
     if (list !== null) {
       const kits = list.filter(isKit).length;
-      if (kits > 0) note("second images of saved templates the tool keeps (counted, not judged)", null, `${kits}: \`sbx template ls\``);
+      if (kits > 0) note(KITS_LINE, null, `${kits}: \`sbx template ls\``);
     }
   }
   return done();

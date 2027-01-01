@@ -31,6 +31,7 @@ export const engineConfigPath = (home: string) => join(directory(home), "engine-
 export const engineRoot = (home: string) => join(directory(home), "engine-sbx");
 export const blockedPath = (home: string) => join(directory(home), "engine-sbx-blocked.json");
 export const checkAskedPath = (home: string) => join(directory(home), "engine-sbx-asked.json");
+export const keptTemplatePath = (home: string) => join(directory(home), "engine-sbx-template.json");
 
 export type Wildcards = "none" | "actions";
 
@@ -116,6 +117,26 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
 }
 
 export const writeSbxConfig = (home: string, config: SbxConfig) => writePrivate(home, engineConfigPath(home), config);
+
+/**
+ * The worker's own template, as it was recorded when the kind was turned off: `engine disable sbx` removes
+ * nothing from the tool, so the template stays there, and so does this record of it — its name, the runner it
+ * was saved with, and the id and digest the tool listed for it. `engine sbx enable` takes it back, and every
+ * check then reads that the tool's template is still that image. Read as strictly as the settings: a file that
+ * is not what `disable` writes is no record.
+ */
+export type KeptTemplate = { template: string; templateRunner: { version: string; sha256: string }; templateImage: SbxConfig["templateImage"] };
+export async function readKeptTemplate(home: string): Promise<KeptTemplate | null> {
+  const stored = await readJson<Partial<KeptTemplate>>(keptTemplatePath(home)).catch(() => null);
+  if (stored === null || typeof stored !== "object") return null;
+  const { template, templateRunner: runner, templateImage: image } = stored;
+  const imageId = (value: unknown): value is string | null => value === null || (typeof value === "string" && /^[A-Za-z0-9:._-]{1,128}$/.test(value));
+  if (typeof template !== "string" || !/^running-man-runner:/.test(template) || !isTemplateName(template)) return null;
+  if (typeof runner !== "object" || runner === null || !isRunnerVersion(runner.version) || !isSha256(runner.sha256)) return null;
+  if (image != null && !(typeof image === "object" && imageId(image.id) && imageId(image.digest))) return null;
+  return { template, templateRunner: { version: runner.version, sha256: runner.sha256 }, templateImage: image == null ? null : { id: image.id, digest: image.digest } };
+}
+export const writeKeptTemplate = (home: string, kept: KeptTemplate) => writePrivate(home, keptTemplatePath(home), kept);
 
 /**
  * That a full check was asked for on this machine, and when: written by `running-man-worker check` once its own

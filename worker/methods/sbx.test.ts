@@ -934,7 +934,13 @@ describe("a job", () => {
     expect([clip("  a\n b "), clip(" \n")]).toEqual(["a b", "(nothing)"]);
     // `stop` as reported: exit 0 and this line; the list then says "stopped".
     expect(await kept.run([kept.sbxPath, "stop", sandboxName(MARK, RUNNER)])).toEqual({ exitCode: 0, stdout: `Stopped sandbox ${sandboxName(MARK, RUNNER)}\n`, stderr: "" });
-    expect(JSON.parse((await kept.run([kept.sbxPath, "ls", "--json"])).stdout)).toEqual([{ name: sandboxName(MARK, RUNNER), id: "sbx-0", agent: "shell", status: "stopped", last_used_at: expect.any(String), cpus: 2, memory: "4096m", memory_mib: 4096, created_at: expect.any(String), effective_working_dir: "" }]);
+    expect(JSON.parse((await kept.run([kept.sbxPath, "ls", "--json"])).stdout)).toEqual([{ name: sandboxName(MARK, RUNNER), id: expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/), agent: "shell", status: "stopped", last_used_at: expect.any(String), cpus: 2, memory: "4g", memory_mib: 4096, created_at: expect.any(String), effective_working_dir: "/home/agent/workspace", detached: true }]);
+    // Just made and never started (reported, third run): "stopped" too, with no `created_at`, no `detached`, and "/".
+    const fresh = new FakeSbxMac();
+    await fresh.run([fresh.sbxPath, "create", "--name", "rm-0a1b2c3d-probe-1-a", "shell"]);
+    const [first] = JSON.parse((await fresh.run([fresh.sbxPath, "ls", "--json"])).stdout);
+    expect([Object.keys(first), first.status, first.effective_working_dir]).toEqual([["name", "id", "agent", "status", "last_used_at", "cpus", "memory", "memory_mib", "effective_working_dir"], "stopped", "/"]);
+    expect(parseSandboxes(JSON.stringify([first]))).toEqual([{ name: "rm-0a1b2c3d-probe-1-a", running: false }]);
     // The other lines the tool was reported to print (2027-01-01), each at exit 0.
     expect(await kept.run([kept.sbxPath, "policy", "allow", "network", "--sandbox", sandboxName(MARK, RUNNER), "github.com"])).toEqual({ exitCode: 0, stdout: `Added rule 00000000-0000-4000-8000-000000000001 to policy local (scope: sandbox:${sandboxName(MARK, RUNNER)}): github.com [tcp]\n`, stderr: "" });
     expect(await kept.run([kept.sbxPath, "rm", "--force", sandboxName(MARK, RUNNER)])).toEqual({ exitCode: 0, stdout: `Removed sandbox ${sandboxName(MARK, RUNNER)}\n`, stderr: "" });
@@ -2472,7 +2478,7 @@ describe("the one automatic full check of a hold (the owner's decision of 2027-0
     expect(lifted.hold).toBeNull();
     expect(standIns()).toBe(before + 2);
     expect(autos(log)).toBe(1);
-    expect(log.some((line) => line.includes("a full check, with two stand-in sandboxes (the one automatic re-check of this hold, five minutes after it began)"))).toBe(true);
+    expect(log.some((line) => line.includes("a full check, with one sandbox named as a runner's is, then two stand-in sandboxes (the one automatic re-check of this hold, five minutes after it began)"))).toBe(true);
     const evidence = (await method.offerings({} as never))![0]!.evidence!;
     expect(evidence.hold).toBeUndefined();
     expect(evidence.recheck_at).toMatch(/^\d{13}$/);

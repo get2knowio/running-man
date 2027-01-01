@@ -445,7 +445,7 @@ describe("what the operator reported from the Mac is recorded as reported, and t
     expect(security).toContain("the two cannot be told apart yet");
     expect(SCRIPTS.launcher.script).toContain("unset GH_TOKEN GITHUB_TOKEN SSH_AUTH_SOCK");
     expect(SBX_UNSET).toEqual(["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "DOCKER_*", "SBX_*"]);
-    for (const line of ENGINE_USAGE.split("\n")) if (line.includes("engine sbx template")) expect(line).toBe("  running-man-worker engine sbx template [--remove]");
+    for (const line of ENGINE_USAGE.split("\n")) if (line.includes("engine sbx template")) expect(line).toBe("  running-man-worker engine sbx template [--remove | --replace]");
   });
 });
 
@@ -884,6 +884,35 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(row).toContain(`rm-00000000-${runnerRest(namedProbeId(1798815363162))}`);
     expect(row).toMatch(/\*\*LIVE VALIDATION PENDING\*\* \|$/);
     for (const text of [read("specs/013-engine-runners/contracts/sbx-method.md"), read("docs/engine-runners.md")]) expect(text).toContain("hexadecimal");
+  });
+
+  test("the shapes of the third run are recorded as reported, in a file of their own: what was not captured is said, and the rows and the documents follow", () => {
+    const shapes = read("specs/013-engine-runners/evidence/live-run-2027-01-01-third-shapes.md");
+    expect(shapes).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);
+    expect(shapes).toContain("**This project observed none of it.**");
+    expect(shapes).not.toMatch(/\b[Ww]e (saw|observed|measured|verified)\b|\bPASSED\b|\bVERIFIED BY US\b/);
+    for (const heading of ["## As reported", "### Reported as not captured", "## Read from the code afterwards (this project's own reading; nothing here was observed on a Mac)", "## What the build did with it (none of it run against a real `sbx` by this project)"]) {
+      expect([heading, shapes.includes(heading)]).toEqual([heading, true]);
+    }
+    expect(shapes).toContain("The exit status and the printed text of the worker's own `stop`, `template save`, `policy rm` and `rm --force`: only their effect on the lists.");
+    // No mark of a real host, and no id of an image.
+    expect(shapes).not.toMatch(/rm-[0-9a-f]{8}-|sha256:[0-9a-f]{8}/);
+    expect(read("specs/013-engine-runners/evidence/live-run-2027-01-01-third.md")).toContain("[live-run-2027-01-01-third-shapes.md](./live-run-2027-01-01-third-shapes.md)");
+    expect(read("specs/013-engine-runners/evidence/README.md")).toContain("[live-run-2027-01-01-third-shapes.md](./live-run-2027-01-01-third-shapes.md) | **REPORTED by the operator, 2027-01-01; not verified by us**");
+    const rows = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n");
+    for (const id of ["S-01", "S-11", "S-23", "S-24", "S-26", "S-30", "S-35", "B-13", "B-41"]) {
+      const row = rows.find((line) => line.startsWith(`| ${id} |`))!;
+      expect([id, row.includes("**The shapes of the third run, received afterwards** ([live-run-2027-01-01-third-shapes.md](./live-run-2027-01-01-third-shapes.md); REPORTED by the operator"), /The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/.test(row)]).toEqual([id, true, true]);
+    }
+    // The full check is said with the sandbox it makes first, in the row and in both of the worker's lines.
+    expect(rows.find((line) => line.startsWith("| B-13 |"))!).toContain("a full check, with one sandbox named as a runner's is, then one stand-in sandbox");
+    expect(read("specs/013-engine-runners/contracts/launch-method.md")).not.toContain("first 8 characters of the host id,");
+    // The guide and the contract say what turning the kind off keeps, and the way out of a template with no record.
+    const guide = read("docs/engine-runners.md");
+    expect(guide).toContain("**a template you saved stays in the tool**");
+    expect(guide).toContain("`engine sbx template --replace` removes that one name");
+    expect(guide).toContain("No `sbx` command has to be typed by hand for any of this.");
+    expect(read("specs/013-engine-runners/contracts/sbx-method.md")).toContain("**keeps the worker's record of its own template**");
   });
 
   test("the second run is recorded as reported, and the documents have the removal in the form the tool was reported to take", () => {

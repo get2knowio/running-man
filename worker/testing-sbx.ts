@@ -18,6 +18,10 @@ const PEER_ADDRESS = "10.99.0.2";
 
 interface Sandbox {
   running: boolean;
+  /** Whether it was ever started: the list shows more of a sandbox that was (reported 2027-01-01). */
+  started?: boolean;
+  /** The template it was made from; null: the stock kit. */
+  from?: string | null;
   rules: Set<string>;
   /** The folder it was given, and the directory the command was run in. */
   ws: string | null;
@@ -94,10 +98,11 @@ export class FakeSbxMac extends FakeMac {
   /**
    * When the tool makes the image it keeps of a sandbox (`sandbox-kit-assembled:<tag>`). "save": at a save, as
    * the second round was read. "create": when a sandbox is made from the stock image, and it stays when that
-   * sandbox goes — REPORTED 2027-01-01 from a run that failed before it ever saved, and was left with one.
-   * Which step really makes it was not seen.
+   * sandbox goes — REPORTED 2027-01-01 from a run that failed before it ever saved, and was left with one, and
+   * again from the third run: the save itself added no such image. So "create" is what this stand-in does unless
+   * a test says otherwise.
    */
-  kitAt: "save" | "create" = "save";
+  kitAt: "save" | "create" = "create";
   /** A tool that makes no second image at a save. */
   noKit = false;
   /** The next listings of the sandboxes answer `[]` although sandboxes are there: a daemon that is coming back. */
@@ -252,9 +257,22 @@ export class FakeSbxMac extends FakeMac {
         if (this.lsFails) return this.fail("cannot reach the daemon");
         if (blank("ls")) return this.ok("");
         if (this.lsEmpty > 0) return (this.lsEmpty--, this.ok("[]"));
-        // An entry's fields as REPORTED 2027-01-01. A sandbox that was made and not started reads "stopped" too.
-        const entry = (name: string, status: string, index: number) => ({ name, id: `sbx-${index}`, agent: "shell", status, last_used_at: "2027-01-01T00:00:00Z", cpus: 2, memory: "4096m", memory_mib: 4096, created_at: "2027-01-01T00:00:00Z", effective_working_dir: "" });
-        return this.ok(JSON.stringify([...this.foreign.map((name, index) => entry(name, "running", index)), ...[...this.sandboxes].map(([name, sandbox], index) => entry(name, sandbox.running ? this.statusWord : "stopped", this.foreign.length + index))]));
+        // An entry's fields as REPORTED 2027-01-01 (third run, looked at while the worker's own commands ran): after
+        // `stop`, these eleven, the id a UUID. Just after `create`, before it is started: no `created_at`, no
+        // `detached`, and the working directory "/" — and it reads "stopped" too. (`memory` read "4g" in that
+        // report and "4096m" in an earlier one; the worker reads neither.)
+        const entry = (name: string, status: string, index: number, started: boolean) => ({
+          name,
+          id: `00000000-0000-4000-8000-${index.toString(16).padStart(12, "0")}`,
+          agent: "shell",
+          status,
+          last_used_at: "2027-01-01T00:00:00Z",
+          cpus: 2,
+          memory: "4g",
+          memory_mib: 4096,
+          ...(started ? { created_at: "2027-01-01T00:00:00Z", effective_working_dir: "/home/agent/workspace", detached: true } : { effective_working_dir: "/" }),
+        });
+        return this.ok(JSON.stringify([...this.foreign.map((name, index) => entry(name, "running", index, true)), ...[...this.sandboxes].map(([name, sandbox], index) => entry(name, sandbox.running ? this.statusWord : "stopped", this.foreign.length + index, sandbox.started ?? true))]));
       case "settings": {
         if (blank(`settings get ${args[2]}`)) return this.ok("\n");
         // As reported: without `--json` the bare value (an empty line for an unset path); with it, this object.
@@ -271,7 +289,9 @@ export class FakeSbxMac extends FakeMac {
         if (second === "ls") return this.ok(blank("template ls") ? "" : JSON.stringify(this.templateList ?? [...this.templates, ...this.kits].map((image) => {
           const at = image.name.lastIndexOf(":");
           const repository = image.name.slice(0, at);
-          return { id: image.id ?? `sha256:x${image.name.length}`, repository: repository.includes("/") ? repository : `${this.repositoryPrefix}${repository}`, tag: image.name.slice(at + 1), digest: `sha256:d-${image.id ?? image.name.length}`, flavor: "shell", created_at: "2026-01-01T00:00:00Z", size: 218000000 };
+          // Reported 2027-01-01 (third run): `id` and `digest` are the same value; the sizes are the two reported.
+          const id = image.id ?? `sha256:x${image.name.length}`;
+          return { id, repository: repository.includes("/") ? repository : `${this.repositoryPrefix}${repository}`, tag: image.name.slice(at + 1), digest: id, flavor: "shell", created_at: "2026-01-01T00:00:00Z", size: repository === "sandbox-kit-assembled" ? 218610199 : 554627950 };
         })));
         if (second === "save") {
           const from = this.sandboxes.get(args[2]!);
@@ -367,6 +387,7 @@ export class FakeSbxMac extends FakeMac {
           if (!made) return this.fail(`no sandbox named ${name}`);
           if (this.runFails !== null) return this.fail(this.runFails);
           made.running = true;
+          made.started = true;
           return this.ok(`${name}\n`);
         }
         if (verb === "create" ? this.createFails !== null : this.runFails !== null) return this.fail((verb === "create" ? this.createFails : this.runFails)!);
@@ -374,12 +395,20 @@ export class FakeSbxMac extends FakeMac {
         const template = args.includes("--template") ? args[args.indexOf("--template") + 1]! : null;
         const last = args.at(-1)!;
         // `create` with no path shares no folder (reported); `run` with a path shares that folder.
-        this.sandboxes.set(name, { running: verb === "run", rules: new Set(), ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: template !== null && (this.saved.get(template) ?? true), listener: false, job: false, inner: null });
+        this.sandboxes.set(name, { running: verb === "run", started: verb === "run", from: template, rules: new Set(), ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: template !== null && (this.saved.get(template) ?? true), listener: false, job: false, inner: null });
         // The tool's cache of the stock kit (reported 2027-01-01): any sandbox made from the stock kit brings it
         // back, and it is one image however many are made.
         if (this.kitAt === "create" && template === null && !this.noKit && !this.kits.some((kit) => kit.id.startsWith("sha256:k"))) {
           const count = ++this.imageCount;
           this.kits.push({ name: `sandbox-kit-assembled:${count.toString(16).padStart(16, "0")}`, id: `sha256:k${count}` });
+        }
+        // REPORTED 2027-01-01 (third run): with the first sandbox made FROM a saved template — not with the save —
+        // the tool lists one more `sandbox-kit-assembled:<16 hex>`, whose id is the template's own: a second name
+        // for the same image. It was still listed two hours later. (Whether it outlives the template's removal
+        // was not reported: here it stays.)
+        const source = template === null ? undefined : this.templates.find((saved) => saved.name === template);
+        if (source?.id !== undefined && !this.noKit && !this.kits.some((kit) => kit.id === source.id)) {
+          this.kits.push({ name: `sandbox-kit-assembled:${(++this.imageCount).toString(16).padStart(16, "0")}`, id: source.id });
         }
         return this.ok(`${name}\n`);
       }
