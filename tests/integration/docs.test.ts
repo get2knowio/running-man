@@ -310,8 +310,8 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(text).toContain("less than fifteen minutes");
     expect(githubAllowList({ wildcards: "none" })).toHaveLength(11);
     expect(githubAllowList({ wildcards: "actions" })).toHaveLength(6);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(31);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(26);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(25);
   });
 });
 
@@ -357,7 +357,7 @@ describe("what the operator reported from the Mac is recorded as reported, and t
 
   test("the guide and the security page say the same as the code: the list, the template, the folder, --force, and what is unproven", () => {
     expect(githubAllowList({ wildcards: "actions" })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"]);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(26);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(25);
     for (const entry of releaseAllowList({ wildcards: "actions", template: null })) expect(read("docs/engine-runners.md")).toContain(`\n${entry}\n`);
     // What a build fetches (D11, the owner's decision of 2027-01-01): the guide shows the groups as the worker holds
     // them, in one block, every name; says of each name that was not observed that it is NOT VERIFIED; and says
@@ -365,7 +365,7 @@ describe("what the operator reported from the Mac is recorded as reported, and t
     const page = read("docs/engine-runners.md");
     const block = BUILD_GROUPS.map((group) => [`# ${group.what}`, ...group.names.map((entry) => entry.name)].join("\n")).join("\n");
     expect(page).toContain("```\n" + block + "\n```");
-    expect(BUILD_GROUPS.flatMap((group) => group.names)).toHaveLength(20);
+    expect(BUILD_GROUPS.flatMap((group) => group.names)).toHaveLength(19);
     const unverified = page.split("\n\n").join("\n").split("\n- ").filter((item) => item.startsWith("**NOT VERIFIED")).join(" ").replace(/\s+/g, " ");
     for (const entry of BUILD_GROUPS.flatMap((group) => group.names)) expect([entry.name, unverified.includes(`\`${entry.name}\``)]).toEqual([entry.name, entry.seen === "not observed"]);
     expect(unverified).toContain("**NOT VERIFIED — plain HTTP.**");

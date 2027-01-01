@@ -19,9 +19,9 @@ Each line is one HTTPS request made by hand-written client code that follows no 
 
 ## Not observed
 
-| Names | Why they are on the list all the same | What is not known |
+| Names | Why they are on the list all the same (or are not) | What is not known |
 | --- | --- | --- |
-| `production.cloudflare.docker.com` | the layer host Docker has long published for Docker Hub; it still answers by name | whether any pull is sent to it now |
+| `production.cloudflare.docker.com` | **it is not: the owner had the name removed from the list on 2027-01-01, because no pull that was tried was sent to it.** It was on the list as first built, as the layer host Docker has long published for Docker Hub; it still answers by name | whether any pull is sent to it now |
 | `deb.debian.org`, `security.debian.org`, `archive.ubuntu.com`, `security.ubuntu.com`, `ports.ubuntu.com` | the names Debian's and Ubuntu's images are configured with; `ports.ubuntu.com` serves ARM64 | could not be reached from where this was written: nothing was asked of them. Whether a download is sent on to a mirror under another name |
 | `dl-cdn.alpinelinux.org` | the name Alpine's images are configured with | the same |
 

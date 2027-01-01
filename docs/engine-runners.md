@@ -260,14 +260,13 @@ productionresultssa4.blob.core.windows.net
 
 The second is **what a typical image build fetches**: Docker Hub, GitHub's container registry and
 the common package registries. It is on every job's list by the owner's decision (2027-01-01),
-twenty names, each written out in full — no pattern among them:
+nineteen names, each written out in full — no pattern among them:
 
 ```
 # Docker Hub: pulling images
 registry-1.docker.io
 auth.docker.io
 production.cloudfront.docker.com
-production.cloudflare.docker.com
 # GitHub's container registry: pulling images
 ghcr.io
 pkg-containers.githubusercontent.com
@@ -326,9 +325,6 @@ has not been run live.
   PyPI's index named `files.pythonhosted.org` for every file; `proxy.golang.org` and
   `sum.golang.org` answered for a module; `index.crates.io` names `static.crates.io` for
   downloads and `crates.io` for its API.
-- **NOT VERIFIED — `production.cloudflare.docker.com`.** It is the layer host Docker has long
-  published for Docker Hub. It answers by name, and none of the pulls tried was sent to it. It is
-  on the list because a pull from elsewhere, or on another day, may be.
 - **NOT VERIFIED — the Debian, Ubuntu and Alpine archives** (`deb.debian.org`,
   `security.debian.org`, `archive.ubuntu.com`, `security.ubuntu.com`, `ports.ubuntu.com`,
   `dl-cdn.alpinelinux.org`). They are the names those distributions' images are configured with

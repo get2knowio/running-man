@@ -29,7 +29,7 @@ import { DOWNLOAD_RULES, LISTEN_WINDOW_MS, sharedMounts } from "./sbx-probe";
  * a second time on purpose: a name that joins or leaves the worker's list changes this file too, and is seen.
  */
 const BUILD_NAMES = [
-  "registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com", "production.cloudflare.docker.com",
+  "registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com",
   "ghcr.io", "pkg-containers.githubusercontent.com",
   "registry.npmjs.org",
   "pypi.org", "files.pythonhosted.org",
@@ -647,7 +647,7 @@ describe("the test by data", () => {
       // Never shown as kept apart: nothing of the worker's listens on the network.
       "sep.lan": "not_measured",
       egress: "limited",
-      egress_names: "26",
+      egress_names: "25",
       cpus: "2",
       memory_mb: "4096",
       own_kernel: "by_method",
@@ -769,10 +769,10 @@ describe("a job", () => {
     expect(existsSync(join(root, RUNNER))).toBe(false);
     // The job's list. GitHub's own: four names, one pattern, one exact storage name (`release-assets` by the
     // owner's decision, by its exact name). Then what a build fetches, by the owner's decision of 2027-01-01:
-    // twenty whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
+    // nineteen whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
     const rules = [...mac.sandboxes.get(name)!.rules].sort();
     expect(rules).toEqual([...GITHUB_NAMES, ...BUILD_NAMES].sort());
-    expect(rules).toHaveLength(26);
+    expect(rules).toHaveLength(25);
     expect(rules.filter((rule) => rule.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
     expect(rules).toEqual([...allowList(config(mac))].sort());
     expect(mac.rulesAtDownload).toEqual(["github.com", "release-assets.githubusercontent.com"]);
@@ -911,11 +911,11 @@ describe("a job", () => {
     expect(made.options.cwd).toBe(ws);
     expect(mac.sbxArgs().some((args) => args[0] === "create")).toBe(false);
     const rules = [...mac.sandboxes.get(name)!.rules];
-    expect(rules).toHaveLength(31);
+    expect(rules).toHaveLength(30);
     expect(rules.some((target) => target.includes("*"))).toBe(false);
     expect(githubAllowList({ wildcards: "none" })).toHaveLength(11);
     expect(githubAllowList({ wildcards: "actions" })).toEqual(GITHUB_NAMES);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(31);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
     expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual([...GITHUB_NAMES, ...BUILD_NAMES]);
     // A sandbox whose size is not a whole number of gigabytes is asked for in megabytes.
     expect(createArgs({ cpus: 2, memoryMb: 3000, template: null }, name)).toContain("3000m");
@@ -1534,13 +1534,15 @@ describe("what the tool was given, and what it leaves behind", () => {
       expect([name, allowProblem(name) !== null]).toEqual([name, true]);
     }
     for (const name of ["registry-1.docker.io", "ghcr.io", "auth.docker.io", "pkg-containers.githubusercontent.com"]) expect([name, isAllowName(name), allowProblem(name)]).toEqual([name, true, null]);
-    // What a build fetches (D11, the owner's decision of 2027-01-01): twenty names in eight groups, each a whole
+    // What a build fetches (D11, the owner's decision of 2027-01-01): nineteen names in eight groups, each a whole
     // name `engine allow` itself would take and the wrapper lets through; no pattern, no name twice, none of
     // GitHub's log storage, and each marked as observed or not.
     const build = BUILD_GROUPS.flatMap((group) => group.names);
     expect(build.map((entry) => entry.name)).toEqual(BUILD_NAMES);
-    expect(BUILD_GROUPS.map((group) => [group.id, group.names.length])).toEqual([["docker-hub", 4], ["ghcr", 2], ["npm", 1], ["pypi", 2], ["apt", 5], ["alpine", 1], ["go", 2], ["rust", 3]]);
-    expect(new Set(BUILD_NAMES).size).toBe(20);
+    expect(BUILD_GROUPS.map((group) => [group.id, group.names.length])).toEqual([["docker-hub", 3], ["ghcr", 2], ["npm", 1], ["pypi", 2], ["apt", 5], ["alpine", 1], ["go", 2], ["rust", 3]]);
+    expect(new Set(BUILD_NAMES).size).toBe(19);
+    // The layer host Docker published before: left out by the owner's decision (2027-01-01), no pull having been sent to it.
+    expect(BUILD_NAMES).not.toContain("production.cloudflare.docker.com");
     const scope: SbxScope = { mark: MARK, root: "/r", template: null, loopback: new Map(), loopbackEver: new Map() };
     for (const { name } of build) {
       expect([name, isAllowName(name), allowProblem(name)]).toEqual([name, true, null]);
@@ -1548,7 +1550,7 @@ describe("what the tool was given, and what it leaves behind", () => {
       expect([name, /blob\.core|\*|githubusercontent\.com$/.test(name) && name !== "pkg-containers.githubusercontent.com"]).toEqual([name, false]);
     }
     expect(build.filter((entry) => entry.seen === "not observed").map((entry) => entry.name)).toEqual([
-      "production.cloudflare.docker.com", "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
+      "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
     ]);
     // The name only the runner's own archive was once fetched through is on nobody's list.
     for (const wildcards of ["none", "actions"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain("objects.githubusercontent.com");

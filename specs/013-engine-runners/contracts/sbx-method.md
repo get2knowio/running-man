@@ -146,18 +146,17 @@ The default list has two parts, per sandbox: GitHub's own (below), and — by th
 | `productionresultssa4.blob.core.windows.net` | job logs, summaries, artifacts, caches — for the one account seen used | reported (first round). **Not the pattern**, though it was reported accepted (P-SBX-21): see below |
 | `release-assets.githubusercontent.com` | public release files: `setup-*` actions, and the runner's own archive | the owner's decision, 2026-12-30 |
 
-**As built, after the second review and the owner's decision on `release-assets`: four names, one pattern, one exact storage name (6 entries of GitHub's own; the twenty of §9.1 follow them).** The pattern `*.actions.githubusercontent.com` is under a domain that is GitHub's alone; its `*` stands for one label and never for a dot (reported: `a.b.actions…` is refused). **There is no pattern for log storage**, although the tool was reported to accept `productionresultssa*.blob.core.windows.net`: storage account names are first come, first served, so that pattern would also match an account anybody registered, and a job could send data there. Log storage is on the list by the one account the first round recorded as *seen* (`productionresultssa4.blob.core.windows.net`); the other nineteen names of that round were allowed without being seen and are not on it. The cost is known: a job whose log goes to another account passes without a log until the owner allows that exact name. `--wildcards none` writes the six reported Actions names out instead of the pattern (11 entries of GitHub's own).
+**As built, after the second review and the owner's decision on `release-assets`: four names, one pattern, one exact storage name (6 entries of GitHub's own; the nineteen of §9.1 follow them).** The pattern `*.actions.githubusercontent.com` is under a domain that is GitHub's alone; its `*` stands for one label and never for a dot (reported: `a.b.actions…` is refused). **There is no pattern for log storage**, although the tool was reported to accept `productionresultssa*.blob.core.windows.net`: storage account names are first come, first served, so that pattern would also match an account anybody registered, and a job could send data there. Log storage is on the list by the one account the first round recorded as *seen* (`productionresultssa4.blob.core.windows.net`); the other nineteen names of that round were allowed without being seen and are not on it. The cost is known: a job whose log goes to another account passes without a log until the owner allows that exact name. `--wildcards none` writes the six reported Actions names out instead of the pattern (11 entries of GitHub's own).
 
 **`release-assets.githubusercontent.com` is on it — the owner's decision** (asked "should it be allowed by default", answered yes, 2026-12-30): the exact name, never a pattern. It is the host public release files are served from: `setup-*` actions work, and a job can fetch any public release file. **Not on it**: `objects.githubusercontent.com`. The sandbox a template is made in is given `github.com` and `release-assets.githubusercontent.com` for the download only; both are taken away and seen to be gone before the save (§4).
 
 ### 9.1 What a build fetches (D11, the owner's decision of 2027-01-01)
 
-The owner chose "Also Docker Hub and package registries" over "GitHub essentials only". Built as **twenty whole host names in eight groups**, in one constant of the worker (`BUILD_GROUPS`, `worker/engine-config.ts`), after GitHub's six on every job's list — 26 entries by default, 31 with `--wildcards none`:
+The owner chose "Also Docker Hub and package registries" over "GitHub essentials only". Built as **nineteen whole host names in eight groups**, in one constant of the worker (`BUILD_GROUPS`, `worker/engine-config.ts`), after GitHub's six on every job's list — 25 entries by default, 30 with `--wildcards none`:
 
 | Group | Names | Basis ([evidence/allow-list-hosts.md](../evidence/allow-list-hosts.md)) |
 | --- | --- | --- |
 | Docker Hub, pulls | `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` | observed 2027-01-01, from outside a sandbox: the registry, its token service, and where every layer request of three pulls was sent on to |
-| | `production.cloudflare.docker.com` | **NOT VERIFIED**: the layer host Docker has long published; it answers by name; no pull that was tried was sent to it |
 | GitHub's container registry, pulls | `ghcr.io`, `pkg-containers.githubusercontent.com` | observed; also on GitHub's own list ([research.md](../research.md) R1) |
 | npm | `registry.npmjs.org` | observed: metadata and archive from the one name |
 | PyPI | `pypi.org`, `files.pythonhosted.org` | observed |
@@ -166,9 +165,11 @@ The owner chose "Also Docker Hub and package registries" over "GitHub essentials
 | Go | `proxy.golang.org`, `sum.golang.org` | observed |
 | Rust | `crates.io`, `static.crates.io`, `index.crates.io` | observed |
 
+The layer host Docker published before, `production.cloudflare.docker.com`, was on the list as first built and **was removed by the owner on 2027-01-01** ("Sure, remove that"): no pull that was tried was sent to it.
+
 Rules of the list:
 
-- **Whole names only.** No pattern is among them and none may be added: the wrapper lets through a whole name or the one pattern of GitHub's Actions service, and a test holds that each of the twenty is a name `engine allow` itself would take. Log storage is untouched: exact names only (D16).
+- **Whole names only.** No pattern is among them and none may be added: the wrapper lets through a whole name or the one pattern of GitHub's Actions service, and a test holds that each of the nineteen is a name `engine allow` itself would take. Log storage is untouched: exact names only (D16).
 - **One place.** The constant is the only place a registry is named in the worker. `engine allow --list` prints it by group; the guide's block is held to it by a test; a test file writes the names out a second time so that a change is seen.
 - **When they are allowed.** After the runner is in the sandbox and was verified: while a runner is downloaded, the sandbox still has the two names of the download and nothing else. A template's sandbox is never given them.
 - **Not removable per host.** The design has a way to add (`engine allow`) and none to take a name of the release off. None was built for this.
@@ -187,7 +188,7 @@ Rules of the list:
 
 The worker never adds `localhost` (except the one control rule of [launch-method.md](./launch-method.md) §5.2, for one port, on a probe sandbox), an address in a private range, or `*`.
 
-The guide says, in these words: names are matched as the connection claims them; a job can reach an address that an allowed name shares; a name not on the list does not resolve; UDP and ICMP are off; every registry and package source that is not one of the twenty names of §9.1, and the owner's network, are not reachable unless added.
+The guide says, in these words: names are matched as the connection claims them; a job can reach an address that an allowed name shares; a name not on the list does not resolve; UDP and ICMP are off; every registry and package source that is not one of the nineteen names of §9.1, and the owner's network, are not reachable unless added.
 
 ## 10. What the worker never does with `sbx`
 

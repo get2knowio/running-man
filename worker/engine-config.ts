@@ -167,12 +167,9 @@ export const BUILD_GROUPS: readonly AllowGroup[] = [
   {
     id: "docker-hub",
     what: "Docker Hub: pulling images",
-    names: [
-      // The registry, its token service, and where it sent every layer of the three pulls that were tried.
-      ...seen("registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"),
-      // The layer host Docker has published for years. It answered by name, and no pull was sent to it on that day.
-      ...unseen("production.cloudflare.docker.com"),
-    ],
+    // The registry, its token service, and where it sent every layer of the three pulls that were tried. The
+    // layer host Docker published before is not here: no pull was sent to it, and the owner had it left out.
+    names: seen("registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"),
   },
   { id: "ghcr", what: "GitHub's container registry: pulling images", names: seen("ghcr.io", "pkg-containers.githubusercontent.com") },
   { id: "npm", what: "npm packages", names: seen("registry.npmjs.org") },
@@ -198,7 +195,7 @@ export const githubAllowList = (config: Pick<SbxConfig, "wildcards">): string[] 
 
 /**
  * The part of the list that comes with this release, for these settings. First GitHub's own — by default six
- * entries: four names, one pattern, and the one log-storage account that was seen used — then the twenty names
+ * entries: four names, one pattern, and the one log-storage account that was seen used — then the nineteen names
  * of `BUILD_GROUPS`. A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused),
  * and every name of GitHub's Actions service that a job was reported to use is one label under
  * `actions.githubusercontent.com`, a domain that is GitHub's alone.

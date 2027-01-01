@@ -96,7 +96,7 @@ export const engineView = (overrides: Partial<EngineView> = {}): EngineView => (
   innerEngine: 'ok',
   observed: 'The control arrived; nothing else did (5 tests).',
   egress: 'limited',
-  egressNames: 26,
+  egressNames: 25,
   egressBlocked: null,
   machine: { cpus: 2, memoryMb: 4096 },
   survivesWorker: null,
