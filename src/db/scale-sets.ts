@@ -523,12 +523,52 @@ export function jobCounts(db: Database, scaleSetId: string): JobCounts {
   return { waiting: row.waiting ?? 0, running: row.running ?? 0, oldestWaitingAt: row.oldest, takenBack: row.taken ?? 0, outside: row.outside ?? 0, longestAssignedSince: row.since, lastOffer: row.last ?? 0 };
 }
 
+/**
+ * The scale set's runners that a host has started for a job that has not begun, as far as the messages say: the
+ * host took the launch (starting, online or busy), the runner has not ended or been told to leave, and no job
+ * record names it. What Running Man itself knows of a job between its assignment and GitHub's message that it
+ * started — which came about 40 seconds after the runner was busy in the run REPORTED on 2027-01-01 (issue #300).
+ * A launch no host has taken yet is not one: a host that is told to start and does not is exactly what the
+ * finding "no runner started" is for. A runner is started for the scale set and not for a job, so this is a count.
+ *
+ * `idleSince`: a runner that has been online with no job since before then is not counted. GitHub hands a waiting
+ * job to an idle runner within seconds; one that has stood longer while a job stays assigned is not getting it
+ * (not measured: whether GitHub gives a job on its third assignment to a runner that comes late).
+ */
+export const runnersForWaitingJobs = (db: Database, scaleSetId: string, idleSince = -Infinity): number =>
+  db
+    .query<{ n: number }, [string, number]>(
+      `SELECT COUNT(*) AS n FROM runners r WHERE r.scale_set_id = ?1 AND r.state IN ('starting','waiting','busy') AND r.retire_requested_at IS NULL AND r.stop_requested_at IS NULL
+         AND (r.state <> 'waiting' OR r.state_changed_at > ?2)
+         AND NOT EXISTS (SELECT 1 FROM scale_set_jobs j WHERE j.scale_set_id = ?1 AND j.runner_id = r.id)`
+    )
+    .get(scaleSetId, Number.isFinite(idleSince) ? idleSince : -1)!.n;
+
+/** Those of them the host reports as running a job: a job is running that no message has named yet. */
+export const busyUnconfirmed = (db: Database, scaleSetId: string): number =>
+  db
+    .query<{ n: number }, [string]>(
+      `SELECT COUNT(*) AS n FROM runners r WHERE r.scale_set_id = ?1 AND r.state = 'busy'
+         AND NOT EXISTS (SELECT 1 FROM scale_set_jobs j WHERE j.scale_set_id = ?1 AND j.runner_id = r.id)`
+    )
+    .get(scaleSetId)!.n;
+
+/**
+ * The jobs that are assigned and that no runner has been started for, the longest assigned first. The runners that
+ * were started are taken to be for the jobs that came first, which is the order they were started in; so of the
+ * assigned jobs, as many as there are such runners are left out, from the oldest.
+ */
+export function assignedWithoutRunner(db: Database, scaleSetId: string, idleSince = -Infinity): ScaleSetJob[] {
+  const assigned = db
+    .query("SELECT * FROM scale_set_jobs WHERE scale_set_id = ? AND state = 'assigned' ORDER BY COALESCE(assignment_seen_at, first_seen_at), first_seen_at, message_job_id")
+    .all(scaleSetId)
+    .map(toJob);
+  return assigned.length === 0 ? assigned : assigned.slice(runnersForWaitingJobs(db, scaleSetId, idleSince));
+}
+
 /** Jobs assigned since before `before` with no runner started, that have not been written down as such yet. Marks them, and returns them. */
 export function noticeNoRunner(db: Database, scaleSetId: string, before: number, now: number): ScaleSetJob[] {
-  const rows = db
-    .query("SELECT * FROM scale_set_jobs WHERE scale_set_id = ? AND state = 'assigned' AND no_runner_noticed_at IS NULL AND COALESCE(assignment_seen_at, first_seen_at) <= ? ORDER BY first_seen_at, message_job_id")
-    .all(scaleSetId, before)
-    .map(toJob);
+  const rows = assignedWithoutRunner(db, scaleSetId, before).filter((job) => job.noRunnerNoticedAt === null && (job.assignmentSeenAt ?? job.firstSeenAt) <= before);
   for (const job of rows) db.run("UPDATE scale_set_jobs SET no_runner_noticed_at = ? WHERE scale_set_id = ? AND message_job_id = ?", [now, scaleSetId, job.messageJobId]);
   return rows;
 }
@@ -569,3 +609,65 @@ export const accountLiveRunners = (db: Database, installationId: number): number
 /** When a job of the scale set was last taken back and has not been given again: it waits at GitHub, unseen. */
 export const lastTakenBackAt = (db: Database, scaleSetId: string): number | null =>
   db.query<{ at: number | null }, [string]>("SELECT MAX(last_seen_at) AS at FROM scale_set_jobs WHERE scale_set_id = ? AND state = 'taken_back'").get(scaleSetId)?.at ?? null;
+
+// ── "Waited for a slot; GitHub took it back" (issue #299) ─────────────────────
+
+/** For how long a take-back of a job that has not come again is shown. Also GitHub's own limit for a waiting job. */
+export const TAKE_BACK_SHOWN_MS = 24 * 60 * 60_000;
+
+/** How many of the latest `taken_back` events are read for it: far more than a day of them. */
+const TAKE_BACK_EVENTS_READ = 500;
+
+export interface TakeBackMark {
+  /** Take-backs to show: those of jobs that wait now, and those of jobs that were taken back and have not come again. */
+  count: number;
+  /** How many of them the operator can acknowledge: those of jobs that are not waiting here now. */
+  lapsing: number;
+}
+
+/**
+ * How often GitHub took back a job that waited here for a slot, as far as it is still worth a look.
+ *
+ * Always counted: the take-backs of a job that is assigned (or announced) now. It waits, or is about to run.
+ *
+ * A job that was taken back and has not been given again is counted only while all of this holds:
+ *  - no runner had been started for it when GitHub ended the assignment. `JobCompleted` with `canceled` and no
+ *    runner is what GitHub sends for a take-back and for a run its user cancelled alike; with a runner already
+ *    started the job was not waiting for a slot, whichever it was (the `taken_back` event says which, `waited`);
+ *  - no job of the scale set has started since: the next job that is assigned and starts ends it;
+ *  - it is less than `TAKE_BACK_SHOWN_MS` old;
+ *  - the operator has not acknowledged it since (the event `take_backs_acknowledged`).
+ * The job's record stays as it is either way, so a job that does come again is still known as the same job.
+ */
+export function takeBackMark(db: Database, scaleSetId: string, now: number): TakeBackMark {
+  const waiting =
+    db.query<{ n: number | null }, [string]>("SELECT SUM(take_backs) AS n FROM scale_set_jobs WHERE scale_set_id = ? AND state IN ('assigned','announced')").get(scaleSetId)!.n ?? 0;
+  const rows = db
+    .query<{ message_job_id: string; take_backs: number; finished_at: number | null; last_seen_at: number }, [string, number]>(
+      "SELECT message_job_id, take_backs, finished_at, last_seen_at FROM scale_set_jobs WHERE scale_set_id = ? AND state = 'taken_back' AND last_seen_at > ?"
+    )
+    .all(scaleSetId, now - TAKE_BACK_SHOWN_MS);
+  if (rows.length === 0) return { count: waiting, lapsing: 0 };
+  const startedAt =
+    db.query<{ at: number | null }, [string]>("SELECT MAX(runner_assigned_at) AS at FROM scale_set_jobs WHERE scale_set_id = ? AND state IN ('running','completed') AND github_runner_name IS NOT NULL").get(scaleSetId)!.at ?? -Infinity;
+  const acknowledgedAt =
+    db.query<{ at: number | null }, [string]>("SELECT MAX(at) AS at FROM scale_set_events WHERE scale_set_id = ? AND type = 'take_backs_acknowledged'").get(scaleSetId)!.at ?? -Infinity;
+  // What was written down when each was taken back, the latest first: whether a runner had been started for it.
+  const hadRunner = new Set<string>();
+  const seen = new Set<string>();
+  for (const event of db
+    .query<{ detail: string }, [string, number]>("SELECT detail FROM scale_set_events WHERE scale_set_id = ? AND type = 'taken_back' ORDER BY id DESC LIMIT ?")
+    .all(scaleSetId, TAKE_BACK_EVENTS_READ)) {
+    const detail = JSON.parse(event.detail) as { job?: unknown; waited?: unknown };
+    if (typeof detail.job !== "string" || seen.has(detail.job)) continue;
+    seen.add(detail.job);
+    if (detail.waited === "runner") hadRunner.add(detail.job);
+  }
+  let lapsing = 0;
+  for (const row of rows) {
+    if (hadRunner.has(row.message_job_id) || row.last_seen_at <= acknowledgedAt || (row.finished_at ?? row.last_seen_at) < startedAt) continue;
+    lapsing += row.take_backs + 1;
+  }
+  return { count: waiting + lapsing, lapsing };
+}
+

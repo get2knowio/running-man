@@ -543,16 +543,21 @@ export interface ScaleSetView {
   session: { since: number | null; lostAt: number | null; lastMessageAt: number | null; failures: number; lastError: string | null };
   /** GitHub's own counts, and when they were read. null: never told. */
   totals: { assigned: number; running: number; at: number } | null;
-  /** From the job records: assigned with no runner yet, and running. */
+  /**
+   * From the job records, and from the runners Running Man started: assigned and not running yet, and running.
+   * `runningUnconfirmed`: those of the running whose runner the host reports busy while GitHub's message that the
+   * job started has not come yet (REPORTED 2027-01-01: it came about 40 seconds later).
+   */
   jobs: {
     waiting: number;
     running: number;
+    runningUnconfirmed: number;
     oldestWaitingAt: number | null;
     takenBack: number;
     waitingBecause: string | null;
     /**
      * Jobs that have been assigned for longer than the server's setting (60 seconds unless changed) with no runner
-     * started: not a normal state. `since`: the longest of them, by the server's clock. `lastOffer`: those of them on
+     * started for them by Running Man: not a normal state. A job whose runner is starting or busy is not one. `since`: the longest of them, by the server's clock. `lastOffer`: those of them on
      * their third assignment or later, which by the run reported on 2026-12-30 GitHub does not take back again.
      * `line`: the sentence to show; null while nothing waits that long.
      */
@@ -578,10 +583,12 @@ export interface ScaleSetView {
    * Jobs GitHub has given to this scale set that have no runner because no place of their kind is free: they are
    * started first when one frees, the longest waiting first across organizations. `waiting`: how many, from
    * GitHub's totals and the runners that live, so it is known again after a restart. `since`: since when.
-   * `takenBack`: how often GitHub took a job back that waited here and has not run yet. `line` and `takenBackLine`:
-   * the sentences to show, null with nothing to say.
+   * `takenBack`: how often GitHub took a job back that waited here with no runner started for it and has not run
+   * yet. Of a job that has not been given again it lapses: with the next job of the scale set that starts, after a
+   * day, or when the operator marks it as seen (`canAcknowledge`: there is something to mark). `line` and
+   * `takenBackLine`: the sentences to show, null with nothing to say.
    */
-  place: { waiting: number; since: number | null; line: string | null; takenBack: number; takenBackLine: string | null };
+  place: { waiting: number; since: number | null; line: string | null; takenBack: number; takenBackLine: string | null; canAcknowledge: boolean };
   /** Being removed for longer than ten minutes: since when, and what holds it. Null otherwise. */
   removal: { since: number; line: string } | null;
   /** The account the maximum is set on (its App installation), the maximum (1 to 64, null: none) and its live runners of every kind and way. */

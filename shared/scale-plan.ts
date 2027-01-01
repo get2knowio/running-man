@@ -8,7 +8,8 @@
  *   - capacity: the slots the scale set's own runners hold, plus the free slots it is offered — and nothing else.
  *     Never below its live runners, and never above them by more than what is free right now: a job GitHub is
  *     allowed to assign is a job a runner can be started for at once. Jobs GitHub has already assigned beyond
- *     that add nothing to the number.
+ *     that add nothing to the number. (What is sent to GitHub is this number less the set's runners on hosts
+ *     that can start nothing now: `capacityToSend` in src/core/scale-set-session.ts, issue #298.)
  *
  * How free slots are offered when several scale sets could use them is the `offer` rule. With one scale set of a
  * kind every rule gives the same answer. The rule in use is `one_at_a_time` (the owner's decision 3, 2026-12-30):

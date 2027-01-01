@@ -210,7 +210,7 @@ describe("no slot frees: GitHub takes the waiting job back (SIMULATED)", () => {
     expect(shown.place.waiting).toBe(0);
     expect(waits.org.set().owedSince).toBeNull();
     expect(shown.place.takenBack).toBe(1);
-    expect(shown.place.takenBackLine).toBe("Waited for a slot; GitHub took it back once. GitHub queues such a job and gives it again, three times in all as reported from a live run. (A run cancelled while its job waited looks the same until the job is given again.)");
+    expect(shown.place.takenBackLine).toBe("Waited for a slot; GitHub took it back once. GitHub queues such a job and gives it again, three times in all as reported from a live run. (A run cancelled while its job waited with no runner looks the same.) Shown until a job of this scale set starts, for a day at most, or until it is marked as seen.");
     expect((await snapshotOf(s.h)).landscape!.attention.filter((entry) => entry.kind === "scale_set").map((entry) => entry.line).join(" | ")).toContain("GitHub took it back once");
 
     // A slot frees at last: the job is given again and runs, and nothing more is said of it.

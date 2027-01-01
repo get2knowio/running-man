@@ -115,6 +115,11 @@ describe("S4: an idle registered runner of a scale set that stops listening (SIM
     // A second job is given while the runner of the first, cancelled, stands idle, and GitHub has not handed it over
     // yet (the stand-in: it sees the runner as away for the moment): it may be on its way to it.
     for (const runner of s.h.github.actions.runners.values()) runner.online = false;
+    // This is about the count of jobs and the idle runner, not about a take-back: the job stays assigned for as long
+    // as it is watched. (The host of this test says nothing for the five minutes, so from the moment it counts as out
+    // of contact its runner is left out of the number GitHub is sent, issue #298; a job taken back at the 300th
+    // second would then not be given again, which is another test's subject.)
+    s.h.github.actions.unassignAfterMs = null;
     const job = s.h.github.actions.queueJob("acme/api", NAME);
     await s.service.stepAll();
     expect(job.state).toBe("assigned");
