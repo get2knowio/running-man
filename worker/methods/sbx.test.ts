@@ -5,13 +5,13 @@
  * not run, where the launch secret goes, and that an offering whose gates were not measured true is held.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
+import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
 import { engineView, HOLD_NOTES, holdOf, judgeProbe, validatesEach } from "../../shared/separation";
 import { engineHoldText } from "../../shared/reasons";
-import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, OBSERVED_STORAGE, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
+import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, OBSERVED_STORAGE, parseBlockedLog, readBlocked, readSbxConfig, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
 import { PLATFORMS } from "../platform";
@@ -55,7 +55,6 @@ const config = (mac: FakeSbxMac, over: Partial<SbxConfig> = {}): SbxConfig => ({
   runner: { version: "2.330.0", sha256: "a".repeat(64) },
   template: null,
   templateRunner: null,
-  templateKit: null,
   templateImage: null,
   folder: "none",
   wildcards: "actions",
@@ -167,6 +166,29 @@ describe("where the method exists", () => {
     await method.sweep!("start");
     expect(await method.remove(RUNNER)).toEqual({ removed: true });
     expect(mac.calls).toEqual([]);
+  });
+});
+
+describe("the settings file of an earlier release (#305)", () => {
+  test("a file that still records the tool's own kit image (`templateKit`, written through 0.14.1) is read as one without it, whatever it holds there; the next write leaves it out", async () => {
+    const mac = new FakeSbxMac();
+    const TEMPLATE = { template: "running-man-runner:2.330.0", templateRunner: { version: "2.330.0", sha256: "a".repeat(64) }, templateImage: { id: "sha256:t1", digest: "sha256:d1" } };
+    // As 0.14.0 wrote it after a save; as 0.14.2 wrote it; and with something there that no release wrote.
+    for (const kit of [{ name: "sandbox-kit-assembled:0123456789abcdef", id: "sha256:k1" }, { name: "sandbox-kit-assembled:0123456789abcdef", id: null }, null, "rm -rf /", { name: "../../etc/passwd", id: 7 }, 42]) {
+      const home = mkdtempSync(join(tmpdir(), "rm-sbx-old-"));
+      mkdirSync(join(home, ".config", "running-man"), { recursive: true });
+      writeFileSync(engineConfigPath(home), JSON.stringify({ ...config(mac, TEMPLATE), templateKit: kit }), { mode: 0o600 });
+      const read = await readSbxConfig(home);
+      expect(read).toEqual({ state: "set", config: config(mac, TEMPLATE) });
+      if (read.state !== "set") throw new Error("not read");
+      expect("templateKit" in read.config).toBe(false);
+      // Everything else of the old file is kept as it was, and what is written next no longer has the field.
+      await writeSbxConfig(home, read.config);
+      const written = JSON.parse(readFileSync(engineConfigPath(home), "utf8"));
+      expect("templateKit" in written).toBe(false);
+      expect(written).toEqual(JSON.parse(JSON.stringify(config(mac, TEMPLATE))));
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

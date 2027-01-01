@@ -98,8 +98,6 @@ export class FakeSbxMac extends FakeMac {
    * Which step really makes it was not seen.
    */
   kitAt: "save" | "create" = "save";
-  /** `template rm` of such an image says it worked and removes nothing. */
-  kitStays = false;
   /** A tool that makes no second image at a save. */
   noKit = false;
   /** The next listings of the sandboxes answer `[]` although sandboxes are there: a daemon that is coming back. */
@@ -294,7 +292,7 @@ export class FakeSbxMac extends FakeMac {
           // earlier run, that without a terminal the removal needs it. The words of that refusal were not reported.
           if (!args.includes("--force") && !args.includes("-f")) return this.fail("error: confirmation required, and standard input is not a terminal (use --force)");
           this.templates = this.templates.filter((template) => template.name !== args[2]);
-          if (!this.kitStays) this.kits = this.kits.filter((kit) => kit.name !== args[2]);
+          this.kits = this.kits.filter((kit) => kit.name !== args[2]);
           return this.ok();
         }
         return this.fail("unknown template command");

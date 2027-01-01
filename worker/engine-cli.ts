@@ -177,7 +177,6 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
     templateRunner: outdated || values.template !== undefined ? null : savedWith,
     templateImage: outdated || values.template !== undefined ? null : (kept?.templateImage ?? null),
     // No image of the tool's own is recorded any more: the worker removes none (an earlier release recorded one).
-    templateKit: null,
     folder: values["empty-folder"] ? "empty" : values["no-folder"] ? "none" : (kept?.folder ?? "none"),
     wildcards: wildcards as Wildcards,
     allow: kept?.allow ?? [],
@@ -254,7 +253,7 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
     // 2027-01-01: its cache of the stock kit a sandbox is made from; one was listed after a run that never saved),
     // so none is removed, whenever it appeared and whatever an earlier release recorded about one.
     const left = await images().catch(() => null);
-    await writeSbxConfig(io.home, { ...config, template: null, templateRunner: null, templateKit: null, templateImage: null });
+    await writeSbxConfig(io.home, { ...config, template: null, templateRunner: null, templateImage: null });
     io.out(`${own} is no longer what sandboxes are made from: each downloads and verifies the runner again.`);
     const still = left === null ? null : findTemplate(left, own).length > 0;
     io.out(still === null ? "Whether the tool still holds the template could not be read: `sbx template ls`." : still ? `The tool still lists ${own}: \`sbx template rm ${own} --force\`.` : `Removed from the tool: ${own}.`);
@@ -395,7 +394,7 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
       return REFUSED;
     }
     // No second image is recorded: a `sandbox-kit-assembled` image is the tool's own, and the worker removes none.
-    await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateKit: null, templateImage: { id: mine[0]!.id, digest: mine[0]!.digest } });
+    await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateImage: { id: mine[0]!.id, digest: mine[0]!.digest } });
     outcome = "saved";
     io.out(`Saved ${saved}: the Actions runner ${config.runner.version}, verified by SHA-256, on the tool's stock image.`);
     io.out("Sandboxes are made from it from now on, without a pull and without a download by the worker.");

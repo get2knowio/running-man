@@ -705,7 +705,7 @@ describe("the owner's commands", () => {
     expect(stored().templateImage).toEqual({ id: "sha256:t1", digest: "sha256:d-sha256:t1" });
     // Recorded with it: the runner it holds. The image the tool made meanwhile is the tool's own: not recorded.
     expect(stored().templateRunner).toEqual({ version: "2.339.1", sha256: SHA });
-    expect(stored().templateKit).toBeNull();
+    expect(stored().templateKit).toBeUndefined();
     // One sandbox of this host's own, from the stock image, with no folder; gone afterwards.
     const made = mac.sbxArgs().find((args) => args[0] === "create")!;
     expect(made[4]).toMatch(/^rm-[0-9a-f]{8}-template-\d+$/);
@@ -749,7 +749,7 @@ describe("the owner's commands", () => {
     c.err.length = 0;
     expect(await main(["engine", "sbx", "template", "--remove"], c.io)).toBe(EXIT.ok);
     expect(mac.sbxArgs().filter((args) => args[0] === "template" && args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1", "--force"]]);
-    expect([mac.templates, mac.kits, stored().template, stored().templateRunner, stored().templateKit, stored().templateImage]).toEqual([[], [{ name: KIT, id: "sha256:k2" }], null, null, null, null]);
+    expect([mac.templates, mac.kits, stored().template, stored().templateRunner, stored().templateKit, stored().templateImage]).toEqual([[], [{ name: KIT, id: "sha256:k2" }], null, null, undefined, null]);
     expect(c.output()).toContain("Removed from the tool: running-man-runner:2.339.1.");
     expect(c.output()).toContain(`The tool lists 1 \`sandbox-kit-assembled\` image(s): docker.io/library/${KIT}. Such an image is the tool's own, not something this worker saved, so this command removes none.`);
     expect(c.err.join("\n")).not.toContain("sbx template rm");
@@ -764,7 +764,7 @@ describe("the owner's commands", () => {
       const { mac, c } = await paired(prepare);
       expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
       expect(await main(["engine", "sbx", "template"], c.io)).toBe(EXIT.ok);
-      expect(stored(c).templateKit).toBeNull();
+      expect(stored(c).templateKit).toBeUndefined();
       // A record of such an image left by an earlier release is not acted on either.
       const kits = mac.kits.map((kit) => ({ ...kit }));
       if (kits.length > 0) writeFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), JSON.stringify({ ...stored(c), templateKit: { name: kits.at(-1)!.name, id: kits.at(-1)!.id } }));
@@ -851,7 +851,7 @@ describe("the owner's commands", () => {
     expect(said).toContain("remove them: `sbx template rm sbx.example/templates/running-man-runner:2.339.1` (a `sandbox-kit-assembled` image is the tool's own: leave it).");
     expect(said).not.toContain("sbx template rm docker.io/library/sandbox-kit-assembled");
     expect(c.output()).not.toContain("Saved ");
-    expect([stored(c).template, stored(c).templateRunner, stored(c).templateKit, stored(c).templateImage]).toEqual([null, null, null, null]);
+    expect([stored(c).template, stored(c).templateRunner, stored(c).templateKit, stored(c).templateImage]).toEqual([null, null, undefined, null]);
     // The worker removed nothing it could not name as its own, and its own sandbox is gone.
     expect(mac.sbxArgs().filter((args) => args[0] === "template" && args[1] === "rm")).toEqual([]);
     expect(mac.names()).toEqual([]);
@@ -893,7 +893,7 @@ describe("the owner's commands", () => {
     expect([stored().template, stored().templateRunner, stored().runner]).toEqual([null, null, { version: "2.339.1", sha256: "c".repeat(64) }]);
     expect(c.output()).toContain("The template running-man-runner:2.339.1 was saved with another Actions runner than the one recorded now, so sandboxes are no longer made from it.");
     // No image of the tool's own is recorded.
-    expect(stored().templateKit).toBeNull();
+    expect(stored().templateKit).toBeUndefined();
     expect(stored().templateImage).toBeNull();
     // A check now tests sandboxes that download the runner: none is made from the old template.
     mac.sbxCalls.length = 0;
@@ -1000,7 +1000,7 @@ describe("the owner's commands", () => {
       expect(kept.said).not.toContain("sbx template rm");
       expect(kept.said).not.toContain("nothing is left of this run");
       // Nothing is recorded, and no template is there.
-      expect([kept.stored.template, kept.stored.templateKit, kept.stored.templateImage, kept.mac.templates]).toEqual([null, null, null, []]);
+      expect([kept.stored.template, kept.stored.templateKit, kept.stored.templateImage, kept.mac.templates]).toEqual([null, undefined, null, []]);
       // The owner is asked to report only where the failure was an answer of the tool's own.
       expect([step, kept.said.includes(ASK)]).toEqual([step, !["mounts", "download", "elf", "rule kept"].includes(step)]);
 
@@ -1065,7 +1065,7 @@ describe("the owner's commands", () => {
     expect([live.code, live.said, live.stored.template]).toEqual([EXIT.ok, "", "running-man-runner:2.339.1"]);
     expect(live.mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "check")).toHaveLength(2);
     // The image the tool made when the sandbox was made is the tool's own: not recorded, and still there.
-    expect(live.stored.templateKit).toBeNull();
+    expect(live.stored.templateKit).toBeUndefined();
     expect(live.mac.kits).toHaveLength(1);
     expect(live.removals).toEqual([]);
   });

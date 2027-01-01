@@ -203,7 +203,7 @@ describe("what every kind reserves together", () => {
   test("two kinds, on a Mac: container runners and engine runners in one table, and check warns when the two together are too much", async () => {
     const c = cli(createHarness());
     c.io.activityReaders = machineOf(32 * GIB, 12);
-    await writeSbxConfig(c.io.home, { sbxPath: "/opt/tools/bin/sbx", enabledAt: 1, cpus: DEFAULT_CPUS, memoryMb: DEFAULT_MEMORY_MB, runner: null, template: null, templateRunner: null, templateKit: null, templateImage: null, folder: "none", wildcards: "actions", allow: [], probeLan: false });
+    await writeSbxConfig(c.io.home, { sbxPath: "/opt/tools/bin/sbx", enabledAt: 1, cpus: DEFAULT_CPUS, memoryMb: DEFAULT_MEMORY_MB, runner: null, template: null, templateRunner: null, templateImage: null, folder: "none", wildcards: "actions", allow: [], probeLan: false });
     await writeOfferingLimit(c.io.home, LINUX_ARM64_SBX, 3);
     expect(await main(["resources", "--cpus", "2", "--memory", "8g"], c.io)).toBe(EXIT.ok);
     expect(await main(["limit", "2"], c.io)).toBe(EXIT.ok);
@@ -235,7 +235,7 @@ describe("what every kind reserves together", () => {
     c.io.kinds = [createMacosKind()];
     c.io.activityReaders = machineOf(48 * GIB, 12);
     await fakeConfig(mac, c.io.home);
-    await writeSbxConfig(c.io.home, { sbxPath: "/opt/tools/bin/sbx", enabledAt: 1, cpus: DEFAULT_CPUS, memoryMb: DEFAULT_MEMORY_MB, runner: null, template: null, templateRunner: null, templateKit: null, templateImage: null, folder: "none", wildcards: "actions", allow: [], probeLan: false });
+    await writeSbxConfig(c.io.home, { sbxPath: "/opt/tools/bin/sbx", enabledAt: 1, cpus: DEFAULT_CPUS, memoryMb: DEFAULT_MEMORY_MB, runner: null, template: null, templateRunner: null, templateImage: null, folder: "none", wildcards: "actions", allow: [], probeLan: false });
     await writeOfferingLimit(c.io.home, LINUX_ARM64_SBX, 2);
     await writeOfferingLimit(c.io.home, MACOS_ARM64_TART, 2);
     expect(await main(["resources", "--cpus", "2", "--memory", "8g"], c.io)).toBe(EXIT.ok);
