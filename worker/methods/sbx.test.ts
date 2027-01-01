@@ -11,7 +11,7 @@ import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
 import { engineView, HOLD_NOTES, holdOf, judgeProbe, validatesEach } from "../../shared/separation";
 import { engineHoldText } from "../../shared/reasons";
-import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, OBSERVED_STORAGE, parseBlockedLog, readBlocked, readSbxConfig, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
+import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, RESULTS_STORAGE, parseBlockedLog, readBlocked, readSbxConfig, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
 import { PLATFORMS } from "../platform";
@@ -36,11 +36,12 @@ const BUILD_NAMES = [
   "registry.npmjs.org",
   "pypi.org", "files.pythonhosted.org",
   "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com",
-  "dl-cdn.alpinelinux.org",
+  "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org",
   "proxy.golang.org", "sum.golang.org",
   "crates.io", "static.crates.io", "index.crates.io",
+  "dhi.io",
 ];
-const GITHUB_NAMES = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net"];
+const GITHUB_NAMES = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", ...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`)];
 const IMAGE = "ghcr.io/example/runner:1";
 const HOST = "host_test";
 const MARK = markOf(HOST);
@@ -724,7 +725,7 @@ describe("the test by data", () => {
       // Never shown as kept apart: nothing of the worker's listens on the network.
       "sep.lan": "not_measured",
       egress: "limited",
-      egress_names: "25",
+      egress_names: "46",
       cpus: "2",
       memory_mb: "4096",
       own_kernel: "by_method",
@@ -862,12 +863,12 @@ describe("a job", () => {
     expect([made!.options.cwd, started!.options.cwd]).toEqual([root, root]);
     expect(mac.sandboxes.get(name)!.ws).toBeNull();
     expect(existsSync(join(root, REST))).toBe(false);
-    // The job's list. GitHub's own: four names, one pattern, one exact storage name (`release-assets` by the
-    // owner's decision, by its exact name). Then what a build fetches, by the owner's decision of 2027-01-01:
-    // nineteen whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
+    // The job's list. GitHub's own: four names, one pattern, the twenty exact storage names (`release-assets` by
+    // the owner's decision, by its exact name). Then what a build fetches, by the owner's decisions of 2027-01-01:
+    // 21 whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
     const rules = [...mac.sandboxes.get(name)!.rules].sort();
     expect(rules).toEqual([...GITHUB_NAMES, ...BUILD_NAMES].sort());
-    expect(rules).toHaveLength(25);
+    expect(rules).toHaveLength(46);
     expect(rules.filter((rule) => rule.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
     expect(rules).toEqual([...allowList(config(mac))].sort());
     expect(mac.rulesAtDownload).toEqual(["github.com", "release-assets.githubusercontent.com"]);
@@ -876,7 +877,7 @@ describe("a job", () => {
     // the rest only after it was verified; nothing of the list is taken away.
     const rules_in_order = mac.ruleOrder.map((line) => line.split(" ")[1]!);
     expect(rules_in_order.slice(0, 2)).toEqual([expect.stringMatching(/^localhost:\d+$/), `-${rules_in_order[0]}`]);
-    expect(rules_in_order.slice(2)).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net", ...BUILD_NAMES]);
+    expect(rules_in_order.slice(2)).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", ...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`), ...BUILD_NAMES]);
     // The one rule that is taken away is the control's; when the session starts the sandbox holds no rule for this host.
     expect(mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "rm").map((args) => args.slice(5))).toEqual([["--resource", rules_in_order[0]!, "--force"]]);
     expect(rules.some((target) => target === "*" || target.startsWith("localhost") || /^\d/.test(target))).toBe(false);
@@ -886,7 +887,7 @@ describe("a job", () => {
     expect(order.indexOf("mounts")).toBeLessThan(order.indexOf("policy allow"));
     // The control's rule is gone — asked of the tool — before the runner is fetched, and before anything of the list is allowed.
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("download"));
-    expect(order.filter((step) => step === "policy allow").length).toBe(26);
+    expect(order.filter((step) => step === "policy allow").length).toBe(47);
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("policy allow", order.indexOf("policy allow") + 1));
     expect(order.indexOf("download")).toBeLessThan(order.lastIndexOf("policy allow"));
     expect(order.lastIndexOf("policy allow")).toBeLessThan(order.indexOf("session"));
@@ -934,7 +935,13 @@ describe("a job", () => {
     expect([clip("  a\n b "), clip(" \n")]).toEqual(["a b", "(nothing)"]);
     // `stop` as reported: exit 0 and this line; the list then says "stopped".
     expect(await kept.run([kept.sbxPath, "stop", sandboxName(MARK, RUNNER)])).toEqual({ exitCode: 0, stdout: `Stopped sandbox ${sandboxName(MARK, RUNNER)}\n`, stderr: "" });
-    expect(JSON.parse((await kept.run([kept.sbxPath, "ls", "--json"])).stdout)).toEqual([{ name: sandboxName(MARK, RUNNER), id: "sbx-0", agent: "shell", status: "stopped", last_used_at: expect.any(String), cpus: 2, memory: "4096m", memory_mib: 4096, created_at: expect.any(String), effective_working_dir: "" }]);
+    expect(JSON.parse((await kept.run([kept.sbxPath, "ls", "--json"])).stdout)).toEqual([{ name: sandboxName(MARK, RUNNER), id: expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/), agent: "shell", status: "stopped", last_used_at: expect.any(String), cpus: 2, memory: "4g", memory_mib: 4096, created_at: expect.any(String), effective_working_dir: "/home/agent/workspace", detached: true }]);
+    // Just made and never started (reported, third run): "stopped" too, with no `created_at`, no `detached`, and "/".
+    const fresh = new FakeSbxMac();
+    await fresh.run([fresh.sbxPath, "create", "--name", "rm-0a1b2c3d-probe-1-a", "shell"]);
+    const [first] = JSON.parse((await fresh.run([fresh.sbxPath, "ls", "--json"])).stdout);
+    expect([Object.keys(first), first.status, first.effective_working_dir]).toEqual([["name", "id", "agent", "status", "last_used_at", "cpus", "memory", "memory_mib", "effective_working_dir"], "stopped", "/"]);
+    expect(parseSandboxes(JSON.stringify([first]))).toEqual([{ name: "rm-0a1b2c3d-probe-1-a", running: false }]);
     // The other lines the tool was reported to print (2027-01-01), each at exit 0.
     expect(await kept.run([kept.sbxPath, "policy", "allow", "network", "--sandbox", sandboxName(MARK, RUNNER), "github.com"])).toEqual({ exitCode: 0, stdout: `Added rule 00000000-0000-4000-8000-000000000001 to policy local (scope: sandbox:${sandboxName(MARK, RUNNER)}): github.com [tcp]\n`, stderr: "" });
     expect(await kept.run([kept.sbxPath, "rm", "--force", sandboxName(MARK, RUNNER)])).toEqual({ exitCode: 0, stdout: `Removed sandbox ${sandboxName(MARK, RUNNER)}\n`, stderr: "" });
@@ -1095,11 +1102,11 @@ describe("a job", () => {
     expect(made.options.cwd).toBe(ws);
     expect(mac.sbxArgs().some((args) => args[0] === "create")).toBe(false);
     const rules = [...mac.sandboxes.get(name)!.rules];
-    expect(rules).toHaveLength(30);
+    expect(rules).toHaveLength(51);
     expect(rules.some((target) => target.includes("*"))).toBe(false);
-    expect(githubAllowList({ wildcards: "none" })).toHaveLength(11);
+    expect(githubAllowList({ wildcards: "none" })).toHaveLength(30);
     expect(githubAllowList({ wildcards: "actions" })).toEqual(GITHUB_NAMES);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(51);
     expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual([...GITHUB_NAMES, ...BUILD_NAMES]);
     // A sandbox whose size is not a whole number of gigabytes is asked for in megabytes.
     expect(createArgs({ cpus: 2, memoryMb: 3000, template: null }, name)).toContain("3000m");
@@ -1951,13 +1958,13 @@ describe("what the tool was given, and what it leaves behind", () => {
       expect([name, allowProblem(name) !== null]).toEqual([name, true]);
     }
     for (const name of ["registry-1.docker.io", "ghcr.io", "auth.docker.io", "pkg-containers.githubusercontent.com"]) expect([name, isAllowName(name), allowProblem(name)]).toEqual([name, true, null]);
-    // What a build fetches (D11, the owner's decision of 2027-01-01): nineteen names in eight groups, each a whole
+    // What a build fetches (D11, the owner's decision of 2027-01-01): 21 names in nine groups, each a whole
     // name `engine allow` itself would take and the wrapper lets through; no pattern, no name twice, none of
     // GitHub's log storage, and each marked as observed or not.
     const build = BUILD_GROUPS.flatMap((group) => group.names);
     expect(build.map((entry) => entry.name)).toEqual(BUILD_NAMES);
-    expect(BUILD_GROUPS.map((group) => [group.id, group.names.length])).toEqual([["docker-hub", 3], ["ghcr", 2], ["npm", 1], ["pypi", 2], ["apt", 5], ["alpine", 1], ["go", 2], ["rust", 3]]);
-    expect(new Set(BUILD_NAMES).size).toBe(19);
+    expect(BUILD_GROUPS.map((group) => [group.id, group.names.length])).toEqual([["docker-hub", 3], ["ghcr", 2], ["npm", 1], ["pypi", 2], ["apt", 5], ["alpine", 2], ["go", 2], ["rust", 3], ["sandbox-image", 1]]);
+    expect(new Set(BUILD_NAMES).size).toBe(21);
     // The layer host Docker published before: left out by the owner's decision (2027-01-01), no pull having been sent to it.
     expect(BUILD_NAMES).not.toContain("production.cloudflare.docker.com");
     const scope: SbxScope = { mark: MARK, root: "/r", template: null, loopback: new Map(), loopbackEver: new Map() };
@@ -1967,7 +1974,7 @@ describe("what the tool was given, and what it leaves behind", () => {
       expect([name, /blob\.core|\*|githubusercontent\.com$/.test(name) && name !== "pkg-containers.githubusercontent.com"]).toEqual([name, false]);
     }
     expect(build.filter((entry) => entry.seen === "not observed").map((entry) => entry.name)).toEqual([
-      "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
+      "deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org", "dhi.io",
     ]);
     // The name only the runner's own archive was once fetched through is on nobody's list.
     for (const wildcards of ["none", "actions"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain("objects.githubusercontent.com");
@@ -2143,6 +2150,8 @@ describe("what the second review found", () => {
 
   test("a policy that denies by default and ALSO holds a network rule that allows limits nothing: held at a check and at a launch", async () => {
     const allow = (rule: Record<string, unknown>) => ({ name: "x", resource_type: "network", decision: "allow", resources: ["example.org"], actions: ["net:connect:tcp"], scope: "global", applies_to: "all", origin: "local", layer: "local", status: "active", editable: true, ...rule });
+    /** A sandbox of this host's, named as a runner's is. */
+    const OURS = sandboxName(MARK, RUNNER);
     for (const [extra, why] of [
       // A network rule for all sandboxes: it would apply to a job's sandbox.
       [allow({}), "policy_extra_rule"],
@@ -2158,6 +2167,23 @@ describe("what the second review found", () => {
       [allow({ scope: undefined, applies_to: undefined }), "policy_extra_rule"],
       [allow({ scope: "global", applies_to: `rm-${MARK}-rnr_x` }), "policy_extra_rule"],
       [allow({ scope: "sandbox", applies_to: "all", sandbox: `rm-${MARK}-rnr_x` }), "policy_extra_rule"],
+      // The form the tool was REPORTED to print for one sandbox (2027-01-01): a sandbox that is not this host's,
+      // another host's, and every way the fields that name it can disagree or be of another sort.
+      [allow({ scope: "sandbox:somebody-elses", applies_to: "sandbox:somebody-elses", sandbox_id: "somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:rm-${"0".repeat(8)}-abc`, applies_to: `sandbox:rm-${"0".repeat(8)}-abc`, sandbox_id: `rm-${"0".repeat(8)}-abc` }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: "somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: "sandbox:somebody-elses", applies_to: "sandbox:somebody-elses", sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: "sandbox:somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: "sandbox:somebody-elses", applies_to: `sandbox:${OURS}` }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: "all", sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: "global", applies_to: `sandbox:${OURS}`, sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: "global", applies_to: "all", sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: 7 }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: OURS, sandbox: "somebody-elses" }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:sandbox:${OURS}`, applies_to: `sandbox:sandbox:${OURS}` }), "policy_extra_rule"],
+      [allow({ scope: `team:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS} `, sandbox_id: OURS }), "policy_extra_rule"],
+      [allow({ scope: `sandbox:${OURS}`, sandbox_id: OURS, applies_to: undefined }), "policy_extra_rule"],
       // An entry that is no object, or of no sort that can be read: not passed over.
       ["allow-all", "policy_unknown_type"],
       [{ name: "allow-all" }, "policy_unknown_type"],
@@ -2173,6 +2199,18 @@ describe("what the second review found", () => {
     // A rule of one of this host's own sandboxes, named exactly, holds nothing.
     const own = await setUp({}, (m) => m.policy.push(allow({ scope: "sandbox", applies_to: `rm-${MARK}-rnr_x` })));
     expect((await own.check()).hold).toBeNull();
+    // And in the form the tool was REPORTED to print (2027-01-01): `scope` and `applies_to` as "sandbox:<name>",
+    // the plain name in `sandbox_id` — with it, without it, and the older form with it.
+    for (const named of [
+      { scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}`, sandbox_id: OURS },
+      { scope: `sandbox:${OURS}`, applies_to: `sandbox:${OURS}` },
+      { scope: "sandbox", applies_to: OURS, sandbox_id: OURS },
+      { scope: `sandbox:rm-${MARK}-probe-1800000000000-a`, applies_to: `sandbox:rm-${MARK}-probe-1800000000000-a`, sandbox_id: `rm-${MARK}-probe-1800000000000-a` },
+      { scope: `sandbox:rm-${MARK}-template-1800000000000`, applies_to: `sandbox:rm-${MARK}-template-1800000000000`, sandbox_id: `rm-${MARK}-template-1800000000000` },
+    ]) {
+      const reported = await setUp({}, (m) => m.policy.push(allow(named)));
+      expect([named, (await reported.check()).hold]).toEqual([named, null]);
+    }
     // Added after a check that passed: seen at the launch, before a sandbox is made or anything is claimed.
     const { mac, method, check, launchMeasure } = await setUp();
     expect((await check()).hold).toBeNull();
@@ -2189,6 +2227,112 @@ describe("what the second review found", () => {
     await until(() => mac.sessions.size === 1);
     expect(JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules.length).toBeGreaterThan(3);
     expect((await launchMeasure()).hold).toBeNull();
+  });
+
+  test("the rules of this host's own sandboxes never hold the kind, at any moment of a job's life, a check's or a template's build (reported shape and the older one)", async () => {
+    const template = "running-man-runner:2.330.0";
+    for (const shape of ["reported", "plain"] as const) {
+      for (const over of [{}, { template, templateRunner: { version: "2.330.0", sha256: "a".repeat(64) } }] as Array<Partial<SbxConfig>>) {
+        const { mac, method, check, launchMeasure, advance } = await setUp(over, (m) => {
+          m.scopedRuleShape = shape;
+          if (over.template) m.templates = [{ name: template }];
+        });
+        // After EVERY command the worker gives the tool, the cheap read the 60-second report makes is made — as if
+        // the timer fell exactly there — and the full reading of the tool as well. What each found is kept.
+        const seen: Array<{ after: string; rules: number; hold: unknown; full: unknown }> = [];
+        const original = mac.run.bind(mac);
+        let looking = false;
+        mac.run = async (argv, options) => {
+          const result = await original(argv, options);
+          if (looking || argv[0] !== mac.sbxPath) return result;
+          looking = true;
+          try {
+            advance(STATIC_EVERY_MS + 1);
+            const [offered] = (await method.offerings({} as never))!;
+            const full = await staticCheck(createSbx({ run: original } as never, { path: mac.sbxPath, mark: MARK }), config(mac, over), "light", {});
+            const rules = JSON.parse((await original([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules.length - 3;
+            seen.push({ after: argv.slice(1, 3).join(" "), rules, hold: offered!.evidence!.hold_detail, full: full.hold?.note ?? null });
+          } finally {
+            looking = false;
+          }
+          return result;
+        };
+        const foundHolds = () => seen.filter((look) => look.hold === "policy_extra_rule" || look.full !== null);
+        // A full check: its stand-ins have rules of their own while it runs.
+        expect((await check()).hold).toBeNull();
+        expect(seen.some((look) => look.rules > 0)).toBe(true);
+        expect(foundHolds()).toEqual([]);
+        // A job: from the sandbox being made, through each name of its allow list, its validation, the session, its removal.
+        seen.length = 0;
+        mac.holdSessions = true;
+        const running = start(method, await launchMeasure());
+        await until(() => mac.sessions.size === 1);
+        const listed = allowList(config(mac, over)).length;
+        // Every count of rules from none to the whole list was looked at, and the whole list while the job ran.
+        expect([...new Set(seen.map((look) => look.rules))].sort((a, b) => a - b)).toEqual(Array.from({ length: listed + 1 }, (_, index) => index));
+        advance(STATIC_EVERY_MS + 1);
+        expect((await method.offerings({} as never))![0]!.evidence!.hold).toBeUndefined();
+        mac.endSession(sandboxName(MARK, RUNNER));
+        expect((await running).unready).toBeNull();
+        await method.remove(RUNNER);
+        expect(mac.names()).toEqual([]);
+        expect(seen.at(-1)!.rules).toBe(0);
+        expect(foundHolds()).toEqual([]);
+        // The sandbox a template is built in by `engine sbx template`, in another process: its two download rules.
+        mac.sandboxes.set(`rm-${MARK}-template-1800000000000`, { running: true, rules: new Set(DOWNLOAD_RULES), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
+        advance(STATIC_EVERY_MS + 1);
+        expect((await method.offerings({} as never))![0]!.evidence!.hold).toBeUndefined();
+        // Somebody else's sandbox with a rule, in the same shape, holds — the reading is of whose it is, not of its form.
+        mac.sandboxes.set("somebody-elses", { running: true, rules: new Set(["example.org"]), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
+        advance(STATIC_EVERY_MS + 1);
+        expect((await method.offerings({} as never))![0]!.evidence).toMatchObject({ hold: "engine_egress_not_limited", hold_detail: "policy_extra_rule" });
+      }
+    }
+  });
+
+  test("each step of making a job's sandbox ready is one line with its duration, and one for the allow rules: fixed words and numbers only", async () => {
+    const template = "running-man-runner:2.330.0";
+    for (const over of [{}, { template, templateRunner: { version: "2.330.0", sha256: "a".repeat(64) } }] as Array<Partial<SbxConfig>>) {
+      const { mac, method, check, launchMeasure, advance, log } = await setUp(over, (m) => over.template && (m.templates = [{ name: template }]));
+      expect((await check()).hold).toBeNull();
+      // Every command given to the tool takes half a second of the clock that only goes forward.
+      const original = mac.run.bind(mac);
+      mac.run = async (argv, options) => (argv[0] === mac.sbxPath && advance(500), original(argv, options));
+      log.length = 0;
+      expect((await start(method, await launchMeasure())).unready).toBeNull();
+      const listed = allowList(config(mac, over)).length;
+      const steps = log.filter((line) => line.includes(": sandbox step: ")).map((line) => line.replace(`rm-${RUNNER}: sandbox step: `, ""));
+      const names = steps.map((line) => line.replace(/, \d+\.\d s$/, ""));
+      expect(names).toEqual([
+        "made",
+        "machine",
+        "engine",
+        "mounts",
+        "ssh agent",
+        "standard input",
+        "runner can be asked about",
+        "data to this host",
+        ...(over.template ? [] : [`${DOWNLOAD_RULES.length} of ${DOWNLOAD_RULES.length} allow rule(s)`, "runner downloaded and verified"]),
+        "runner program read",
+        over.template ? `${listed} of ${listed} allow rule(s)` : `${listed - DOWNLOAD_RULES.length} of ${listed - DOWNLOAD_RULES.length} allow rule(s)`,
+        "outgoing connections",
+      ]);
+      // Each is a duration, and the rules' is what their commands took: one command for each name.
+      for (const line of steps) expect(line).toMatch(/, \d+\.\d s$/);
+      expect(steps.at(-2)).toEndWith(`, ${((over.template ? listed : listed - DOWNLOAD_RULES.length) * 0.5).toFixed(1)} s`);
+      expect(log.filter((line) => line.includes("passed validation"))).toEqual([expect.stringMatching(new RegExp(`^rm-${RUNNER}: its sandbox passed validation: ${names.length} steps, \\d+\\.\\d s in all\\. The launch is claimed now\\.$`))]);
+      // Nothing of the launch secret, and nothing a tool printed, is in any of it.
+      expect(log.join("\n")).not.toMatch(/JIT-|s3cr3t/);
+      expect(steps.join("\n")).not.toMatch(/Added rule|http|sha256|[{}]/);
+    }
+    // A sandbox that fails says its steps up to the one that failed, and no "passed".
+    const { mac, method, check, launchMeasure, log } = await setUp();
+    expect((await check()).hold).toBeNull();
+    log.length = 0;
+    mac.allowFails = "api.github.com";
+    expect((await start(method, await launchMeasure())).unready).toContain("could not be allowed");
+    expect(log.some((line) => /sandbox step: \d+ of \d+ allow rule\(s\) \(not all\), /.test(line))).toBe(true);
+    expect(log.some((line) => line.includes("passed validation"))).toBe(false);
   });
 
   test("a template of the worker's own is used only with the runner it was saved with", async () => {
@@ -2275,9 +2419,13 @@ describe("what the second review found", () => {
       expect([pattern, sbxRefusal(["policy", "allow", "network", "--sandbox", ours, pattern], scope) !== null]).toEqual([pattern, true]);
       for (const wildcards of ["actions", "none"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain(pattern);
     }
-    // Log storage is on the list by the one exact name the operator's runs recorded.
-    expect(OBSERVED_STORAGE).toEqual(["productionresultssa4.blob.core.windows.net"]);
-    expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("blob.core"))).toEqual([...OBSERVED_STORAGE]);
+    // GitHub's storage: the twenty names 0 to 19, each exact (the owner's decision of 2027-01-01), and no other.
+    expect(RESULTS_STORAGE).toEqual([...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`)]);
+    expect(RESULTS_STORAGE).toHaveLength(20);
+    expect([RESULTS_STORAGE[0], RESULTS_STORAGE[9], RESULTS_STORAGE[19]]).toEqual(["productionresultssa0.blob.core.windows.net", "productionresultssa9.blob.core.windows.net", "productionresultssa19.blob.core.windows.net"]);
+    for (const name of RESULTS_STORAGE) expect([name, name.includes("*"), isAllowName(name)]).toEqual([name, false, true]);
+    expect(allowList(config(new FakeSbxMac())).some((name) => /^productionresultssa(2\d|\d{3,})\./.test(name) || name === "*.blob.core.windows.net")).toBe(false);
+    expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("blob.core"))).toEqual([...RESULTS_STORAGE]);
     expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
     for (const [address, local] of [["127.0.0.1", true], ["10.1.2.3", true], ["172.16.0.9", true], ["172.32.0.9", false], ["192.168.1.1", true], ["169.254.169.254", true], ["100.64.0.1", true], ["0.0.0.0", true], ["::1", true], ["fd00::1", true], ["fe80::1", true], ["::ffff:10.0.0.1", true], ["140.82.112.3", false], ["2606:50c0:8000::154", false], ["not an address", true]] as const) {
       expect([address, isLocalAddress(address)]).toEqual([address, local]);
@@ -2472,7 +2620,7 @@ describe("the one automatic full check of a hold (the owner's decision of 2027-0
     expect(lifted.hold).toBeNull();
     expect(standIns()).toBe(before + 2);
     expect(autos(log)).toBe(1);
-    expect(log.some((line) => line.includes("a full check, with two stand-in sandboxes (the one automatic re-check of this hold, five minutes after it began)"))).toBe(true);
+    expect(log.some((line) => line.includes("a full check, with one sandbox named as a runner's is, then two stand-in sandboxes (the one automatic re-check of this hold, five minutes after it began)"))).toBe(true);
     const evidence = (await method.offerings({} as never))![0]!.evidence!;
     expect(evidence.hold).toBeUndefined();
     expect(evidence.recheck_at).toMatch(/^\d{13}$/);

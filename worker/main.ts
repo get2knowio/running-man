@@ -1100,6 +1100,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "no-folder": { type: "boolean" },
         "empty-folder": { type: "boolean" },
         remove: { type: "boolean" },
+        replace: { type: "boolean" },
         wildcards: { type: "string" },
         "no-lan-probe": { type: "boolean" },
         list: { type: "boolean" },

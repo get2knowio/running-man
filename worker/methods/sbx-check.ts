@@ -96,9 +96,13 @@ const strings = (value: unknown): string[] | null => (Array.isArray(value) && va
  *  - the sort, from `resource_type`: what stands before its first ":" — `network` or `filesystem`;
  *  - allow or deny: the name of that field was not reported, only its value, so it is the one value of the entry
  *    that is exactly "allow" or "deny" (none, or both, is "cannot be read");
- *  - for all sandboxes: `scope` "global" and `applies_to` "all". A rule of ONE sandbox was not seen; it counts
- *    as this host's own only when it is not global and `applies_to` (or a `sandbox` field) is exactly the name
- *    of a sandbox with this host's mark. Any other scope is unknown;
+ *  - for all sandboxes: `scope` "global" and `applies_to` "all";
+ *  - for ONE sandbox, as REPORTED 2027-01-01 from the first real jobs (sbx 0.57.0; not seen by this project):
+ *    `scope` and `applies_to` both `"sandbox:<name>"`, and the plain name in `sandbox_id`. Until that report
+ *    this release looked for the plain name in `applies_to` — a form nobody had seen — so every rule of a
+ *    job's own sandbox counted as somebody else's, and held the kind while that sandbox had its rules
+ *    (`ownSandboxOf`, below, says exactly what is accepted now). Any other scope is unknown, and counts as
+ *    not ours;
  *  - `status`: only "active" makes a deny count. An allow counts whatever its status — one that is not in
  *    force now may be put in force without the worker hearing of it.
  */
@@ -113,9 +117,34 @@ export interface PolicyRead {
   filesystem: string[];
   count: number;
 }
+/**
+ * The sandbox a network rule is for, when that is one sandbox and every field that names it says the same:
+ *
+ *   reported:  scope "sandbox:<name>", applies_to "sandbox:<name>", sandbox_id "<name>"
+ *   older:     scope "sandbox",        applies_to "<name>"            (assumed before any report; still read)
+ *
+ * The name is `sandbox_id` where there is one, else `applies_to` without its `sandbox:`. Then `scope` must be
+ * "sandbox" or `sandbox:<that name>`, `applies_to` must be that name with or without the prefix, and a
+ * `sandbox_id` or `sandbox` field that is there must be that name exactly. Null for anything else — a rule for
+ * all, a scope of another sort, two fields that name two sandboxes: such a rule is never taken for one sandbox's.
+ */
+export function ownSandboxOf(fields: Record<string, unknown>): string | null {
+  const { scope, applies_to: applies, sandbox_id: id, sandbox } = fields;
+  if (typeof scope !== "string" || typeof applies !== "string") return null;
+  if (id !== undefined && typeof id !== "string") return null;
+  if (sandbox !== undefined && typeof sandbox !== "string") return null;
+  const name = id ?? (applies.startsWith("sandbox:") ? applies.slice("sandbox:".length) : applies);
+  if (name === "" || name === "all" || name.includes(":")) return null;
+  if (scope !== "sandbox" && scope !== `sandbox:${name}`) return null;
+  if (applies !== name && applies !== `sandbox:${name}`) return null;
+  if (sandbox !== undefined && sandbox !== name) return null;
+  return name;
+}
+
 export function readPolicy(stdout: string, mark: string): PolicyRead | null {
   const rules = record(json(stdout.trim()))?.rules;
   if (!Array.isArray(rules)) return null;
+  // Every sandbox this host makes — a runner's, a check's stand-ins, the one a template is built in — is named so.
   const ours = new RegExp(`^rm-${mark}-[A-Za-z0-9_-]{1,80}$`);
   const read: PolicyRead = { denies: false, foreign: 0, unread: 0, filesystem: [], count: rules.length };
   for (const rule of rules) {
@@ -144,8 +173,10 @@ export function readPolicy(stdout: string, mark: string): PolicyRead | null {
       if (all && fields.status === "active" && resources?.length === 1 && resources[0] === "**" && actions.includes("net:connect:tcp") && actions.includes("net:connect:udp")) read.denies = true;
       continue;
     }
-    const own = !all && fields.scope !== "global" && fields.applies_to !== "all" && (ours.test(text(fields.applies_to)) || ours.test(text(fields.sandbox)));
-    if (!own) read.foreign += 1;
+    // A rule of a sandbox that is not this host's, or for all sandboxes, would apply where a job runs or was put
+    // there by somebody else: it counts, and holds. A rule of one of this host's own sandboxes is its allow list.
+    const one = all ? null : ownSandboxOf(fields);
+    if (one === null || !ours.test(one)) read.foreign += 1;
   }
   return read;
 }
@@ -195,6 +226,13 @@ export const findTemplate = (list: ListedTemplate[], name: string): ListedTempla
 /** The second image the tool keeps of a saved template (reported: `docker.io/library/sandbox-kit-assembled`, a 16-hex tag). */
 export const isKit = (entry: ListedTemplate): boolean => entry.repository === "sandbox-kit-assembled" || entry.repository === "docker.io/library/sandbox-kit-assembled";
 
+/**
+ * The line that counts the tool's own images. It is no finding: the tool makes such an image when a sandbox is
+ * made (reported 2027-01-01: one with the first sandbox from the stock kit, one more with the first from a saved
+ * template), so the line appearing is not "something read of the tool changed", and owes no full check.
+ */
+export const KITS_LINE = "second images of saved templates the tool keeps (counted, not judged)";
+
 const RUNNING = ["running", "up", "active"];
 export const NOT_RUNNING = ["stopped", "exited", "created", "paused", "dead", "terminated", "removing"];
 
@@ -211,7 +249,8 @@ export function parseSandboxes(stdout: string): Array<{ name: string; running: b
     const fields = record(entry);
     const name = fields ? text(fields.name) : "";
     if (!fields || !name) return null;
-    // The field and the words for a sandbox's state were NOT seen: a word that is not listed is "cannot tell".
+    // REPORTED 2027-01-01: the field is `status`, and the words seen are "running" and "stopped" (also for a
+    // sandbox just made). The other words listed were not seen: a word that is not listed is "cannot tell".
     const state = (text(fields.status) || text(fields.state)).toLowerCase();
     out.push({ name, running: RUNNING.includes(state) ? true : NOT_RUNNING.includes(state) ? false : null });
   }
@@ -392,7 +431,7 @@ export async function staticCheck(sbx: Sbx, config: SbxConfig, scope: "full" | "
     // Images the tool keeps of saved templates. Counted, and never removed unless this host's own command made them.
     if (list !== null) {
       const kits = list.filter(isKit).length;
-      if (kits > 0) note("second images of saved templates the tool keeps (counted, not judged)", null, `${kits}: \`sbx template ls\``);
+      if (kits > 0) note(KITS_LINE, null, `${kits}: \`sbx template ls\``);
     }
   }
   return done();

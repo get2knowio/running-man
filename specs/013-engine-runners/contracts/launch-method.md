@@ -72,7 +72,7 @@ The launch-method interface was built for issue #59 on branch `claude/macos-jobs
 
 ## 3. Instances and ownership
 
-- An instance's name is `rm-<host mark>-<runner id>`: the host mark is the first 8 characters of the host id, the runner id as the server issued it — or, where the engine's own rule for a name does not allow every id (`sbx` refuses an underscore: [sbx-method.md](./sbx-method.md) §5), an encoding of it that the method reads back exactly. Probe instances are `rm-<host mark>-probe-<stamp>`.
+- An instance's name is `rm-<host mark>-<runner id>`: the host mark is the first 8 hexadecimal digits of the SHA-256 of the host id (never characters of the id itself: host ids share a prefix), the runner id as the server issued it — or, where the engine's own rule for a name does not allow every id (`sbx` refuses an underscore: [sbx-method.md](./sbx-method.md) §5), an encoding of it that the method reads back exactly. Probe instances are `rm-<host mark>-probe-<stamp>`.
 - **Ours** means: the name parses, the host mark is this host's, **and** the runner id is in the worker's journal or in the server's reconcile answer. A probe is ours when its stamp is older than five minutes (a probe cut short) or it is the one this check made.
 - Anything else is **not ours**: listed in `check` as "not made by this worker", never changed.
 

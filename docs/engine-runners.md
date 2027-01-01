@@ -153,7 +153,16 @@ running-man-worker check
   The template is looked for in `sbx template ls` as `running-man-runner` or `docker.io/library/running-man-runner` with exactly its tag, and is used only while it has the id and digest it was saved with. If a save succeeds and the list does not show it there — how the tool lists a saved template was never reported — the command says exactly that, records nothing, and prints what is new in the list for you to remove. A template
   is used only with the runner it was saved with: record another runner with `enable` and the
   template goes out of use (the command says so) until you save one again. `engine sbx template`
-  refuses while the tool already holds a template of that name. Without a template each sandbox downloads and verifies the runner
+  refuses while the tool already holds a template of that name, and says which of two cases it is.
+  Recorded on this host: it is the one in use. **Not recorded on this host** — a template of the
+  worker's name that it did not see saved, as `engine disable sbx` left one behind through 0.15.0:
+  the worker cannot know what is in it, so it never takes it over. In both cases
+  `engine sbx template --replace` removes that one name (`sbx template rm <name> --force`, and the
+  list read again to see it gone) and saves a fresh one; `--remove` removes a template of that name
+  that is not recorded as well, and says that it was not recorded. Neither touches a
+  `sandbox-kit-assembled` image — the tool was reported (2027-01-01) to list a second one, with the
+  template's own id, once a sandbox was made from the template: it is the tool's, and is counted
+  only. No `sbx` command has to be typed by hand for any of this. Without a template each sandbox downloads and verifies the runner
   itself before anything is registered at GitHub.
 - `--empty-folder` and `--wildcards none` bring back two earlier variants: a sandbox that is given
   an empty folder of its own, and an allow list written out name by name.
@@ -239,8 +248,34 @@ the server for the one-job configuration — so before anything is registered at
 Only a sandbox for which every one of these is as required is claimed for and handed its
 configuration. Each request inside is cut off after 2 seconds and each command after 15, so the
 test by data waits at most 8 seconds for the four values that must not arrive; its listeners are
-closed the moment the last one was read (135 seconds is only their ceiling). **How much this adds
-to a job's start on a real Mac has not been measured** (acceptance row B-58).
+closed the moment the last one was read (135 seconds is only their ceiling).
+
+**How long it takes** is said by the worker itself, one line for each step
+(`running-man-worker service logs`): fixed words and seconds, nothing a tool printed.
+
+```text
+<runner>: sandbox step: made, 2.1 s
+<runner>: sandbox step: machine, 0.4 s
+<runner>: sandbox step: engine, 0.6 s
+<runner>: sandbox step: mounts, 0.3 s
+<runner>: sandbox step: ssh agent, 1.2 s
+<runner>: sandbox step: standard input, 0.3 s
+<runner>: sandbox step: runner can be asked about, 0.3 s
+<runner>: sandbox step: data to this host, 9.0 s
+<runner>: sandbox step: runner program read, 0.3 s
+<runner>: sandbox step: 46 of 46 allow rule(s), 22.0 s
+<runner>: sandbox step: outgoing connections, 2.5 s
+<runner>: its sandbox passed validation: 11 steps, 39.0 s in all. The launch is claimed now.
+```
+
+The numbers above are an illustration of the form, not a measurement. What was **reported** from
+the first real jobs (2027-01-01, not verified by this project): from launch to "Verified" 36.5
+seconds without a template and 33.6 with one, of which the allow rules — one command for each
+name — took about 12 for the 25 names the list then had. **The list has 46 since** (below), so
+expect the rules to take nearer 22 seconds until it is known whether the tool takes several
+names in one command. Those jobs ran before these lines existed; per step, nothing has been
+measured on a real Mac yet (acceptance row B-58). Without a template there are two more lines:
+the two rules the download needs, and "runner downloaded and verified".
 
 **What a failure looks like.** The sandbox is removed — seen to be gone, and tried again until it
 is — and was handed nothing. GitHub was asked for nothing, so the job simply stays queued there.
@@ -360,8 +395,8 @@ time", on a host whose maximum for the kind is 1 or 0. Raise the maximum and it 
 ## What a job may connect to
 
 A job's sandbox is given rules for what is on its allow list and for nothing else. The list has
-two parts. The first is what GitHub itself needs — four names, one pattern, and one name of log
-storage:
+two parts: 46 entries in all. The first is what GitHub itself needs, 25 entries — four names, one
+pattern, and the twenty names of its storage for logs, artifacts and caches:
 
 ```
 github.com
@@ -369,12 +404,32 @@ api.github.com
 codeload.github.com
 release-assets.githubusercontent.com
 *.actions.githubusercontent.com
+productionresultssa0.blob.core.windows.net
+productionresultssa1.blob.core.windows.net
+productionresultssa2.blob.core.windows.net
+productionresultssa3.blob.core.windows.net
 productionresultssa4.blob.core.windows.net
+productionresultssa5.blob.core.windows.net
+productionresultssa6.blob.core.windows.net
+productionresultssa7.blob.core.windows.net
+productionresultssa8.blob.core.windows.net
+productionresultssa9.blob.core.windows.net
+productionresultssa10.blob.core.windows.net
+productionresultssa11.blob.core.windows.net
+productionresultssa12.blob.core.windows.net
+productionresultssa13.blob.core.windows.net
+productionresultssa14.blob.core.windows.net
+productionresultssa15.blob.core.windows.net
+productionresultssa16.blob.core.windows.net
+productionresultssa17.blob.core.windows.net
+productionresultssa18.blob.core.windows.net
+productionresultssa19.blob.core.windows.net
 ```
 
 The second is **what a typical image build fetches**: Docker Hub, GitHub's container registry and
-the common package registries. It is on every job's list by the owner's decision (2027-01-01),
-nineteen names, each written out in full — no pattern among them:
+the common package registries — and the package source the sandbox's own image is set up with. It
+is on every job's list by the owner's decisions (2027-01-01), 21 names, each written out in full —
+no pattern among them:
 
 ```
 # Docker Hub: pulling images
@@ -397,6 +452,7 @@ security.ubuntu.com
 ports.ubuntu.com
 # Alpine packages (apk)
 dl-cdn.alpinelinux.org
+cdn.alpinelinux.org
 # Go modules
 proxy.golang.org
 sum.golang.org
@@ -404,6 +460,8 @@ sum.golang.org
 crates.io
 static.crates.io
 index.crates.io
+# The sandbox image's own package source (apt in the sandbox itself)
+dhi.io
 ```
 
 `running-man-worker engine allow --list` prints both parts on the Mac, and what you added.
@@ -417,8 +475,8 @@ index.crates.io
   container registries and crates.io. A job would have to hold such a token — its own, or one it
   was given as a secret — and anything a job can read it can then publish there. The list keeps a
   job from the rest of the internet; it does not keep a job's data in.
-- **Log storage stays exact.** Nothing of this changes it: one account, by its whole name, and no
-  pattern (below).
+- **Log storage stays exact.** Nothing of this changes it: twenty accounts, each by its whole
+  name, and no pattern (below).
 - **The list cannot be narrowed on one host.** There is no setting that takes a name of the
   release off; `engine allow` only adds. If a host must not reach these, do not serve the kind
   from it.
@@ -444,13 +502,23 @@ has not been run live.
   `dl-cdn.alpinelinux.org`). They are the names those distributions' images are configured with
   (`ports.ubuntu.com` is where Ubuntu serves ARM64 from) and could not be tried from where the list
   was written. Whether one of them sends a download on to a mirror under another name was not seen.
+  *Reported* from the first real jobs (2027-01-01, not verified by this project): Debian's packages
+  were fetched from inside a job.
+- **NOT VERIFIED — the two names added after the first real jobs** (`cdn.alpinelinux.org`,
+  `dhi.io`; the owner's decision of 2027-01-01). Both are names a real job was *reported* to have
+  asked for and been refused: `apk`, in a `docker build` of an Alpine base, asked
+  `cdn.alpinelinux.org`; and `dhi.io` is the package source the sandbox's own image is set up
+  with, so `apt-get update` in the sandbox itself failed without it. Nobody has seen either answer
+  from inside a sandbox, and whether either sends a download on to a further name was not
+  reported. `dhi.io` is a registry of Docker's: like the others on this list it may take an upload
+  from whoever holds a token for it.
 - **NOT VERIFIED — plain HTTP.** `apt` fetches from the Debian and Ubuntu archives over plain HTTP
   (port 80) unless an image is set up otherwise. The worker's rules are **by host name only**: it
-  gives the tool a name, never a port or a scheme, and cannot ask for "only HTTPS". What the tool
-  does with a rule for a bare name — every port, or only some — was never reported to this project.
-  So it is not known whether `apt-get update` works as it stands. If it does, a job may also talk to
-  these hosts unencrypted; if it does not, `engine blocked` shows the name with the port that was
-  refused.
+  gives the tool a name, never a port or a scheme, and cannot ask for "only HTTPS". *Reported* from
+  the first real jobs (2027-01-01, not verified by this project): Debian's packages were fetched
+  over plain HTTP under such a rule. So a job may talk to these hosts unencrypted. Which ports a
+  rule for a bare name covers beyond that was not reported; where one is refused, `engine blocked`
+  shows the name with the port.
 - **That the list is complete** for your builds is not claimed. A registry that moves its downloads
   to another host breaks pulls until that host is added: `engine blocked` names it.
 
@@ -466,9 +534,11 @@ is held when the worker sees that one of them does not:
   host's own sandboxes, or an entry that is neither a network nor a filesystem one, or no network
   rule for all sandboxes that denies everything. The filesystem
   rules a clean installation has do not hold the
-  kind: the worker does not interpret them, see below. How the tool lists a rule of one sandbox was never reported to this
-  project, so a rule in a shape this release does not recognise holds too — say so in an issue if
-  it holds a host that has only its own;
+  kind: the worker does not interpret them, see below. A rule of one sandbox is read as the first
+  real jobs reported the tool to list it (2027-01-01, not seen by this project: `scope` and
+  `applies_to` as `sandbox:<name>`, the plain name in `sandbox_id`); before that report a job's
+  own rules held the kind. A rule in a shape this release does not recognise holds too — say so
+  in an issue if it holds a host that has only its own;
 - a name on no list was seen not to answer from a sandbox under test (measured at every full check, and in every job's own sandbox before its runner);
 - the tool matches a name as the connection claims it. A job can reach any address that an allowed
   name shares, and whoever answers under an allowed name; and what it does with other protocols
@@ -481,12 +551,18 @@ test below for the paths it tries, and no test of this project decides it in gen
 covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`. Under
 that domain, which is GitHub's, it matches any such name, also ones GitHub has not made yet.
 
-**Log storage is on the list by one exact name**, the one the first run on a Mac recorded as
-used. GitHub stores job logs, step summaries, artifacts and caches in storage accounts named
-`productionresultssa<number>.blob.core.windows.net`, and which one a job uses is GitHub's choice.
-There is deliberately **no pattern** for them: `productionresultssa*` would also match an account
+**Log storage is on the list by twenty exact names**, `productionresultssa0` to
+`productionresultssa19` — the twenty accounts GitHub's own list for self-hosted runners is
+understood to name (that page could not be fetched from where this release was written: compare
+it yourself, the link is below). GitHub stores job logs, step summaries, artifacts and caches in storage
+accounts named `productionresultssa<number>.blob.core.windows.net`, and which one a job uses is
+GitHub's choice. Until the first real jobs the list held number 4 only; a job was given number 9,
+and its log never reached GitHub (reported, 2027-01-01) — so, by the owner's decision of that day,
+all twenty are listed.
+There is deliberately **no pattern** for them: `productionresultssa*`, or
+`*.blob.core.windows.net`, would also match an account
 that anybody registered under such a name, and a job could send data there. So a job whose log
-goes to another account passes **and has no log** (below). `running-man-worker engine blocked`
+goes to an account beyond these twenty passes **and has no log** (below). `running-man-worker engine blocked`
 shows the exact name that was blocked, as a plain host; compare it with
 [GitHub's own list](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github)
 and allow it by that exact name if it is there.
@@ -593,7 +669,14 @@ running-man-worker engine disable sbx
 
 It refuses while a sandbox of this host is still there, and while it cannot list the sandboxes at
 all: a list that cannot be read is not an empty one. It changes nothing of Docker Sandboxes
-itself: settings you changed stay as you set them.
+itself: settings you changed stay as you set them, and **a template you saved stays in the tool**.
+The worker keeps its record of that template (its name, the runner in it, its id and digest; in
+`engine-sbx-template.json` beside its other files) and says so. `engine sbx enable` takes it back
+— with the runner it was saved with, unless you name another — and it is used only while the tool
+still lists it with that id and digest. To have the template removed instead, run
+`engine sbx template --remove` before you turn the kind off. (Through 0.15.0 the record was lost
+here and the template stayed: on such a host `engine sbx enable --runner-sha256 …`, then
+`engine sbx template --replace` or `--remove`.)
 
 `running-man-worker remove` deletes the worker's files, the folders above among them, but does not
 yet look for sandboxes. Run `engine disable sbx` first.

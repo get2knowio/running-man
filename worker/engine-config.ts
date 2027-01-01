@@ -31,6 +31,7 @@ export const engineConfigPath = (home: string) => join(directory(home), "engine-
 export const engineRoot = (home: string) => join(directory(home), "engine-sbx");
 export const blockedPath = (home: string) => join(directory(home), "engine-sbx-blocked.json");
 export const checkAskedPath = (home: string) => join(directory(home), "engine-sbx-asked.json");
+export const keptTemplatePath = (home: string) => join(directory(home), "engine-sbx-template.json");
 
 export type Wildcards = "none" | "actions";
 
@@ -118,6 +119,26 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
 export const writeSbxConfig = (home: string, config: SbxConfig) => writePrivate(home, engineConfigPath(home), config);
 
 /**
+ * The worker's own template, as it was recorded when the kind was turned off: `engine disable sbx` removes
+ * nothing from the tool, so the template stays there, and so does this record of it — its name, the runner it
+ * was saved with, and the id and digest the tool listed for it. `engine sbx enable` takes it back, and every
+ * check then reads that the tool's template is still that image. Read as strictly as the settings: a file that
+ * is not what `disable` writes is no record.
+ */
+export type KeptTemplate = { template: string; templateRunner: { version: string; sha256: string }; templateImage: SbxConfig["templateImage"] };
+export async function readKeptTemplate(home: string): Promise<KeptTemplate | null> {
+  const stored = await readJson<Partial<KeptTemplate>>(keptTemplatePath(home)).catch(() => null);
+  if (stored === null || typeof stored !== "object") return null;
+  const { template, templateRunner: runner, templateImage: image } = stored;
+  const imageId = (value: unknown): value is string | null => value === null || (typeof value === "string" && /^[A-Za-z0-9:._-]{1,128}$/.test(value));
+  if (typeof template !== "string" || !/^running-man-runner:/.test(template) || !isTemplateName(template)) return null;
+  if (typeof runner !== "object" || runner === null || !isRunnerVersion(runner.version) || !isSha256(runner.sha256)) return null;
+  if (image != null && !(typeof image === "object" && imageId(image.id) && imageId(image.digest))) return null;
+  return { template, templateRunner: { version: runner.version, sha256: runner.sha256 }, templateImage: image == null ? null : { id: image.id, digest: image.digest } };
+}
+export const writeKeptTemplate = (home: string, kept: KeptTemplate) => writePrivate(home, keptTemplatePath(home), kept);
+
+/**
  * That a full check was asked for on this machine, and when: written by `running-man-worker check` once its own
  * check is over, and read by the running worker, which then makes a full check of its own — the one thing that
  * lifts a hold. Only a time: nothing a check by hand found is taken over from a file. Null when none was asked.
@@ -131,12 +152,17 @@ export const noteCheckAsked = (home: string, at: number) => writePrivate(home, c
 // ── The allow list (contracts/sbx-method.md §9) ─────────────────────────────────────────────
 
 /**
- * GitHub's log storage: the ONE account name the operator's runs recorded as used (first round: "number 4 was
- * seen"). Not a pattern — `productionresultssa*` would match an account anybody registered — and not the other
- * nineteen names that were allowed in that round without being seen. A job whose logs go to another account
- * has that connection blocked, and `engine blocked` shows the exact name for the owner to allow.
+ * GitHub's storage for job logs, step summaries, artifacts and caches: the twenty account names
+ * `productionresultssa0` … `productionresultssa19`, each written out — the names GitHub's own list for
+ * self-hosted runners enumerates. By the owner's decision of 2027-01-01 (D11, the third question of that day),
+ * after the first real jobs: until then only number 4 was listed (the one the proof had seen used), a job was
+ * given number 9, and its log never reached GitHub (REPORTED; evidence/live-run-2027-01-01-fourth.md).
+ *
+ * Exact names only, and never a pattern (D16): `productionresultssa*`, or `*.blob.core.windows.net`, would
+ * match a storage account anybody registered, and a job could send data there. A job GitHub sends to an
+ * account beyond these twenty has that connection blocked, and `engine blocked` shows the exact name.
  */
-export const OBSERVED_STORAGE: readonly string[] = ["productionresultssa4.blob.core.windows.net"];
+export const RESULTS_STORAGE: readonly string[] = Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`);
 /** The names of GitHub's Actions service that a job was reported to use. A region GitHub adds is not among them. */
 const ACTIONS = ["broker", "run", "token", "results-receiver", "pipelinesghubeus24", "run-actions-2-azure-eastus"].map((name) => `${name}.actions.githubusercontent.com`);
 /**
@@ -151,7 +177,8 @@ const ALWAYS = ["github.com", "api.github.com", "codeload.github.com", DOWNLOAD_
 
 /**
  * What a typical image build fetches, on every job's list by the owner's decision of 2027-01-01 (D11: "Also
- * Docker Hub and package registries", chosen over GitHub's essentials only). THE ONE PLACE these names are
+ * Docker Hub and package registries", chosen over GitHub's essentials only), and two names more by the owner's
+ * decision of the same day after the first real jobs: `cdn.alpinelinux.org` and `dhi.io`. THE ONE PLACE these names are
  * written: `engine allow --list` prints the groups below as they stand, the guide's list is held to them by a
  * test, and nothing else in the worker names a registry.
  *
@@ -190,9 +217,14 @@ export const BUILD_GROUPS: readonly AllowGroup[] = [
     // `ports.ubuntu.com` is where Ubuntu serves ARM64 from; the two before it serve x64.
     names: unseen("deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"),
   },
-  { id: "alpine", what: "Alpine packages (apk)", names: unseen("dl-cdn.alpinelinux.org") },
+  // `cdn.alpinelinux.org`: REPORTED 2027-01-01 as the name `apk` asked for in a `docker build` of a real job, and
+  // blocked; on the list by the owner's decision of that day. Nobody has seen it answer from a sandbox.
+  { id: "alpine", what: "Alpine packages (apk)", names: unseen("dl-cdn.alpinelinux.org", "cdn.alpinelinux.org") },
   { id: "go", what: "Go modules", names: seen("proxy.golang.org", "sum.golang.org") },
   { id: "rust", what: "Rust crates", names: seen("crates.io", "static.crates.io", "index.crates.io") },
+  // REPORTED 2027-01-01: the sandbox image's own apt source; blocked, `apt-get update` in a job's sandbox exits
+  // 100. On the list by the owner's decision of that day. Nobody has seen it answer from a sandbox.
+  { id: "sandbox-image", what: "The sandbox image's own package source (apt in the sandbox itself)", names: unseen("dhi.io") },
 ];
 const BUILD = BUILD_GROUPS.flatMap((group) => group.names.map((entry) => entry.name));
 
@@ -200,13 +232,13 @@ const BUILD = BUILD_GROUPS.flatMap((group) => group.names.map((entry) => entry.n
 export const githubAllowList = (config: Pick<SbxConfig, "wildcards">): string[] => [
   ...ALWAYS,
   ...(config.wildcards === "none" ? ACTIONS : ["*.actions.githubusercontent.com"]),
-  ...OBSERVED_STORAGE,
+  ...RESULTS_STORAGE,
 ];
 
 /**
- * The part of the list that comes with this release, for these settings. First GitHub's own — by default six
- * entries: four names, one pattern, and the one log-storage account that was seen used — then the nineteen names
- * of `BUILD_GROUPS`. A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused),
+ * The part of the list that comes with this release, for these settings. First GitHub's own — by default 25
+ * entries: four names, one pattern, and the twenty storage accounts — then the 21 names of `BUILD_GROUPS`:
+ * 46 in all (51 with `--wildcards none`). A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused),
  * and every name of GitHub's Actions service that a job was reported to use is one label under
  * `actions.githubusercontent.com`, a domain that is GitHub's alone.
  */

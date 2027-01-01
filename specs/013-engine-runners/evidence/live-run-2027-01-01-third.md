@@ -24,7 +24,7 @@ Everything under "As reported" is the operator's, in substance, with no name of 
 
 The server and both workers were on 0.14.2. `engine sbx enable`, `engine sbx template` and both runs of `check` pass; the check reads "every gate measured true". So, for the first time, each of these was done **by the worker** on a real machine and worked: the two removals of a rule in the form `policy rm network --sandbox <name> --resource <target> --force`; `sbx stop` in the template's flow; `sbx template save`; the saved template listed by `sbx template ls`; and a check whose test sandboxes are made from a template.
 
-**The shapes were not received.** What each of those commands printed, its exit status, how the saved template is listed, and how long anything took are in the operator's full report, which has not reached this project. Nothing of them is written here or in any row.
+**The shapes were not received.** What each of those commands printed, its exit status, how the saved template is listed, and how long anything took are in the operator's full report, which has not reached this project. Nothing of them is written here or in any row. (Received since, and recorded in a file of its own, as reported: [live-run-2027-01-01-third-shapes.md](./live-run-2027-01-01-third-shapes.md). This file is left as it was written.)
 
 ### 2. The first job failed at launch, five attempts of five
 

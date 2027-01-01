@@ -47,7 +47,7 @@ import {
 } from "../engine-config";
 import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered } from "../method";
 import { listen as realListen, type Listen } from "./probe-listener";
-import { held, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
+import { held, KITS_LINE, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
 import { answer, createSbx, NAMED_PROBE_ID, namedProbeId, runnerOfRest, runnerRest, said, SANDBOX_NAME, SCRIPTS, tokens, type Sbx } from "./sbx-env";
 import { listWorkspaces, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, elfOf, makeSandbox, probe } from "./sbx-probe";
@@ -90,6 +90,8 @@ const ownOf = (rest: string): { stamp: number; staleMs: number } | null => {
   return named ? { stamp: Number(named[1]), staleMs: PROBE_STALE_MS } : null;
 };
 const FAILURES_HOLD = 3;
+/** A duration for a log line: seconds, to one decimal. */
+const seconds = (ms: number): string => `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
 
 /** The mark on everything this pairing makes: eight characters from the host's id, plain enough for any name. */
 export const markOf = (hostId: string): string => createHash("sha256").update(hostId).digest("hex").slice(0, 8);
@@ -135,7 +137,7 @@ interface Probed {
 }
 
 /** What `staticCheck` found, as a text that is the same while nothing read of the tool has changed: each line and whether it passed. */
-const printOf = (result: StaticCheck): string => JSON.stringify([result.tool, result.egress, result.lines.map((line) => [line.what, line.ok])]);
+const printOf = (result: StaticCheck): string => JSON.stringify([result.tool, result.egress, result.lines.filter((line) => line.what !== KITS_LINE).map((line) => [line.what, line.ok])]);
 
 export function createSbxMethod(context: MethodContext, options: SbxOptions = {}): LaunchMethod {
   const home = context.home;
@@ -404,7 +406,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       if (purpose === "check" && staticHold(fixed) === null && root !== null && why !== null) {
         made = true;
         const stamp = context.now();
-        context.log(`Engine runners (sbx-sandbox): a full check, with ${neighbour ? "two stand-in sandboxes" : "one stand-in sandbox"} (${why}).`);
+        context.log(`Engine runners (sbx-sandbox): a full check, with one sandbox named as a runner's is, then ${neighbour ? "two stand-in sandboxes" : "one stand-in sandbox"} (${why}).`);
         // Whatever comes of it, it was tried: nothing is owed until the next change, so nothing repeats by itself.
         owed = null;
         if (why === AUTO_RECHECK) {
@@ -550,20 +552,44 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         sayHold(hold);
         return `its sandbox did not pass validation before it was given a runner (${hold.code}); it is removed, and this kind is held on the host until a full check passes`;
       };
-      const allow = async (names: readonly string[]): Promise<string | null> => {
-        for (const allowed of names) {
-          if (stopped.aborted) return STOPPED;
-          const rule = await sbx.run(["policy", "allow", "network", "--sandbox", name, allowed]);
-          if (rule.exitCode !== 0) return fail("a name of the allow list could not be allowed for the sandbox", `${allowed}: ${said(rule)}`);
-        }
-        return null;
+      /**
+       * One line for each step of making this sandbox ready, with how long it took: a fixed name and a number,
+       * nothing a tool printed. (Nothing of the launch secret exists yet: it is claimed only after all of this.)
+       */
+      const began = forward();
+      const steps: string[] = [];
+      const step = (what: string, ms: number) => {
+        steps.push(what);
+        context.log(`${runner.name}: sandbox step: ${what}, ${seconds(ms)}`);
+      };
+      const timed = async <T>(what: string | ((result: T) => string), run: () => Promise<T>): Promise<T> => {
+        const at = forward();
+        const result = await run();
+        step(typeof what === "string" ? what : what(result), forward() - at);
+        return result;
+      };
+      /** One command for each name: whether the tool takes several in one was never reported (see the fourth live run). */
+      const allow = (names: readonly string[]): Promise<string | null> => {
+        let done = 0;
+        return timed(
+          (problem) => `${done} of ${names.length} allow rule(s)${problem === null ? "" : " (not all)"}`,
+          async () => {
+            for (const allowed of names) {
+              if (stopped.aborted) return STOPPED;
+              const rule = await sbx.run(["policy", "allow", "network", "--sandbox", name, allowed]);
+              if (rule.exitCode !== 0) return fail("a name of the allow list could not be allowed for the sandbox", `${allowed}: ${said(rule)}`);
+              done += 1;
+            }
+            return null;
+          }
+        );
       };
       // Ended with the launch, and with the worker: a question cut off by either is no finding.
       const ended = AbortSignal.any([stopped, context.signal]);
-      const deps: ValidateDeps = { sbx, config: set, listen: options.listen ?? realListen, lanAddress: options.lanAddress ?? lanAddress, hostEngineId, stopped: ended };
+      const deps: ValidateDeps = { sbx, config: set, listen: options.listen ?? realListen, lanAddress: options.lanAddress ?? lanAddress, hostEngineId, stopped: ended, step, clock: forward };
       try {
         if (!SANDBOX_NAME.test(name)) return fail("the runner's id gives no name a sandbox may have");
-        const made = await makeSandbox({ sbx, config: set, root, uid: options.uid }, name, own);
+        const made = await timed("made", () => makeSandbox({ sbx, config: set, root, uid: options.uid }, name, own));
         if ("failed" in made) return fail("the sandbox could not be made", made.failed);
         // THIS sandbox, where the job will run, before anything is allowed to it or fetched into it: not taken
         // from a stand-in of some check, and not from how the sandbox was asked for.
@@ -577,12 +603,13 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
           // are on a job's list (the second by the owner's decision) — and before anything else is allowed.
           const first = await allow(DOWNLOAD_RULES);
           if (first !== null) return first;
-          const fetched = await sbx.exec(name, "download", { args: [set.runner.version, set.runner.sha256], timeoutMs: 15 * 60_000, signal: stopped });
+          const runnerToFetch = set.runner;
+          const fetched = await timed("runner downloaded and verified", () => sbx.exec(name, "download", { args: [runnerToFetch.version, runnerToFetch.sha256], timeoutMs: 15 * 60_000, signal: stopped }));
           if (stopped.aborted) return STOPPED;
           if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") return fail("the runner could not be downloaded, or its SHA-256 was not the one recorded", said(fetched));
         }
         // The program that will run, read where it will run: never taken from the name of an image or a template.
-        const read = await sbx.exec(name, "elf", { signal: ended });
+        const read = await timed("runner program read", () => sbx.exec(name, "elf", { signal: ended }));
         if (ended.aborted) return STOPPED;
         const elf = elfOf(read.stdout, read.exitCode);
         const program: CheckLine = { what: "the runner program is ARM64", ok: elf === "b7 00", observed: elf ?? "not found" };
@@ -597,6 +624,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         if (outgoing.stopped) return STOPPED;
         if (outgoing.hold !== null) return refuse(outgoing.hold, outgoing.lines);
         validated.ok += 1;
+        context.log(`${runner.name}: its sandbox passed validation: ${steps.length} steps, ${seconds(forward() - began)} in all. The launch is claimed now.`);
         return null;
       } finally {
         making.delete(own);
