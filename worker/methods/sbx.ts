@@ -180,7 +180,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     if (now === heldSaid) return;
     heldSaid = now;
     if (hold === null) return context.log("Engine runners (sbx-sandbox): every gate was measured true.");
-    const { sentence, fix } = engineHoldText(hold.code);
+    const { sentence, fix } = engineHoldText(hold.code, hold.note);
     const observed = [hold.detail, hold.local].filter((part) => part).join(" ");
     context.log(`Engine runners (sbx-sandbox) are held (${hold.code}): ${sentence} ${fix}${observed ? ` Observed: ${observed}` : ""}`);
   };

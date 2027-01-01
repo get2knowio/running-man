@@ -4,7 +4,7 @@
  * Nothing here is a real sandbox; what a Mac does is specs/013-engine-runners/evidence/acceptance-sbx-mac.md.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LINUX_ARM64, LINUX_ARM64_SBX } from "../shared/offerings";
@@ -514,9 +514,9 @@ describe("the owner's commands", () => {
     expect(mac.kits).toEqual([{ name: KIT, id: "sha256:k2" }]);
     // What the tool listed for it then is recorded with it: the template is that image, and no other under its name.
     expect(stored().templateImage).toEqual({ id: "sha256:t1", digest: "sha256:d-sha256:t1" });
-    // Recorded with it: the runner it holds, and the second image this save was seen to bring about.
+    // Recorded with it: the runner it holds. The image the tool made meanwhile is the tool's own: not recorded.
     expect(stored().templateRunner).toEqual({ version: "2.339.1", sha256: SHA });
-    expect(stored().templateKit).toEqual({ name: KIT, id: "sha256:k2" });
+    expect(stored().templateKit).toBeNull();
     // One sandbox of this host's own, from the stock image, with no folder; gone afterwards.
     const made = mac.sbxArgs().find((args) => args[0] === "create")!;
     expect(made[4]).toMatch(/^rm-[0-9a-f]{8}-template-\d+$/);
@@ -532,7 +532,8 @@ describe("the owner's commands", () => {
     expect(at("stop")).toBeLessThan(at("template save"));
     expect(at("template save")).toBeLessThan(at("rm"));
     expect(mac.sbxArgs()).toContainEqual(["template", "save", name, "running-man-runner:2.339.1"]);
-    expect(mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "rm").every((args) => args.at(-1) === "--force")).toBe(true);
+    // Each removal in the one form the tool is reported to take (2027-01-01): the target after `--resource`.
+    expect(mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "rm")).toEqual(["github.com", "release-assets.githubusercontent.com"].map((rule) => ["policy", "rm", "network", "--sandbox", name, "--resource", rule, "--force"]));
 
     // A check now tests sandboxes made from the template, without a pull; nothing is downloaded and no download host is allowed.
     mac.sbxCalls.length = 0;
@@ -552,51 +553,51 @@ describe("the owner's commands", () => {
     expect(c.err.join("\n")).toContain("The tool already holds a template named running-man-runner:2.339.1");
     expect(mac.verbs()).not.toContain("create");
 
-    // Going back removes the template, and the second image because this command was seen to make it.
+    // Going back removes the template the worker saved, and nothing else: the other image is the tool's own.
     mac.sbxCalls.length = 0;
     c.out.length = 0;
+    c.err.length = 0;
     expect(await main(["engine", "sbx", "template", "--remove"], c.io)).toBe(EXIT.ok);
-    expect(mac.sbxArgs().filter((args) => args[0] === "template" && args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1"], ["template", "rm", KIT]]);
-    expect([mac.templates, mac.kits, stored().template, stored().templateRunner, stored().templateKit, stored().templateImage]).toEqual([[], [], null, null, null, null]);
-    expect(c.output()).toContain(`Removed as well, because this command was seen to make it: ${KIT}.`);
+    expect(mac.sbxArgs().filter((args) => args[0] === "template" && args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1", "--force"]]);
+    expect([mac.templates, mac.kits, stored().template, stored().templateRunner, stored().templateKit, stored().templateImage]).toEqual([[], [{ name: KIT, id: "sha256:k2" }], null, null, null, null]);
+    expect(c.output()).toContain("Removed from the tool: running-man-runner:2.339.1.");
+    expect(c.output()).toContain(`The tool lists 1 \`sandbox-kit-assembled\` image(s): docker.io/library/${KIT}. Such an image is the tool's own, not something this worker saved, so this command removes none.`);
+    expect(c.err.join("\n")).not.toContain("sbx template rm");
     expect(await main(["engine", "sbx", "template", "--remove"], c.io)).toBe(EXIT.refused);
   });
 
-  test("`engine sbx template --remove` leaves a second image it did not make, or that is no longer the one it made", async () => {
+  test("`engine sbx template --remove` removes only the template the worker saved: never a `sandbox-kit-assembled` image, whenever it appeared or whatever was recorded", async () => {
     const stored = (c: { io: { home: string } }) => JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8"));
-    // A leftover of an earlier save was there before (reported: one such image, a 16-hex tag): not the worker's to remove.
     const LEFTOVER = { name: "sandbox-kit-assembled:0123456789abcdef", id: "sha256:theirs" };
-    const first = await paired((m) => m.kits.push({ ...LEFTOVER }));
-    expect(await main(["engine", "sbx", "enable", "--sbx-path", first.mac.sbxPath, "--runner-sha256", SHA], first.c.io)).toBe(EXIT.ok);
-    expect(await main(["engine", "sbx", "template"], first.c.io)).toBe(EXIT.ok);
-    expect(stored(first.c).templateKit).toEqual({ name: KIT, id: "sha256:k2" });
-    first.mac.sbxCalls.length = 0;
-    first.c.out.length = 0;
-    expect(await main(["engine", "sbx", "template", "--remove"], first.c.io)).toBe(EXIT.ok);
-    expect(first.mac.sbxArgs().filter((args) => args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1"], ["template", "rm", KIT]]);
-    expect(first.mac.kits).toEqual([LEFTOVER]);
+    // One there before, one made at the save, one made when the sandbox was made (reported 2027-01-01): all the tool's.
+    for (const prepare of [(m: FakeSbxMac) => void m.kits.push({ ...LEFTOVER }), (m: FakeSbxMac) => void (m.kitAt = "create"), (m: FakeSbxMac) => void (m.noKit = true)]) {
+      const { mac, c } = await paired(prepare);
+      expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+      expect(await main(["engine", "sbx", "template"], c.io)).toBe(EXIT.ok);
+      expect(stored(c).templateKit).toBeNull();
+      // A record of such an image left by an earlier release is not acted on either.
+      const kits = mac.kits.map((kit) => ({ ...kit }));
+      if (kits.length > 0) writeFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), JSON.stringify({ ...stored(c), templateKit: { name: kits.at(-1)!.name, id: kits.at(-1)!.id } }));
+      mac.sbxCalls.length = 0;
+      c.out.length = 0;
+      expect(await main(["engine", "sbx", "template", "--remove"], c.io)).toBe(EXIT.ok);
+      expect(mac.sbxArgs().filter((args) => args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1", "--force"]]);
+      expect([mac.templates, mac.kits]).toEqual([[], kits]);
+      expect(c.output().includes("so this command removes none")).toBe(kits.length > 0);
+    }
 
-    // A save that was not seen to make one: none is recorded, none removed, and what the tool lists is said.
-    const none = await paired((m) => (m.kits.push({ ...LEFTOVER }), (m.noKit = true)));
-    expect(await main(["engine", "sbx", "enable", "--sbx-path", none.mac.sbxPath, "--runner-sha256", SHA], none.c.io)).toBe(EXIT.ok);
-    expect(await main(["engine", "sbx", "template"], none.c.io)).toBe(EXIT.ok);
-    expect(stored(none.c).templateKit).toBeNull();
-    none.mac.sbxCalls.length = 0;
-    none.c.out.length = 0;
-    expect(await main(["engine", "sbx", "template", "--remove"], none.c.io)).toBe(EXIT.ok);
-    expect(none.mac.sbxArgs().filter((args) => args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1"]]);
-    expect(none.mac.kits).toEqual([LEFTOVER]);
-    expect(none.c.output()).toContain("This command did not see itself make one (or it is no longer the same image), so it removed none. The tool lists 1 such image(s) now: docker.io/library/sandbox-kit-assembled:0123456789abcdef.");
-
-    // Made by the save, and replaced since by another image under the same name.
-    const second = await paired();
-    expect(await main(["engine", "sbx", "enable", "--sbx-path", second.mac.sbxPath, "--runner-sha256", SHA], second.c.io)).toBe(EXIT.ok);
-    expect(await main(["engine", "sbx", "template"], second.c.io)).toBe(EXIT.ok);
-    second.mac.kits = [{ name: KIT, id: "sha256:replaced" }];
-    second.mac.sbxCalls.length = 0;
-    expect(await main(["engine", "sbx", "template", "--remove"], second.c.io)).toBe(EXIT.ok);
-    expect(second.mac.sbxArgs().filter((args) => args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1"]]);
-    expect(second.mac.kits).toHaveLength(1);
+    // A removal that is not seen to work says the command as it was run, its status and what the tool said.
+    const kept = await paired();
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", kept.mac.sbxPath, "--runner-sha256", SHA], kept.c.io)).toBe(EXIT.ok);
+    expect(await main(["engine", "sbx", "template"], kept.c.io)).toBe(EXIT.ok);
+    const play = kept.mac.run.bind(kept.mac);
+    kept.mac.run = async (argv, options) => (argv[1] === "template" && argv[2] === "rm" ? { exitCode: 1, stdout: "", stderr: "error: refusing to remove without a terminal" } : play(argv, options));
+    kept.c.out.length = 0;
+    kept.c.err.length = 0;
+    expect(await main(["engine", "sbx", "template", "--remove"], kept.c.io)).toBe(EXIT.ok);
+    expect(kept.c.output()).toContain("The tool still lists running-man-runner:2.339.1: `sbx template rm running-man-runner:2.339.1 --force`.");
+    expect(kept.c.err.join("\n")).toContain("Please report it with exactly this: `sbx template rm running-man-runner:2.339.1 --force` exited 1; it printed: (nothing); and on standard error: error: refusing to remove without a terminal.");
+    expect(stored(kept.c).template).toBeNull();
   });
 
   test("the tool's list of templates as reported (a bare list of id, repository, tag, digest, flavor, created_at, size): ours is found by repository and tag, and only there", async () => {
@@ -657,7 +658,8 @@ describe("the owner's commands", () => {
     expect(said).toContain("`sbx template save` exited 0, but the tool's list does not show the template. Looked for: running-man-runner:2.339.1 or docker.io/library/running-man-runner:2.339.1.");
     expect(said).toContain("Listed now and not before the save: sbx.example/templates/running-man-runner:2.339.1, docker.io/library/sandbox-kit-assembled:0000000000000002.");
     expect(said).toContain("No template was recorded: sandboxes go on downloading and verifying the runner, as before.");
-    expect(said).toContain("remove them: `sbx template rm sbx.example/templates/running-man-runner:2.339.1`, `sbx template rm docker.io/library/sandbox-kit-assembled:0000000000000002`");
+    expect(said).toContain("remove them: `sbx template rm sbx.example/templates/running-man-runner:2.339.1` (a `sandbox-kit-assembled` image is the tool's own: leave it).");
+    expect(said).not.toContain("sbx template rm docker.io/library/sandbox-kit-assembled");
     expect(c.output()).not.toContain("Saved ");
     expect([stored(c).template, stored(c).templateRunner, stored(c).templateKit, stored(c).templateImage]).toEqual([null, null, null, null]);
     // The worker removed nothing it could not name as its own, and its own sandbox is gone.
@@ -670,7 +672,7 @@ describe("the owner's commands", () => {
     silent.mac.templateList = [];
     expect(await main(["engine", "sbx", "template"], silent.c.io)).toBe(EXIT.refused);
     expect(silent.c.err.join("\n")).toContain("Nothing is listed now that was not listed before the save.");
-    expect(silent.c.err.join("\n")).toContain("Look with `sbx template ls`; if the save left a template or an image behind, remove it with `sbx template rm <name>`.");
+    expect(silent.c.err.join("\n")).toContain("Look with `sbx template ls`; if the save left a template behind, remove it with `sbx template rm <name>`. A `sandbox-kit-assembled` image is the tool's own: leave it.");
     expect(stored(silent.c).template).toBeNull();
     const odd = await paired((m) => (m.savesUnder = "x:y"));
     expect(await main(["engine", "sbx", "enable", "--sbx-path", odd.mac.sbxPath, "--runner-sha256", SHA], odd.c.io)).toBe(EXIT.ok);
@@ -700,8 +702,8 @@ describe("the owner's commands", () => {
     expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-sha256", "c".repeat(64)], c.io)).toBe(EXIT.ok);
     expect([stored().template, stored().templateRunner, stored().runner]).toEqual([null, null, { version: "2.339.1", sha256: "c".repeat(64) }]);
     expect(c.output()).toContain("The template running-man-runner:2.339.1 was saved with another Actions runner than the one recorded now, so sandboxes are no longer made from it.");
-    // What the tool was seen to make at that save is still known, for `template --remove` after the next save.
-    expect(stored().templateKit).toEqual({ name: KIT, id: "sha256:k2" });
+    // No image of the tool's own is recorded.
+    expect(stored().templateKit).toBeNull();
     expect(stored().templateImage).toBeNull();
     // A check now tests sandboxes that download the runner: none is made from the old template.
     mac.sbxCalls.length = 0;
@@ -759,7 +761,7 @@ describe("the owner's commands", () => {
     expect(mac.verbs()).not.toContain("create");
   });
 
-  test("`engine sbx template` after a failure at each step: what it made is removed again, and what is left is said as it is", async () => {
+  test("`engine sbx template` after a failure at each step: its sandbox is removed, an image the tool made meanwhile is left as the tool's own, and what is left is said as it is", async () => {
     const NAME = "rm-[0-9a-f]{8}-template-\\d+";
     const go = async (prepare: (m: FakeSbxMac) => void, during: (m: FakeSbxMac) => void = () => {}) => {
       const { mac, c } = await paired();
@@ -773,6 +775,8 @@ describe("the owner's commands", () => {
       const stored = JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8"));
       return { mac, code, said: c.err.join("\n"), out: c.output(), removals: mac.sbxArgs().filter((args) => args[0] === "template" && args[1] === "rm"), stored };
     };
+    const RM = `\`sbx policy rm network --sandbox ${NAME} --resource github\\.com --force\``;
+    const REMOVED = `the removal: ${RM} exited 0; it printed: Removed rule from policy local: resources=github\\.com; and on standard error: \\(nothing\\)\\. Asked afterwards`;
     const CLEAN = "The sandbox it was made in is removed, and the tool lists the same images as before: nothing is left of this run.";
     // Every step at which it can fail once a sandbox is there, with the words of that failure.
     const steps: Array<[string, (m: FakeSbxMac) => unknown, RegExp]> = [
@@ -781,13 +785,16 @@ describe("the owner's commands", () => {
       ["allow", (m) => (m.allowFails = "release-assets.githubusercontent.com"), new RegExp(`^release-assets\\.githubusercontent\\.com could not be allowed for that sandbox \\(\`sbx policy allow network --sandbox ${NAME} release-assets\\.githubusercontent\\.com\` exited 1; .*\\)\\. No template was saved\\.$`, "m")],
       ["download", (m) => (m.downloadFails = true), /^The runner could not be downloaded, or its SHA-256 is not the one recorded \(the download ended with exit 0 and said: end=download; the tool blocked no connection of that sandbox meanwhile\)\. No template was saved\.$/m],
       ["elf", (m) => (m.elf = " 3e 00\n"), /^The runner program in that sandbox is not ARM64 \(bytes 18 and 19 of its program: 3e 00; needed: b7 00\)\. No template was saved\.$/m],
-      ["rule kept", (m) => (m.ruleStays = true), new RegExp(`^The rule for github\\.com could not be seen to be taken away again \\(the tool says it is still allowed: \`sbx policy check network --sandbox ${NAME} github\\.com --json\` exited 0; it printed: \\{"allowed":true,"rule":"github\\.com"\\}; and on standard error: \\(nothing\\)\\)\\. No template was saved\\.$`, "m")],
-      ["rule: a status that is neither 0 nor 1", (m) => (m.checkExitDenied = 2), new RegExp(`^The rule for github\\.com could not be seen to be taken away again \\(\`sbx policy check network --sandbox ${NAME} github\\.com --json\` exited 2; it printed: \\{"allowed":false,.*\\)\\. No template was saved\\.$`, "m")],
-      ["rule: a status that contradicts the answer", (m) => (m.checkContradicts = true), new RegExp(`^The rule for github\\.com could not be seen to be taken away again \\(\`sbx policy check network --sandbox ${NAME} github\\.com --json\` exited 1; it printed: \\{"allowed":true,.*\\)\\. No template was saved\\.$`, "m")],
-      ["rule: nothing printed", (m) => m.blank.add("policy check"), /could not be seen to be taken away again \(`sbx policy check network .* --json` exited 0; it printed: \(nothing\); and on standard error: \(nothing\)\)\. No template was saved\.$/m],
-      ["stop", (m) => (m.stopFails = true), new RegExp(`^That sandbox could not be seen to be stopped \\(\`sbx stop ${NAME}\` exited 0; it printed: \\(nothing\\); and on standard error: \\(nothing\\)\\. Then \`sbx ls --json\` exited 0; its entry: \\{"name":"${NAME}","status":"running"\\}\\. A stopped sandbox is known by one of the words stopped, exited, created, paused, dead, terminated, removing\\)\\. No template was saved\\.$`, "m")],
+      ["rule kept", (m) => (m.ruleStays = true), new RegExp(`^The rule for github\\.com could not be seen to be taken away again \\(${REMOVED}, the tool says it is still allowed: \`sbx policy check network --sandbox ${NAME} github\\.com --json\` exited 0; it printed: \\{"allowed":true,"context":"sandbox:${NAME}",.*"type":"network"\\}; and on standard error: \\(nothing\\)\\)\\. No template was saved\\.$`, "m")],
+      ["rule: a status that is neither 0 nor 1", (m) => (m.checkExitDenied = 2), new RegExp(`^The rule for github\\.com could not be seen to be taken away again \\(${REMOVED}: \`sbx policy check network --sandbox ${NAME} github\\.com --json\` exited 2; it printed: \\{"allowed":false,.*\\)\\. No template was saved\\.$`, "m")],
+      ["rule: a status that contradicts the answer", (m) => (m.checkContradicts = true), new RegExp(`^The rule for github\\.com could not be seen to be taken away again \\(${REMOVED}: \`sbx policy check network --sandbox ${NAME} github\\.com --json\` exited 1; it printed: \\{"allowed":true,.*\\)\\. No template was saved\\.$`, "m")],
+      // The tool refuses the removal itself: its own command, status and words first, then what it answered afterwards.
+      ["rule: the removal refused", (m) => (m.rmRefused = "error: unknown flag"), new RegExp(`^The rule for github\\.com could not be seen to be taken away again \\(the removal: ${RM} exited 1; it printed: \\(nothing\\); and on standard error: error: unknown flag\\. Asked afterwards, the tool says it is still allowed: \`sbx policy check network --sandbox ${NAME} github\\.com --json\` exited 0; it printed: \\{"allowed":true,"context":"sandbox:${NAME}",.*"type":"network"\\}; and on standard error: \\(nothing\\)\\)\\. No template was saved\\.$`, "m")],
+      ["rule: nothing printed", (m) => m.blank.add("policy check"), /could not be seen to be taken away again \(the removal: `sbx policy rm network .* --force` exited 0; .* Asked afterwards: `sbx policy check network .* --json` exited 0; it printed: \(nothing\); and on standard error: \(nothing\)\)\. No template was saved\.$/m],
+      ["stop", (m) => (m.stopFails = true), new RegExp(`^That sandbox could not be seen to be stopped \\(\`sbx stop ${NAME}\` exited 0; it printed: Stopped sandbox ${NAME}; and on standard error: \\(nothing\\)\\. Then \`sbx ls --json\` exited 0; its entry: \\{"name":"${NAME}","id":"sbx-0","agent":"shell","status":"running",.*\\}\\. A stopped sandbox is known by one of the words stopped, exited, created, paused, dead, terminated, removing\\)\\. No template was saved\\.$`, "m")],
       ["save", (m) => (m.saveFails = true), new RegExp(`^The template could not be saved \\(\`sbx template save ${NAME} running-man-runner:2\\.339\\.1\` exited 1; it printed: \\(nothing\\); and on standard error: cannot save the template\\)\\. No template was saved\\.$`, "m")],
     ];
+    const LEFT = "Listed by the tool now and not before this command: docker.io/library/sandbox-kit-assembled:0000000000000001. Such an image is the tool's own, made when a sandbox is made, and not something this worker saved: this command removes only a template it saved itself, and it saved none, so it is left in place.";
     const ASK = "If that is an answer of the tool's that this release does not know, please report it with exactly the command and the output printed above.";
     for (const [step, prepare, words] of steps) {
       // As reported (2027-01-01): the tool keeps an image of the sandbox, which is there before any save.
@@ -795,11 +802,13 @@ describe("the owner's commands", () => {
       expect([step, kept.code]).toEqual([step, EXIT.refused]);
       expect([step, words.test(kept.said)]).toEqual([step, true]);
       expect(kept.said).not.toContain("nothing was changed");
-      // The sandbox is gone; the one image that appeared during this command is removed by its own name, and seen to be gone.
+      // The sandbox is gone. The image that appeared during this command is the tool's own: named, and left in place.
       expect(kept.mac.names()).toEqual([]);
-      expect([step, kept.removals]).toEqual([step, [["template", "rm", "sandbox-kit-assembled:0000000000000001"]]]);
-      expect(kept.mac.kits).toEqual([]);
-      expect(kept.said).toContain("The tool had kept an image of that sandbox, sandbox-kit-assembled:0000000000000001, which was not listed before this command. This command saw itself make it, and removed it: nothing is left of this run.");
+      expect([step, kept.removals]).toEqual([step, []]);
+      expect(kept.mac.kits).toEqual([{ name: "sandbox-kit-assembled:0000000000000001", id: "sha256:k1" }]);
+      expect(kept.said).toContain(LEFT);
+      expect(kept.said).not.toContain("sbx template rm");
+      expect(kept.said).not.toContain("nothing is left of this run");
       // Nothing is recorded, and no template is there.
       expect([kept.stored.template, kept.stored.templateKit, kept.stored.templateImage, kept.mac.templates]).toEqual([null, null, null, []]);
       // The owner is asked to report only where the failure was an answer of the tool's own.
@@ -816,21 +825,14 @@ describe("the owner's commands", () => {
     expect(unmade.said).toMatch(new RegExp(`^The sandbox to make the template in could not be made \\(\`sbx create --no-input --no-progress --name ${NAME} --cpus 2 --memory 4g --skills=off --page-size 4k shell\` exited 1; it printed: \\(nothing\\); and on standard error: no space left\\)\\. No template was saved\\.$`, "m"));
     expect([unmade.removals, unmade.said.includes(CLEAN), unmade.said.includes(ASK)]).toEqual([[], true, true]);
 
-    // An image of that kind that was there BEFORE is somebody else's, or an earlier run's: never touched.
+    // One that was there before, and one that appeared: neither is touched, and only the new one is named.
     const LEFTOVER = { name: "sandbox-kit-assembled:0123456789abcdef", id: "sha256:theirs" };
     const beside = await go((m) => (m.kits.push({ ...LEFTOVER }), (m.kitAt = "create"), (m.ruleStays = true)));
-    expect(beside.removals).toEqual([["template", "rm", "sandbox-kit-assembled:0000000000000001"]]);
-    expect(beside.mac.kits).toEqual([LEFTOVER]);
+    expect([beside.removals, beside.mac.kits, beside.said.includes(LEFT)]).toEqual([[], [LEFTOVER, { name: "sandbox-kit-assembled:0000000000000001", id: "sha256:k1" }], true]);
     const alone = await go((m) => (m.kits.push({ ...LEFTOVER }), (m.ruleStays = true)));
     expect([alone.removals, alone.mac.kits, alone.said.includes(CLEAN)]).toEqual([[], [LEFTOVER], true]);
 
-    // The removal says it worked and the image is still listed: said, with the command and what it printed.
-    const stays = await go((m) => ((m.kitAt = "create"), (m.kitStays = true), (m.ruleStays = true)));
-    expect(stays.said).toContain("The tool keeps an image of that sandbox, sandbox-kit-assembled:0000000000000001, which was not listed before this command, and it is still listed: `sbx template rm sandbox-kit-assembled:0000000000000001`. `sbx template rm sandbox-kit-assembled:0000000000000001` exited 0; it printed: (nothing); and on standard error: (nothing).");
-    expect(stays.said).not.toContain("nothing is left of this run");
-    expect(stays.mac.kits).toHaveLength(1);
-
-    // Two images appeared: which is this command's cannot be told, so none is removed and both are named.
+    // Two images appeared: both are named, and both are left.
     const two = await go((m) => ((m.kitAt = "create"), (m.ruleStays = true)), (m) => {
       const run = m.run.bind(m);
       m.run = (argv, options) => {
@@ -840,7 +842,8 @@ describe("the owner's commands", () => {
     });
     expect(two.removals).toEqual([]);
     expect(two.mac.kits).toHaveLength(2);
-    expect(two.said).toContain("Listed by the tool now and not before this command: docker.io/library/sandbox-kit-assembled:0000000000000001, docker.io/library/sandbox-kit-assembled:00000000000000ff. This command removes such an image only when exactly one appeared and it is a `sandbox-kit-assembled` image, so it removed none. If they are what this run left behind, and are not in use: `sbx template rm sandbox-kit-assembled:0000000000000001`, `sbx template rm sandbox-kit-assembled:00000000000000ff`.");
+    expect(two.said).toContain("Listed by the tool now and not before this command: docker.io/library/sandbox-kit-assembled:0000000000000001, docker.io/library/sandbox-kit-assembled:00000000000000ff. Such an image is the tool's own");
+    expect(two.said).not.toContain("sbx template rm");
 
     // The tool's list cannot be read afterwards, or the sandbox cannot be removed: neither is passed over in silence.
     const unread = await go((m) => ((m.kitAt = "create"), (m.ruleStays = true)), (m) => {
@@ -851,7 +854,7 @@ describe("the owner's commands", () => {
       };
     });
     expect(unread.removals).toEqual([]);
-    expect(unread.said).toContain("Whether the tool kept an image of that sandbox could not be read: look with `sbx template ls`, and remove a `sandbox-kit-assembled` image that was not there before with `sbx template rm <name>`.");
+    expect(unread.said).toContain("What the tool lists as templates now could not be read: look with `sbx template ls`. This command saved no template, and removes no image it did not save: a `sandbox-kit-assembled` image is the tool's own.");
     expect(unread.said).not.toContain("nothing is left of this run");
     const stuck = await go((m) => ((m.ruleStays = true), (m.rmFails = true)));
     expect(stuck.said).toMatch(new RegExp(`^The sandbox ${NAME} is still there: \`sbx rm --force ${NAME}\`\\. \\(The worker's service also removes it once it is thirty minutes old\\.\\)$`, "m"));
@@ -871,8 +874,9 @@ describe("the owner's commands", () => {
     const live = await go((m) => (m.kitAt = "create"));
     expect([live.code, live.said, live.stored.template]).toEqual([EXIT.ok, "", "running-man-runner:2.339.1"]);
     expect(live.mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "check")).toHaveLength(2);
-    // The image it made before the save is recorded as its own, and `--remove` takes it with the template.
-    expect(live.stored.templateKit).toEqual({ name: "sandbox-kit-assembled:0000000000000001", id: "sha256:k1" });
+    // The image the tool made when the sandbox was made is the tool's own: not recorded, and still there.
+    expect(live.stored.templateKit).toBeNull();
+    expect(live.mac.kits).toHaveLength(1);
     expect(live.removals).toEqual([]);
   });
 
