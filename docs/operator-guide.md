@@ -221,6 +221,14 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.14.0 from 0.13.1: no stored-data change. Server first, then the
+workers. The sandbox kind's label is now `linux-sandbox` (per host,
+`<host label>-sandbox`) and its default allow list also reaches Docker Hub,
+GitHub's container registry and the common package registries; a host that
+has the kind on needs server and worker on 0.14.0 together. Nothing changes
+for a host that never turned the kind on. See
+[engine runners](./engine-runners.md).
+
 Coming to 0.13.1 from 0.13.0: no stored-data change, and no worker has to be
 updated. Only the dashboard's look changes: the project's colours, dark by
 default, with a light theme behind the sun button in the header.
@@ -351,7 +359,7 @@ against a real `sbx` by the project, and the acceptance checklist is pending.
 Host labels `linux-engine`, `sbx-sandbox`, `proxmox-vm` and any label ending in
 `-engine` were reserved by that release; a host that already carries a reserved
 label holds engine runners everywhere until the label is changed. **Changed
-after 0.13.1**, before the kind was on anywhere: the kind's label is
+in 0.14.0**, before the kind was on anywhere: the kind's label is
 `linux-sandbox` and a host's is `<host label>-sandbox`, so the reserved labels
 are now `linux-sandbox`, `sbx-sandbox`, `proxmox-vm` and any label ending in
 `-sandbox`; `linux-engine` and labels ending in `-engine` are ordinary labels

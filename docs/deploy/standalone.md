@@ -100,6 +100,30 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.14.0
+
+No stored-data change: 0.13.1 opens a database 0.14.0 has opened. Upgrade the
+server first, then the workers.
+
+- **The sandbox kind** (experimental, off until you turn it on on a host, and
+  not yet run on a real machine by the project) has a new label:
+  `linux-sandbox` for the kind and `<host label>-sandbox` for one host, in
+  place of `linux-engine` and `<host label>-engine`. A workflow asks for it
+  with `runs-on: linux-sandbox`. The old labels are ordinary labels again. A
+  host whose own label ends in `-sandbox` holds the kind everywhere until the
+  label is changed. On a host that has the kind on, update server and worker
+  together: an older worker still prints the old line.
+- **Its default allow list is wider.** Besides what GitHub Actions needs, every
+  sandbox job can reach Docker Hub, GitHub's container registry and the common
+  package registries, nineteen names in all; `running-man-worker engine allow
+  --list` prints them. A job can send data to those hosts. Log storage stays
+  limited to exact names. See [engine runners](../engine-runners.md).
+- **A worker that is updated** reads the sandbox tool's answers in the shapes
+  it really gives, and removes at once what it made ready for a runner whose
+  claim was refused. Nothing else changes for a host that never turned the
+  kind on. The default runner image tag follows the release; its contents are
+  those of 0.13.0.
+
 ### Upgrading to 0.13.1
 
 No stored-data change: 0.13.0 opens a database 0.13.1 has opened. The

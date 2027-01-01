@@ -5,7 +5,7 @@ import { compareVersions, MIN_DRAINING_SERVER, MIN_RECONCILING_WORKER, MIN_SELF_
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.13.1");
+    expect(VERSION).toBe("0.14.0");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -66,6 +66,16 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.14.0 renames the sandbox kind's label and widens its default allow list: no stored-data change, and no worker is refused", () => {
+    // The kind is off unless a host turned it on. A host that has it on needs server and worker on this release together:
+    // the server registers and reserves `linux-sandbox`, and an older worker still prints the old `runs-on` line.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_DRAINING_SERVER).toBe("0.12.0");
+    expect(UPDATE_FLOOR).toBeNull();
+    expect(compareVersions("0.14.0", "0.13.1")).toBe(1);
   });
 
   test("0.13.1 changes how the dashboard looks and nothing else: no stored-data change, and nothing new is asked of a worker", () => {
