@@ -17,7 +17,7 @@
  * changed to say 0.13.0: with 0.12.0 there it gave the three digests this file held before, with 0.13.0 these,
  * and the counts did not change. For 0.13.1 the same was done: 0.13.0 there gave the digests this file held, 0.13.1
  * gave these, and the counts did not change. For 0.14.0 again: 0.13.1 there gave the digests this file held, 0.14.0
- * gave these, and the counts did not change.
+ * gave these, and the counts did not change. And for 0.14.1, the same way.
  */
 import { describe, expect, test } from "bun:test";
 import { listScaleSets } from "../../src/db/scale-sets";
@@ -30,17 +30,17 @@ const MAIN: Record<number, { total: number; rest: Record<string, number>; trace:
   1: {
     total: 693,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, listInstallations: 12, listRunJobs: 18, listRunners: 381, listRuns: 132 },
-    trace: "b76c762220c9983adc441b9d38606e6bf6297ae822b4339f61bcd7af439b274c",
+    trace: "6e38cd0bc9e5bfd1a5a9aefac08382c06d1e8532c422f2040153e2f385e0ceb5",
   },
   3: {
     total: 1388,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 272 },
-    trace: "ca7ad31cc770fea0931e709fde33d5f89d004f4b0f32bd756b55cdf1360184da",
+    trace: "f16e1de1d77603df0a13a734fc185d35c4c43975481818641c81ab87386d9941",
   },
   10: {
     total: 1437,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 321 },
-    trace: "3742d794cdac37bd64af5023c8b74153c5f85d3137710040f2db4496dd82ba1c",
+    trace: "aa893e7dbecc8b32e0dff8fa5cea66793fea83765eea8cc96b6f5d387097e751",
   },
 };
 

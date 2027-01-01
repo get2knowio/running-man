@@ -221,6 +221,11 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.14.1 from 0.14.0: no stored-data change. It corrects the sandbox
+kind after its first run on a real machine; update the server, then the worker
+of every host that has the kind on, and run `engine sbx template` and `check`
+there again. Nothing changes for a host that never turned the kind on.
+
 Coming to 0.14.0 from 0.13.1: no stored-data change. Server first, then the
 workers. The sandbox kind's label is now `linux-sandbox` (per host,
 `<host label>-sandbox`) and its default allow list also reaches Docker Hub,
