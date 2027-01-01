@@ -19,6 +19,7 @@ import {
   closeAsGone,
   getScaleSet,
   getScaleSetJob,
+  jobCounts,
   LAST_ASSIGNMENT,
   listScaleSetJobs,
   listScaleSets,
@@ -28,6 +29,7 @@ import {
   recordCompleted,
   recordOutside,
   recordStarted,
+  runnersForWaitingJobs,
   setRestJob,
   updateScaleSet,
   type JobFacts,
@@ -38,7 +40,7 @@ import type { ScaleSetRefusal } from "../github/scale-sets";
 import type { Core, ScaleSetHeld } from "./context";
 import { errorMessage } from "./log";
 import { guardsPass } from "./scale-set-guards";
-import { freeNow } from "./scale-set-room";
+import { freeNow, runnersToCount } from "./scale-set-room";
 import { holdScaleSet, placeOfScaleSet, scaleSetStatus, sessionOwner, settleRemoval } from "./scale-sets";
 
 /** How long before a session answered `conflict` is asked for again. */
@@ -85,24 +87,36 @@ const heldOf = (core: Core, setId: string): ScaleSetHeld => {
   return held;
 };
 
-/** What the scale set reports with its next poll: what the plan last gave it, and never less than what lives. */
+/**
+ * What the scale set reports with its next poll, as the plan last gave it: the runners of it that count, and the
+ * free slots it was offered beyond them.
+ *
+ * The runners that count are those on a host where another could be started now (`runnersToCount`). GitHub gives a
+ * scale set its next queued job in the instant one of its jobs ends, for as long as the number it holds covers
+ * that runner. So a runner on a host that is draining for an update, held, drained, stopped or out of contact is
+ * left out of the number from the moment the host stops starting runners, while its job goes on: the next job
+ * then stays queued at GitHub until a slot can be used, instead of being assigned to a host that starts nothing
+ * (issue #298). ASSUMED, not measured: that a number below the jobs already assigned ends none of them.
+ */
 export function capacityToReport(core: Core, set: ScaleSet): number {
   const live = liveRunners(core.db, set.id);
-  if (!scaleSetStatus(core, set).serving) return live;
-  return Math.max(live, core.scaleSets.capacity.get(set.id) ?? live);
+  const counted = runnersToCount(core, set);
+  if (!scaleSetStatus(core, set).serving) return counted;
+  return counted + Math.max(0, (core.scaleSets.capacity.get(set.id) ?? live) - live);
 }
 
 /**
  * The number that goes out with a poll: what the plan gave, looked at again at the moment it is sent. The plan is a
  * few seconds old by then, and a slot it counted may have been taken since — by a standing runner, by another
  * scale set's start, or because its host was drained, held or is being updated. So no more is said to be free than
- * is free at this instant (`roomNow`, read from the database with nothing awaited), and never less than what lives.
+ * is free at this instant (`roomNow`, read from the database with nothing awaited), and the scale set's own runners
+ * are counted only where another could be started now.
  */
 export function capacityToSend(core: Core, set: ScaleSet): number {
-  const live = liveRunners(core.db, set.id);
-  const planned = capacityToReport(core, set);
-  if (planned <= live) return planned;
-  return live + Math.min(planned - live, freeNow(core, set.offering, { fresh: false }));
+  const counted = runnersToCount(core, set);
+  const offered = capacityToReport(core, set) - counted;
+  if (offered <= 0) return counted;
+  return counted + Math.min(offered, freeNow(core, set.offering, { fresh: false }));
 }
 
 /**
@@ -242,9 +256,18 @@ function apply(core: Core, set: ScaleSet, job: JobMessage, facts: JobFacts, now:
     }
     case "completed": {
       const ran = job.runnerName !== "" || job.runnerId > 0;
+      // `canceled` with no runner named is what GitHub sends when it takes an assignment back and when the job's
+      // user cancels the run: the message does not say which (issue #299). What Running Man knows is whether a
+      // runner had been started for the job by its host: then it was not waiting for a slot, whichever of the two
+      // it was. Read before the record changes: as many runners started for jobs that have not begun as there are
+      // such jobs, this one counted whether or not its assignment was ever seen.
+      const before = getScaleSetJob(core.db, set.id, job.jobId);
+      const waiting = jobCounts(core.db, set.id).waiting + (before?.state === "assigned" ? 0 : 1);
+      const hadRunner = runnersForWaitingJobs(core.db, set.id) >= waiting;
       const change = recordCompleted(core.db, set.id, facts, job.result, ran, now);
-      if (change !== "unchanged" && change !== "refused" && getScaleSetJob(core.db, set.id, job.jobId)?.state === "taken_back") {
-        events.push({ type: "taken_back", detail: { result: job.result } });
+      const after = getScaleSetJob(core.db, set.id, job.jobId);
+      if (change !== "unchanged" && change !== "refused" && after?.state === "taken_back") {
+        events.push({ type: "taken_back", detail: { result: job.result, job: after.messageJobId, waited: hadRunner ? "runner" : "slot" } });
       }
       return change;
     }

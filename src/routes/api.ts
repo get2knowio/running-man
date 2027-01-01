@@ -63,7 +63,7 @@ import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
 import { changeTargetMode, clearScaleSetHold, createScaleSet, modeView, portOf, recreateScaleSet, removeScaleSet } from "../core/scale-sets";
-import { scaleSetJobsView, scaleSetsView, scaleSetView, setAccountLimit } from "../core/scale-set-view";
+import { acknowledgeTakeBacks, scaleSetJobsView, scaleSetsView, scaleSetView, setAccountLimit } from "../core/scale-set-view";
 
 const isActivityWindow = (value: string): value is ActivityWindow => (ACTIVITY_WINDOWS as readonly string[]).includes(value);
 
@@ -490,6 +490,13 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
       portOf(core);
       const operator = c.get("session").userId;
       clearScaleSetHold(core, c.req.param("id"), operator);
+      return c.json(snapshot(operator));
+    });
+    // "Waited for a slot; GitHub took it back", of a job that has not come again: seen, and no longer shown.
+    api.post("/scale-sets/:id/acknowledge", (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      acknowledgeTakeBacks(core, c.req.param("id"), operator);
       return c.json(snapshot(operator));
     });
     // An account's maximum of live runners over all hosts, kinds and both ways of serving it: 1 to 64, or null.

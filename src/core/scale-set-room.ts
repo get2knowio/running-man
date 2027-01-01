@@ -9,7 +9,7 @@
 import type { PlanHost } from "../../shared/scale-plan";
 import { getActiveHost, type Host } from "../db/hosts";
 import { listSlotRunners } from "../db/runners";
-import { accountLiveRunners, accountMaximum, listScaleSets, liveRunners } from "../db/scale-sets";
+import { accountLiveRunners, accountMaximum, listScaleSets, liveRunners, type ScaleSet } from "../db/scale-sets";
 import { getTarget } from "../db/targets";
 import type { Core } from "./context";
 import { isLaunchable, makesRoomForTest, offeringState } from "./offerings";
@@ -55,6 +55,32 @@ export function roomNow(core: Core, kind: string, options: { fresh?: boolean } =
     hosts.push({ hostId: room.hostId, order, free: Math.max(0, room.free - taken), busy: room.busy });
   }
   return hosts;
+}
+
+/**
+ * Whether a runner of the kind could be started on the host at this instant: its last capacity step found it able
+ * to (in contact, reconciled, its check passed), and nothing has closed it since (`mayStartNow`). A host whose
+ * step has not run in this process yet — the first seconds after a start — is not one.
+ */
+export function startsRunnersNow(core: Core, hostId: string, kind: string): boolean {
+  const room = core.scaleSets.room.get(`${hostId}/${kind}`);
+  if (!room || !room.available) return false;
+  const host = getActiveHost(core.db, hostId);
+  return host !== null && mayStartNow(core, host, kind);
+}
+
+/**
+ * The scale set's live runners that stand on a host where another runner of its kind could be started now: the
+ * ones GitHub may count on. A runner on a host that is draining for an update of its worker, held, drained,
+ * stopped, out of contact or not ready finishes its job and is not followed by another there, so its slot is
+ * not one GitHub may give the next job on — not while it runs, and not at the instant it ends (issue #298:
+ * REPORTED 2027-01-01, a job was assigned in that instant to a host still draining).
+ */
+export function runnersToCount(core: Core, set: Pick<ScaleSet, "id" | "offering">): number {
+  const rows = core.db
+    .query<{ host_id: string; n: number }, [string]>("SELECT host_id, COUNT(*) AS n FROM runners WHERE scale_set_id = ? AND state NOT IN ('finished','failed') GROUP BY host_id")
+    .all(set.id);
+  return rows.reduce((sum, row) => sum + (startsRunnersNow(core, row.host_id, set.offering) ? row.n : 0), 0);
 }
 
 /** Free slots of a kind at this instant over the hosts, one host left out when named. */

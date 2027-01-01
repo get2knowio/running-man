@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
 import { kindOf } from '../../../shared/offerings'
-import { noHostText } from './scaleSetText'
+import { noHostText, SHARING_TEXT } from './scaleSetText'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
 import { formatTime } from './format'
@@ -159,7 +159,12 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
           </p>
         )}
         {set.removal && <p className="message message-warning message-flush" role="alert">{set.removal.line}</p>}
-        {place.takenBackLine && <p className="message message-warning message-flush" role="alert">{place.takenBackLine}</p>}
+        {place.takenBackLine && (
+          <p className="message message-warning message-flush" role="alert">
+            {place.takenBackLine}
+            {place.canAcknowledge && <>{' '}<button type="button" className="button button-secondary" disabled={sending} onClick={() => send(`/api/scale-sets/${set.id}/acknowledge`, { method: 'POST', body: '{}' })}>Seen</button></>}
+          </p>
+        )}
         {place.line && <p className="message message-flush" role="status">{place.line.charAt(0).toUpperCase() + place.line.slice(1)}. It is started first when a slot of this kind frees, before any standing runner.</p>}
         <p className={stateAttention && !late.line ? 'message message-warning message-flush' : undefined} role={stateAttention && !late.line ? 'alert' : undefined}>
           {set.sentence}{set.action ? ` What to do: ${set.action}` : ''}
@@ -174,7 +179,7 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
           <div>
             <dt>Jobs here</dt>
             <dd>
-              {set.jobs.running} running, {set.jobs.waiting} waiting for a runner
+              {set.jobs.running} running{set.jobs.runningUnconfirmed > 0 ? ` (${set.jobs.runningUnconfirmed === set.jobs.running ? 'as its runner reports' : `${set.jobs.runningUnconfirmed} as the runner reports`}; GitHub’s message that it started has not come yet)` : ''}, {set.jobs.waiting} waiting for a runner
               {set.jobs.waiting > 0 && set.jobs.waitingBecause ? ` (${waitingText(set)})` : ''}
               {set.jobs.waiting > 0 && set.jobs.oldestWaitingAt !== null ? `, the oldest since ${formatTime(set.jobs.oldestWaitingAt)}` : ''}
               {set.jobs.takenBack > 0 ? `, taken back by GitHub and given again ${set.jobs.takenBack === 1 ? 'once' : `${set.jobs.takenBack} times`}` : ''}
@@ -246,7 +251,8 @@ function ScaleSetRow({ set, request }: { set: ScaleSetView; request: typeof apiF
         )}
         <More label="More">
           <p>GitHub assigns a job that names this scale set, and Running Man starts one runner for it on a free slot of its kind. No runner is kept waiting for it, and no standing runner is moved or withdrawn to make room.</p>
-          <p>Where several organizations have a scale set of the same kind they share the free slots: a free slot is never promised to two of them at once. While there are at least as many free slots as organizations, each has one on offer all the time; when there are fewer, the free slots go round in turns of about ten seconds, and an organization that already has a job assigned is started for first. A slot a job has just ended on is given by GitHub to the same organization again while it has jobs queued.</p>
+          <p>{SHARING_TEXT[set.sharing.rule]}</p>
+          <p>A slot a job has just ended on is given by GitHub to the same organization again while it has jobs queued, because the number Running Man reports counts the runner that held it. It does not count a runner on a host that is starting nothing (draining for an update, held, drained or out of contact): the next job then stays queued at GitHub until a slot can be used.</p>
           <p>Not shown here: jobs GitHub has queued for the scale set and not yet assigned. Running Man is told only of jobs once they are assigned, so a job that waits because nothing is free may not appear above.</p>
           <p>A job that names a scale set does not move to a GitHub-hosted runner by itself, and the cloud switch does not act on it.</p>
         </More>
