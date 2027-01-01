@@ -21,6 +21,7 @@ import { journalPath } from "./journal";
 import { ENGINE_EVERY_MS } from "./loop";
 import { EXIT, main } from "./main";
 import { LAUNCHER, markOf, sandboxName } from "./methods/sbx";
+import { runnerRest } from "./methods/sbx-env";
 import { until as untilWithin } from "./testing";
 import { VERSION } from "../shared/version";
 import { makeWorkspace } from "./methods/sbx-folder";
@@ -391,7 +392,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     const verification = w.checks.findLast((check) => check.offering === LINUX_ARM64_SBX)!.verification;
     expect((await h.worker(`/runners/${command.runner.id}/claim`, { sessionId: session, launchId: command.runner.launchId, verification }, token)).status).toBe(200);
     const name = sandboxName(markOf(w.host().id), command.runner.id);
-    await makeWorkspace(engineRoot(c.io.home), command.runner.id);
+    await makeWorkspace(engineRoot(c.io.home), runnerRest(command.runner.id));
     const sandbox = { running: true, rules: new Set<string>(), ws: null, cwd: undefined, hasRunner: true, listener: true, job: true, inner: null };
     mac.sandboxes.set(name, sandbox);
     expect((await h.worker(`/runners/${command.runner.id}/events`, { type: "container_started", containerId: name }, token)).status).toBe(204);
@@ -417,7 +418,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await until(() => events.some((event) => event.type === "adopted" && event.containerId === name));
     expect(mac.names()).toContain(name);
     expect(mac.sbxArgs().filter((args) => args[0] === "rm" && args[2] === name)).toEqual([]);
-    expect(existsSync(join(engineRoot(c.io.home), command.runner.id, "ws"))).toBe(true);
+    expect(existsSync(join(engineRoot(c.io.home), runnerRest(command.runner.id), "ws"))).toBe(true);
     // The job ends: no runner program is left in the sandbox. Its sandbox and its folder go, and nothing else.
     sandbox.listener = false;
     sandbox.job = false;
@@ -472,7 +473,8 @@ describe("the owner's commands", () => {
     await main(["check", "--json"], c.io);
     const json = JSON.parse(c.out.join("\n"));
     expect(json.engineRunners).toMatchObject({ offering: LINUX_ARM64_SBX, held: false, hold: null, max: 0, licence: LICENCE_CONSTRAINT, measured: { "sep.control": "reached", cpus: "4", memory_mb: "8192" } });
-    expect(mac.verbs().filter((verb) => verb === "run")).toHaveLength(2);
+    // Three starts: the stand-in named as a runner's, then the two of the test.
+    expect(mac.verbs().filter((verb) => verb === "run")).toHaveLength(3);
     expect(mac.names()).toEqual([]);
     c.out.length = 0;
     await main(["check"], c.io);
@@ -541,7 +543,7 @@ describe("the owner's commands", () => {
     await main(["check"], c.io);
     expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): every gate measured true`);
     const creates = mac.sbxArgs().filter((args) => args[0] === "create");
-    expect(creates).toHaveLength(2);
+    expect(creates).toHaveLength(3);
     for (const args of creates) expect(args.slice(-5)).toEqual(["--pull", "never", "--template", "running-man-runner:2.339.1", "shell"]);
     expect(mac.sbxArgs().some((args) => args.at(-3) === "bash")).toBe(false);
     expect(mac.sbxArgs().flat()).not.toContain("release-assets.githubusercontent.com");
@@ -708,7 +710,7 @@ describe("the owner's commands", () => {
     // A check now tests sandboxes that download the runner: none is made from the old template.
     mac.sbxCalls.length = 0;
     await main(["check"], c.io);
-    expect(mac.sbxArgs().filter((args) => args[0] === "create").length).toBe(2);
+    expect(mac.sbxArgs().filter((args) => args[0] === "create").length).toBe(3);
     expect(mac.sbxArgs().flat()).not.toContain("--template");
   });
 
@@ -1025,7 +1027,7 @@ describe("the owner's commands", () => {
     mac.blank.clear();
     // A sandbox of this host is still there: drained first.
     const state = JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "worker.json"), "utf8")) as { hostId: string };
-    const name = `rm-${markOf(state.hostId)}-rnr_left`;
+    const name = sandboxName(markOf(state.hostId), "rnr_left");
     mac.sandboxes.set(name, { running: true, rules: new Set(), ws: null, cwd: undefined, hasRunner: true, listener: true, job: true, inner: null });
     // Another host's, and the owner's own, do not count.
     mac.foreign = ["my-own-sandbox", "rm-deadbeef-rnr_x"];

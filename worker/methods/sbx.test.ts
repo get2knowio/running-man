@@ -19,9 +19,10 @@ import { DEFAULT_RUNNER_LIMITS } from "../../shared/resources";
 import { FAKE_LAN, FakeSbxMac, REPORTED_POLICY } from "../testing-sbx";
 import { methodsOf, METHODS, sbxSandbox, dockerContainer } from "./index";
 import { listen, MAX_CONNECTIONS, type Listen, type ProbeListener } from "./probe-listener";
+import { RUNNER_ID_PATTERN } from "../../shared/labels";
 import { createSbxMethod, LAUNCHER, markOf, PROBE_MAX_AGE_MS, sandboxName, type SbxMeasurement, type SbxOptions } from "./sbx";
 import { parseSandboxes, staticCheck, storedCount, toolProblem } from "./sbx-check";
-import { answer, clip, createSbx, createArgs, execArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, isAllowName, makeArgs, parseAllowed, PYTHON_LISTENER, pythonLine, removeRule, startArgs, takeRuleAway, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, type SbxScope } from "./sbx-env";
+import { answer, clip, createSbx, createArgs, execArgs, NAMED_PROBE_ID, namedProbeId, runnerOfRest, runnerRest, SANDBOX_NAME, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, isAllowName, makeArgs, parseAllowed, PYTHON_LISTENER, pythonLine, removeRule, startArgs, takeRuleAway, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, type SbxScope } from "./sbx-env";
 import { assertWorkspace, FolderRefused, makeRoot, makeWorkspace, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, innerProblem, LISTEN_WINDOW_MS, readInner, sharedMounts } from "./sbx-probe";
 
@@ -44,6 +45,8 @@ const IMAGE = "ghcr.io/example/runner:1";
 const HOST = "host_test";
 const MARK = markOf(HOST);
 const RUNNER = "rnr_one";
+/** The part of its sandbox's name after the mark, and its folder's name. */
+const REST = runnerRest(RUNNER);
 const SECRET = "JIT-" + "s3cr3t-configuration-".repeat(40);
 const uid = process.getuid!();
 
@@ -192,7 +195,7 @@ describe("the commands the worker may run", () => {
   });
 
   test("an allow list: only the exact commands the method builds can be run at all; everything else is refused before any process starts", async () => {
-    const ours = `rm-${MARK}-rnr_x`;
+    const ours = sandboxName(MARK, "rnr_x");
     const probeA = `rm-${MARK}-probe-1700000000000-a`;
     const root = "/Users/worker/.config/running-man/engine-sbx";
     const making = `rm-${MARK}-template-1700000000000`;
@@ -226,7 +229,7 @@ describe("the commands the worker may run", () => {
       // The host's loopback: to a test sandbox alone, for the one port its test's listener has open now.
       ["policy", "allow", "network", "--sandbox", probeA, "localhost:40123"],
       ["rm", "--force", ours],
-      makeArgs(shape, ours, `${root}/rnr_x/ws`),
+      makeArgs(shape, ours, `${root}/${runnerRest("rnr_x")}/ws`),
       // With no folder at all: made, then started.
       createArgs(shape, ours),
       startArgs(ours),
@@ -332,15 +335,15 @@ describe("the commands the worker may run", () => {
       run("--kit=x", "--clone=x", "shell"),
       run("--anything-new", "x", "claude", "/Users/owner", "/Users/owner/.ssh:ro"),
       run("--template", "evil/image:latest", "--pull", "always", "shell", "/"),
-      [...makeArgs(shape, ours, `${root}/rnr_x/ws`), "/Users/owner"],
+      [...makeArgs(shape, ours, `${root}/${runnerRest("rnr_x")}/ws`), "/Users/owner"],
       // Another runner's folder, the owner's folder, a template nobody recorded, another agent.
       makeArgs(shape, ours, `${root}/rnr_other/ws`),
       makeArgs(shape, ours, "/Users/owner"),
-      makeArgs({ ...shape, template: "evil/image:latest" }, ours, `${root}/rnr_x/ws`),
-      makeArgs(shape, ours, `${root}/rnr_x/ws`).map((arg) => (arg === "shell" ? "claude" : arg)),
-      makeArgs(shape, ours, `${root}/rnr_x/ws`).map((arg) => (arg === "-d" ? "-it" : arg)),
+      makeArgs({ ...shape, template: "evil/image:latest" }, ours, `${root}/${runnerRest("rnr_x")}/ws`),
+      makeArgs(shape, ours, `${root}/${runnerRest("rnr_x")}/ws`).map((arg) => (arg === "shell" ? "claude" : arg)),
+      makeArgs(shape, ours, `${root}/${runnerRest("rnr_x")}/ws`).map((arg) => (arg === "-d" ? "-it" : arg)),
       // `run` with no folder named would share the current one: it is never run so. Without a folder it is `create`, exactly.
-      makeArgs(shape, ours, `${root}/rnr_x/ws`).slice(0, -1),
+      makeArgs(shape, ours, `${root}/${runnerRest("rnr_x")}/ws`).slice(0, -1),
       [...createArgs(shape, ours), "/Users/owner"],
       [...createArgs(shape, ours), "."],
       createArgs({ ...shape, template: "evil/image:latest" }, ours),
@@ -668,13 +671,15 @@ describe("the test by data", () => {
     expect(holdOf(measurement.facts.measured, "arm64")).toBeNull();
     // Two test sandboxes, made with no folder of the host's in the worker's own private directory, and both gone.
     const runs = mac.sbxCalls.filter((call) => call.args[0] === "create");
-    expect(runs.map((call) => call.args[call.args.indexOf("--name") + 1])).toEqual([expect.stringMatching(new RegExp(`^rm-${MARK}-probe-\\d+-a$`)), expect.stringMatching(new RegExp(`^rm-${MARK}-probe-\\d+-b$`))]);
+    expect(runs.map((call) => call.args[call.args.indexOf("--name") + 1])).toEqual([`rm-${MARK}-${runnerRest(namedProbeId(1_800_000_000_000))}`, expect.stringMatching(new RegExp(`^rm-${MARK}-probe-\\d+-a$`)), expect.stringMatching(new RegExp(`^rm-${MARK}-probe-\\d+-b$`))]);
     for (const call of runs) expect([call.options.cwd, call.args.at(-1)]).toEqual([root, "shell"]);
     // The control's rule was taken away again, with --force, and asked about afterwards — before the sandbox went.
     const order = mac.sbxArgs().map((args) => args.slice(0, 2).join(" "));
-    expect(mac.sbxArgs().find((args) => args[1] === "rm")).toEqual(["policy", "rm", "network", "--sandbox", runs[0]!.args[4]!, "--resource", expect.stringMatching(/^localhost:\d+$/), "--force"]);
+    expect(mac.sbxArgs().find((args) => args[1] === "rm")).toEqual(["policy", "rm", "network", "--sandbox", runs[1]!.args[4]!, "--resource", expect.stringMatching(/^localhost:\d+$/), "--force"]);
     expect(order.indexOf("policy rm")).toBeLessThan(order.indexOf("policy check"));
-    expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("rm --force"));
+    // (The first `rm --force` is the stand-in named as a runner's, gone before the test begins.)
+    expect(order.indexOf("rm --force")).toBeLessThan(order.indexOf("policy allow"));
+    expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("rm --force", order.indexOf("rm --force") + 1));
     expect(measurement.lines.find((line) => line.what === "the controls' rules are gone again")).toMatchObject({ ok: true });
     expect(mac.names()).toEqual([]);
     expect(readdirSync(root)).toEqual([]);
@@ -725,13 +730,14 @@ describe("the test by data", () => {
     const { mac, check, advance } = await setUp();
     await check();
     const made = () => mac.sbxArgs().filter((args) => args[0] === "run").length;
-    expect(made()).toBe(2);
+    // Three at a check: the stand-in named as a runner's, and the two of the test.
+    expect(made()).toBe(3);
     advance(60_000);
     expect((await check()).hold).toBeNull();
-    expect(made()).toBe(2);
+    expect(made()).toBe(3);
     advance(5 * 60_000);
     await check();
-    expect(made()).toBe(4);
+    expect(made()).toBe(6);
   });
 });
 
@@ -777,7 +783,7 @@ describe("a job", () => {
     expect(started!.args).toEqual(["run", "-d", "--name", name]);
     expect([made!.options.cwd, started!.options.cwd]).toEqual([root, root]);
     expect(mac.sandboxes.get(name)!.ws).toBeNull();
-    expect(existsSync(join(root, RUNNER))).toBe(false);
+    expect(existsSync(join(root, REST))).toBe(false);
     // The job's list. GitHub's own: four names, one pattern, one exact storage name (`release-assets` by the
     // owner's decision, by its exact name). Then what a build fetches, by the owner's decision of 2027-01-01:
     // nineteen whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
@@ -984,7 +990,7 @@ describe("a job", () => {
     mac.sbxCalls.length = 0;
     await start(method, measurement);
     const name = sandboxName(MARK, RUNNER);
-    const ws = join(root, RUNNER, "ws");
+    const ws = join(root, REST, "ws");
     const made = mac.sbxCalls.find((call) => call.args[0] === "run")!;
     expect(made.args).toEqual(["run", "-d", "--no-input", "--no-progress", "--name", name, "--cpus", "2", "--memory", "4g", "--page-size", "4k", "--skills=off", "shell", ws]);
     expect(made.options.cwd).toBe(ws);
@@ -1048,7 +1054,7 @@ describe("what is here: list, wait, remove, sweep", () => {
     const again = createSbxMethod({ runner: mac, env: {}, processArch: "arm64", platform: PLATFORMS.darwin, now: () => 1_800_000_900_000, log: () => {}, delayMs: 1, signal: new AbortController().signal, maxRunners: async () => 2, resources: async () => ({ limits: DEFAULT_RUNNER_LIMITS }), home, hostId: HOST, offeringMax: async () => 2 });
     await again.sweep!("start");
     expect(await again.list()).toEqual([{ runnerId: RUNNER, containerId: name, state: "running", exitCode: null, hostLabel: null }]);
-    expect(existsSync(join(root, RUNNER, "ws"))).toBe(true);
+    expect(existsSync(join(root, REST, "ws"))).toBe(true);
     let ended = false;
     const before = asked(mac, "alive");
     const waiting = again.wait(name).then((code) => ((ended = true), code));
@@ -1061,8 +1067,8 @@ describe("what is here: list, wait, remove, sweep", () => {
     await running;
     expect(await again.remove(RUNNER)).toEqual({ removed: true });
     expect(mac.names()).toEqual([]);
-    expect(existsSync(join(root, RUNNER))).toBe(false);
-    expect(mac.sbxArgs().filter((args) => args[0] === "rm" && !args[2]!.includes("-probe-"))).toEqual([["rm", "--force", name]]);
+    expect(existsSync(join(root, REST))).toBe(false);
+    expect(mac.sbxArgs().filter((args) => args[0] === "rm" && !args[2]!.includes("-probe-") && args[2] !== `rm-${MARK}-${runnerRest(namedProbeId(1_800_000_000_000))}`)).toEqual([["rm", "--force", name]]);
   });
 
   test("sweep removes test sandboxes that were cut short and folders whose sandbox is gone; never a runner's sandbox, never anything that is not ours", async () => {
@@ -1075,13 +1081,14 @@ describe("what is here: list, wait, remove, sweep", () => {
     const [oldTemplate, newTemplate] = [`rm-${MARK}-template-1`, `rm-${MARK}-template-${1_800_000_000_000 - 10 * 60_000}`];
     for (const name of [stale, recent, runner, oldTemplate, newTemplate]) mac.sandboxes.set(name, sandbox());
     mac.foreign = ["my-own-sandbox", "rm-deadbeef-rnr_other_host"];
-    await makeWorkspace(root, "rnr_kept", uid);
+    await makeWorkspace(root, runnerRest("rnr_kept"), uid);
     await makeWorkspace(root, "rnr_gone", uid);
     writeFileSync(join(root, "rnr_gone", "ws", "left-by-a-job"), "x");
     await method.sweep!("start");
     expect(mac.sbxArgs().filter((args) => args[0] === "rm")).toEqual([["rm", "--force", stale], ["rm", "--force", oldTemplate]]);
     expect(mac.names().sort()).toEqual([recent, runner, newTemplate].sort());
-    expect(readdirSync(root)).toEqual(["rnr_kept"]);
+    // The runner's folder is named as its sandbox is, after the mark; one named the earlier way (by the id itself) has no sandbox, and goes.
+    expect(readdirSync(root)).toEqual([runnerRest("rnr_kept")]);
     // What is listed for the server to decide on is runners' sandboxes only.
     expect((await method.list())!.map((instance) => instance.runnerId)).toEqual(["rnr_kept"]);
     advance(0);
@@ -1191,7 +1198,7 @@ describe("a question asked inside a sandbox is answered by the script's own line
     expect(ended).toBe(false);
     expect(await method.job(name)).toBe("unknown");
     // Nothing was removed while it could not be told: the job in it is still running.
-    expect(mac.verbs().filter((verb) => verb === "rm" ).length).toBe(2);
+    expect(mac.verbs().filter((verb) => verb === "rm" ).length).toBe(3);
     expect(mac.names()).toEqual([name]);
     mac.execFailure = null;
     mac.endSession(name);
@@ -1620,7 +1627,7 @@ describe("what the operator reported of the real tool (P-SBX-18 to 23), and what
     const { mac, check, advance } = await setUp({}, (m) => ((m.ruleStays = true), (m.rmFails = true)));
     const first = await check();
     expect(first.hold).toMatchObject({ code: "separation_not_measured" });
-    expect(mac.names()).toHaveLength(2);
+    expect(mac.names()).toHaveLength(3);
     advance(6 * 60_000);
     const creates = () => mac.sbxArgs().filter((args) => args[0] === "create").length;
     const before = creates();
@@ -1746,28 +1753,28 @@ describe("what the tool was given, and what it leaves behind", () => {
     const { mac, method, check, root } = await setUp({ folder: "empty" }, (m) => (m.rmFails = true));
     const measurement = await check();
     // The sandboxes are still there, so nothing under them was deleted: a job alive in one could change it under the delete.
-    expect(mac.names()).toHaveLength(2);
+    expect(mac.names()).toHaveLength(3);
     expect(readdirSync(root).sort()).toEqual(mac.names().map((name) => name.slice(`rm-${MARK}-`.length)).sort());
-    expect(measurement.lines.filter((line) => /the next sweep tries again/.test(line.observed))).toHaveLength(2);
+    expect(measurement.lines.filter((line) => /the next sweep tries again/.test(line.observed))).toHaveLength(3);
     // The same when the list cannot be read after the removal.
     const unlisted = await setUp({ folder: "empty" });
     const original = unlisted.mac.run.bind(unlisted.mac);
     let removed = 0;
     unlisted.mac.run = async (argv, options) => {
       if (argv[1] === "rm") removed += 1;
-      if (argv[1] === "ls" && removed >= 2) return { exitCode: 0, stdout: "", stderr: "" };
+      if (argv[1] === "ls" && removed >= 3) return { exitCode: 0, stdout: "", stderr: "" };
       return original(argv, options);
     };
     await unlisted.check();
-    expect(readdirSync(unlisted.root)).toHaveLength(2);
+    expect(readdirSync(unlisted.root)).toHaveLength(3);
 
     mac.rmFails = false;
     await method.sweep!("start");
     mac.sandboxes.set(sandboxName(MARK, RUNNER), { running: true, rules: new Set(), ws: null, cwd: undefined, hasRunner: true, listener: true, job: true, inner: null });
-    await makeWorkspace(root, RUNNER, uid);
+    await makeWorkspace(root, REST, uid);
     mac.rmFails = true;
     expect(await method.remove(RUNNER)).toEqual({ removed: false, detail: "the sandbox could not be removed, so its folder was left as well" });
-    expect(existsSync(join(root, RUNNER, "ws"))).toBe(true);
+    expect(existsSync(join(root, REST, "ws"))).toBe(true);
   });
 
   test("the service's sweep leaves the folder of a test that somebody is making by hand right now; an old one goes", async () => {
@@ -1940,7 +1947,7 @@ describe("what the second review found", () => {
     // It was listed again on the second look, so it was removed by its name — and only then was its folder deleted.
     expect(mac.sbxArgs().filter((args) => args[0] === "rm")).toEqual([["rm", "--force", name]]);
     expect(mac.names()).toEqual([]);
-    expect(existsSync(join(root, RUNNER))).toBe(false);
+    expect(existsSync(join(root, REST))).toBe(false);
     expect(mac.sbxArgs().filter((args) => args[0] === "ls").length).toBeGreaterThanOrEqual(4);
     // A sandbox that will not go is never reported gone, and its folder stays.
     const stuck = await setUp({ folder: "empty" }, (m) => (m.holdSessions = true));
@@ -1949,7 +1956,7 @@ describe("what the second review found", () => {
     stuck.mac.rmFails = true;
     stuck.mac.lsEmpty = 1;
     expect(await stuck.method.remove(RUNNER)).toMatchObject({ removed: false });
-    expect(existsSync(join(stuck.root, RUNNER))).toBe(true);
+    expect(existsSync(join(stuck.root, REST))).toBe(true);
   });
 
   test("a clean Mac as reported (sbx 0.57.0): three rules under `rules` — two filesystem allows and the network deny — is not held, at a check and at a launch", async () => {
@@ -2161,5 +2168,175 @@ describe("what the second review found", () => {
     for (const [address, local] of [["127.0.0.1", true], ["10.1.2.3", true], ["172.16.0.9", true], ["172.32.0.9", false], ["192.168.1.1", true], ["169.254.169.254", true], ["100.64.0.1", true], ["0.0.0.0", true], ["::1", true], ["fd00::1", true], ["fe80::1", true], ["::ffff:10.0.0.1", true], ["140.82.112.3", false], ["2606:50c0:8000::154", false], ["not an address", true]] as const) {
       expect([address, isLocalAddress(address)]).toEqual([address, local]);
     }
+  });
+});
+
+describe("what the third run on a real machine found: a sandbox's name (reported 2027-01-01)", () => {
+  // The three ids the operator reported, and the other places a character the tool may refuse can stand.
+  const REPORTED = ["rnr_w0rLRtOnszhbaJxh", "rnr_NX3uL7jaQ5etmzL-", "rnr_zRkEYL_KT-ro0bpx"];
+  const SHAPES = [...REPORTED, "rnr_-Qm3uL7jaQ5etmzL", "rnr__Qm3uL7ja--etmz_"];
+  const shape = { cpus: 2, memoryMb: 4096, template: null };
+
+  test("the five shapes of id give a name the tool's rule allows, and the id is read back from it", () => {
+    for (const id of SHAPES) {
+      const name = sandboxName(MARK, id);
+      expect([id, SANDBOX_NAME.test(name), /[_A-Z]|--|-$/.test(name), name.length]).toEqual([id, true, false, 44]);
+      expect(name.startsWith(`rm-${MARK}-`)).toBe(true);
+      expect(runnerOfRest(name.slice(`rm-${MARK}-`.length))).toBe(id);
+    }
+    expect(sandboxName(MARK, "rnr_w0rLRtOnszhbaJxh")).toBe(`rm-${MARK}-7730724c52744f6e737a6862614a7868`);
+    // What is not a runner's: a test's, a template's, digits that are not a whole id, capitals.
+    for (const rest of ["probe-1800000000000-a", "template-1800000000000", "7", "777", "2e2e", "4A", ""]) expect([rest, runnerOfRest(rest)]).toEqual([rest, null]);
+  });
+
+  test("every id goes to one name and back: many ids, drawn the same way each time", () => {
+    // A small generator with a fixed seed (mulberry32): the same ids at every run.
+    let seed = 0x2027_0101;
+    const next = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+    const seen = new Map<string, string>();
+    for (let i = 0; i < 5000; i++) {
+      // Every third one as the server makes them: 16 characters. The others of any length an id may have.
+      const length = i % 3 === 0 ? 16 : 1 + Math.floor(next() * 64);
+      const id = `rnr_${Array.from({ length }, () => alphabet[Math.floor(next() * 64)]).join("")}`;
+      const rest = runnerRest(id);
+      expect(rest).toMatch(/^[0-9a-f]+$/);
+      expect(rest.length).toBe(2 * length);
+      expect(runnerOfRest(rest)).toBe(id);
+      expect(seen.get(rest) ?? id).toBe(id);
+      seen.set(rest, id);
+      // Up to 25 characters after `rnr_` the name fits the 63 that are assumed; the server's are 16.
+      expect(SANDBOX_NAME.test(sandboxName(MARK, id))).toBe(length <= 25);
+    }
+  });
+
+  test("a name the tool would refuse is refused in the worker, in words, before any command", async () => {
+    const scope: SbxScope = { mark: MARK, root: null, template: null, loopback: new Map(), loopbackEver: new Map() };
+    const rule = "a sandbox's name is lowercase letters, digits and single hyphens, begins and ends with a letter or digit, and is at most 63 characters";
+    const bad = [`rm-${MARK}-rnr_w0rLRtOnszhbaJxh`, `rm-${MARK}-6f6e65-`, `rm-${MARK}-6F6E65`, `rm-${MARK}-6f--6e`, `rm-${MARK}-probe-1_a`, sandboxName(MARK, `rnr_${"a".repeat(26)}`)];
+    for (const name of bad) {
+      for (const args of [createArgs(shape, name), startArgs(name), ["rm", "--force", name], ["policy", "allow", "network", "--sandbox", name, "github.com"], ["policy", "log", name, "--json"], execArgs(name, "alive"), ["stop", name]]) {
+        expect([args.slice(0, 2).join(" "), name, sbxRefusal(args, scope)]).toEqual([args.slice(0, 2).join(" "), name, rule]);
+      }
+    }
+    // Every name the worker itself makes passes: a runner's, the tests', a template's.
+    for (const name of [sandboxName(MARK, REPORTED[1]!), `rm-${MARK}-probe-1800000000000-a`, `rm-${MARK}-template-1800000000000`, `rm-${MARK}-${runnerRest(namedProbeId(1_800_000_000_000))}`]) {
+      expect([name, SANDBOX_NAME.test(name), sbxRefusal(["rm", "--force", name], scope)]).toEqual([name, true, null]);
+    }
+    const mac = new FakeSbxMac();
+    const log: string[] = [];
+    const sbx = createSbx(mac, { path: mac.sbxPath, mark: MARK, log: (line) => log.push(line) });
+    await expect(sbx.run(createArgs(shape, bad[0]!))).rejects.toThrow(rule);
+    expect(log).toEqual([`Refused to run \`sbx create …\`: ${rule}.`]);
+    expect(mac.sbxCalls).toEqual([]);
+  });
+
+  test("the scripted stand-in refuses what the tool was reported to refuse, in its words; and, as assumed, a hyphen at the end and capitals", async () => {
+    const mac = new FakeSbxMac();
+    const old = `rm-${MARK}-rnr_w0rLRtOnszhbaJxh`;
+    for (const args of [createArgs(shape, old), makeArgs(shape, old, "/tmp/ws")]) {
+      expect(await mac.run([mac.sbxPath, ...args])).toEqual({ exitCode: 1, stdout: "", stderr: `sandbox name cannot contain underscores: ${old}` });
+    }
+    // Not reported: assumed, and said to be in the words the stand-in prints.
+    for (const name of [`rm-${MARK}-4e58-`, `rm-${MARK}-NX3u`, `rm-${MARK}-a--b`, `rm-${MARK}-${"a".repeat(52)}`]) {
+      expect(await mac.run([mac.sbxPath, ...createArgs(shape, name)])).toMatchObject({ exitCode: 1, stderr: `(assumed, not reported) invalid sandbox name: ${name}` });
+    }
+    expect(mac.names()).toEqual([]);
+    // The names reported accepted (a template's stand-in of 34 characters, and one made by hand).
+    for (const name of ["rm-2904e8dc-template-1798815363162", "bench-shapes-1"]) expect((await mac.run([mac.sbxPath, ...createArgs(shape, name)])).exitCode).toBe(0);
+  });
+
+  test("a check names one stand-in exactly as a runner's sandbox is named, from an id with an underscore, capitals and a hyphen at its end", async () => {
+    const { mac, check, method, advance } = await setUp();
+    const id = namedProbeId(1_800_000_000_000);
+    expect(id).toBe("rnr_Check_1800000000000-");
+    expect([RUNNER_ID_PATTERN.test(id), NAMED_PROBE_ID.test(id), /^(?=.*_)(?=.*[A-Z])(?=.*[a-z]).*-$/.test(id.slice(4))]).toEqual([true, true, true]);
+    // No runner of the server's has it: theirs are 16 characters after `rnr_`, this is 20 or more.
+    expect(id.length - 4).toBeGreaterThan(16);
+    const name = sandboxName(MARK, id);
+    expect(name).toHaveLength(52);
+    const measurement = await check();
+    expect(measurement.hold).toBeNull();
+    expect(measurement.lines.find((line) => line.what === "a sandbox named as a runner's is")).toEqual({ what: "a sandbox named as a runner's is", ok: true, observed: "made and removed (52 characters)" });
+    // Made by the very command a runner's is made by, first of all, and gone before the test's two are made.
+    const calls = mac.sbxArgs().filter((args) => ["create", "run", "rm"].includes(args[0]!)).map((args) => [args[0], args[0] === "rm" ? args[2] : args[args.indexOf("--name") + 1]]);
+    expect(calls.slice(0, 4)).toEqual([["create", name], ["run", name], ["rm", name], ["create", `rm-${MARK}-probe-1800000000000-a`]]);
+    expect(mac.sbxArgs().find((args) => args[0] === "create")).toEqual(createArgs(shape, name));
+    expect(mac.sbxArgs().filter((args) => args[0] === "rm" && args[2] === name)).toHaveLength(1);
+    // It is nobody's runner: not listed for the server, not counted against the limit.
+    mac.sandboxes.set(name, { running: true, rules: new Set(), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
+    expect(await method.list()).toEqual([]);
+    // Left by a check that was cut short, it is a test's: young it stays, old it is removed by the sweep.
+    await method.sweep!("start");
+    expect(mac.names()).toEqual([name]);
+    advance(6 * 60_000);
+    await method.sweep!("start");
+    expect(mac.names()).toEqual([]);
+  });
+
+  test("a tool that refuses the name holds the check at that stand-in, with the tool's own words: no job has to find it", async () => {
+    const refusal = "sandbox name cannot contain underscores: (the name)";
+    const { mac, check } = await setUp({}, (m) => (m.createFails = refusal));
+    const measurement = await check();
+    expect(measurement.hold).toMatchObject({ code: "separation_not_measured", note: "sandbox_not_made" });
+    const line = measurement.lines.find((found) => found.what === "a sandbox named as a runner's is")!;
+    expect(line.ok).toBe(false);
+    expect(line.observed).toContain(`\`sbx create --no-input --no-progress --name ${sandboxName(MARK, namedProbeId(1_800_000_000_000))} `);
+    expect(line.observed).toContain(`and on standard error: ${refusal}`);
+    // Nothing of the test itself was made.
+    expect(mac.sbxArgs().filter((args) => args[0] === "create")).toHaveLength(1);
+  });
+
+  test("a launch reaches the tool with a name it takes, for each of the reported ids; after a restart the sandbox is found by it", async () => {
+    for (const id of SHAPES) {
+      const { mac, method, check, context } = await setUp({}, (m) => (m.holdSessions = true));
+      const measurement = await check();
+      mac.sbxCalls.length = 0;
+      const running = start(method, measurement, id);
+      const name = sandboxName(MARK, id);
+      await until(() => mac.sessions.has(name));
+      expect(mac.sbxArgs().find((args) => args[0] === "create")).toEqual(createArgs(shape, name));
+      // Every command of the launch named the sandbox the same way.
+      for (const args of mac.sbxArgs()) expect(args.filter((arg) => arg.startsWith(`rm-${MARK}-`))).toEqual(args[0] === "ls" ? [] : [name]);
+      // A new process: nothing remembered. The id comes from the name the tool lists.
+      const again = createSbxMethod({ ...context, log: () => {} }, { lanAddress: () => FAKE_LAN });
+      expect(await again.list()).toEqual([{ runnerId: id, containerId: name, state: "running", exitCode: null, hostLabel: null }]);
+      expect(await again.list(id)).toHaveLength(1);
+      expect(await again.list("rnr_another")).toEqual([]);
+      mac.endSession(name);
+      expect((await running).unready).toBeNull();
+      expect(await again.remove(id)).toEqual({ removed: true });
+      expect(mac.names()).toEqual([]);
+    }
+  });
+
+  test("a sandbox refused for its name: the tool's own message is in this machine's log with the command, the server gets fixed words, and three of them hold the kind in words", async () => {
+    const { mac, method, check, log } = await setUp();
+    const measurement = await check();
+    log.length = 0;
+    // What the tool was reported to say to the first job's sandbox (the name there was the earlier scheme's).
+    const refusal = "sandbox name cannot contain underscores: rm-2904e8dc-rnr_w0rLRtOnszhbaJxh";
+    mac.createFails = refusal;
+    for (const id of REPORTED) {
+      expect((await start(method, measurement, id)).unready).toBe("the sandbox could not be made");
+      const said = log.at(-1)!;
+      expect(said).toContain(`rm-${id}: the sandbox could not be made (the sandbox could not be made: \`sbx create --no-input --no-progress --name ${sandboxName(MARK, id)} `);
+      expect(said).toContain(`exited 1; it printed: (nothing); and on standard error: ${refusal}`);
+    }
+    const [offered] = (await method.offerings({} as never))!;
+    expect(offered!.evidence).toMatchObject({ hold: "launches_failing", hold_detail: "launches_failing" });
+    expect(log.at(-1)).toBe(
+      "Engine runners (sbx-sandbox) are held (launches_failing): Three launches of an engine runner in a row failed on the host. On the host: `running-man-worker service logs` says what the last one met. Once it is put right, `running-man-worker check`. Observed: Several launches in a row failed on this host. 3 launches in a row failed",
+    );
+    // An id too long for a name is refused before any command, in fixed words.
+    mac.createFails = null;
+    mac.sbxCalls.length = 0;
+    expect((await start(method, measurement, `rnr_${"a".repeat(26)}`)).unready).toBe("the runner's id gives no name a sandbox may have");
+    expect(mac.sbxArgs().filter((args) => args[0] !== "ls")).toEqual([]);
   });
 });

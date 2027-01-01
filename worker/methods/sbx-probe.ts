@@ -18,7 +18,7 @@ import { createHash, randomBytes } from "crypto";
 import { HOLD_NOTES, judgeProbe, type Arrivals, type HoldNote, type Measured } from "../../shared/separation";
 import { DOWNLOAD_ONLY, type SbxConfig } from "../engine-config";
 import { held, parseSandboxes, type CheckLine, type Held } from "./sbx-check";
-import { answer, createArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, makeArgs, PLEASE_SEND, said, SBX_TIMEOUT_MS, SOCKETS_MAX, startArgs, takeRuleAway, tokens, toSend, type Sbx } from "./sbx-env";
+import { answer, createArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, makeArgs, namedProbeId, PLEASE_SEND, runnerRest, said, SBX_TIMEOUT_MS, SOCKETS_MAX, startArgs, takeRuleAway, tokens, toSend, type Sbx } from "./sbx-env";
 import type { CommandResult } from "../exec";
 import { makeWorkspace, removeWorkspace } from "./sbx-folder";
 import { sendTo, type Listen, type ProbeListener } from "./probe-listener";
@@ -153,6 +153,13 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
   const holdWith = (found: Held) => void (hold ??= found);
   const names = { a: `rm-${sbx.mark}-probe-${deps.stamp}-a`, b: `rm-${sbx.mark}-probe-${deps.stamp}-b` };
   const ids = { a: `probe-${deps.stamp}-a`, b: `probe-${deps.stamp}-b` };
+  // A third, named exactly as a runner's sandbox is named, from an id with an underscore, capitals and a hyphen
+  // at its end: made the way a runner's is and removed at once. A name the tool refuses is found here, at a
+  // check, and not by a job (reported 2027-01-01: the first job's sandbox was refused for its name).
+  const named = { id: runnerRest(namedProbeId(deps.stamp)), name: `rm-${sbx.mark}-${runnerRest(namedProbeId(deps.stamp))}` };
+  let namedMade = false;
+  /** Whether it may still be there: not once the tool was seen to remove it. */
+  let namedThere = false;
   const listeners: ProbeListener[] = [];
   let forbid = () => {};
   let forbidB = () => {};
@@ -170,6 +177,16 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
   };
 
   const body = async (): Promise<void> => {
+    namedMade = namedThere = true;
+    const asRunner = await makeSandbox(deps, named.name, named.id);
+    if ("failed" in asRunner) {
+      lines.push({ what: "a sandbox named as a runner's is", ok: false, observed: asRunner.failed });
+      holdWith(held("separation_not_measured", "sandbox_not_made", asRunner.failed));
+      return;
+    }
+    const removed = await sbx.run(["rm", "--force", named.name]).catch(() => null);
+    namedThere = removed?.exitCode !== 0;
+    lines.push({ what: "a sandbox named as a runner's is", ok: true, observed: `made and removed (${named.name.length} characters)` });
     for (const side of ["a", "b"] as const) {
       const made = await makeSandbox(deps, names[side], ids[side]);
       if ("failed" in made) {
@@ -440,6 +457,8 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
     forbidB();
     for (const listener of listeners) listener.close();
     for (const side of ["a", "b"] as const) await sbx.run(["rm", "--force", names[side]]).catch(() => null);
+    // The one named as a runner's: removed again where it may still be there, and its folder with the others'.
+    if (namedThere) await sbx.run(["rm", "--force", named.name]).catch(() => null);
     // A folder goes only once its sandbox is seen to be gone — on two listings, a pause apart, where there is a
     // folder to delete: one that may still live can change it under the delete.
     const listing = async () => {
@@ -452,6 +471,10 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
       await deps.pause?.();
       const second = await listing();
       left = second === null ? null : [...first, ...second];
+    }
+    if (namedMade) {
+      if (left !== null && !left.some((sandbox) => sandbox.name === named.name)) await removeWorkspace(deps.root, named.id);
+      else lines.push({ what: "the sandbox named as a runner's removed", ok: false, observed: "it could not be seen to be gone; the next sweep tries again" });
     }
     for (const side of ["a", "b"] as const) {
       const seenGone = left !== null && !left.some((sandbox) => sandbox.name === names[side]);

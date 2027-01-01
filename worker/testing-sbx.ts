@@ -354,6 +354,13 @@ export class FakeSbxMac extends FakeMac {
       case "create":
       case "run": {
         const name = args[args.indexOf("--name") + 1]!;
+        // REPORTED 2027-01-01 (sbx 0.57.0; not seen by this project): a name with an underscore is refused, in
+        // these words. The status was not reported; 1 here.
+        if (name.includes("_")) return this.fail(`sandbox name cannot contain underscores: ${name}`);
+        // NOT reported — our assumption of the rest of the tool's rule, and these words are ours: lowercase
+        // letters, digits and single hyphens, beginning and ending with a letter or digit, at most 63 characters
+        // (the 63 is read in the tool's reference; capitals and a hyphen at the end refused is assumed).
+        if (!/^(?=.{1,63}$)[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return this.fail(`(assumed, not reported) invalid sandbox name: ${name}`);
         // `run -d --name <name>`: starts what `create` made.
         if (verb === "run" && args.length === 4) {
           const made = this.sandboxes.get(name);
