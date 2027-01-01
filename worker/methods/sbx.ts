@@ -48,7 +48,7 @@ import {
 import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered } from "../method";
 import { listen as realListen, type Listen } from "./probe-listener";
 import { held, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
-import { answer, createSbx, said, SCRIPTS, tokens, type Sbx } from "./sbx-env";
+import { answer, createSbx, NAMED_PROBE_ID, namedProbeId, runnerOfRest, runnerRest, said, SANDBOX_NAME, SCRIPTS, tokens, type Sbx } from "./sbx-env";
 import { listWorkspaces, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, elfOf, makeSandbox, probe } from "./sbx-probe";
 import { validateBefore, validateOutgoing, type ValidateDeps } from "./sbx-validate";
@@ -82,11 +82,23 @@ const PROBE_STALE_MS = 5 * 60_000;
 const TEMPLATE_STALE_MS = 30 * 60_000;
 /** A sandbox of this host's that is not a runner's: a test's, or the one a template is made in. */
 const OWN_REST = /^(probe-(\d{1,16})-[ab]|template-(\d{1,16}))$/;
+/** When such a sandbox was begun and how long it may take; null for a runner's. The stand-in a check names as a runner's is a test's. */
+const ownOf = (rest: string): { stamp: number; staleMs: number } | null => {
+  const own = OWN_REST.exec(rest);
+  if (own) return { stamp: Number(own[2] ?? own[3]), staleMs: own[2] !== undefined ? PROBE_STALE_MS : TEMPLATE_STALE_MS };
+  const named = NAMED_PROBE_ID.exec(runnerOfRest(rest) ?? "");
+  return named ? { stamp: Number(named[1]), staleMs: PROBE_STALE_MS } : null;
+};
 const FAILURES_HOLD = 3;
 
 /** The mark on everything this pairing makes: eight characters from the host's id, plain enough for any name. */
 export const markOf = (hostId: string): string => createHash("sha256").update(hostId).digest("hex").slice(0, 8);
-export const sandboxName = (mark: string, runnerId: string): string => `rm-${mark}-${runnerId}`;
+/**
+ * A runner's sandbox: the host's mark, then the runner's id in hexadecimal (`runnerRest`), because the tool
+ * refuses a name with an underscore (reported 2027-01-01) and an id may hold one anywhere. 44 characters for an
+ * id of the server's (16 after `rnr_`). The id is read back from the name with `runnerOfRest`.
+ */
+export const sandboxName = (mark: string, runnerId: string): string => `rm-${mark}-${runnerRest(runnerId)}`;
 
 /** This machine's first IPv4 address that is not loopback: where a neighbour on the network would reach it. */
 export function lanAddress(): string | null {
@@ -310,9 +322,8 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
 
   /** A test's or a template's sandbox or folder that is young may be one a command run by hand is making right now, in another process. */
   const young = (rest: string): boolean => {
-    const own = OWN_REST.exec(rest);
-    if (!own) return false;
-    return Math.abs(context.now() - Number(own[2] ?? own[3])) < (own[2] !== undefined ? PROBE_STALE_MS : TEMPLATE_STALE_MS);
+    const own = ownOf(rest);
+    return own !== null && Math.abs(context.now() - own.stamp) < own.staleMs;
   };
 
   const sleep = () =>
@@ -405,7 +416,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         // A test sandbox of an earlier check that is still there may still be allowed a port of this host
         // (the control's rule goes with its sandbox). It is removed first, and seen to be gone, or nothing
         // is measured and the offering is held until it is.
-        const stale = (list: Awaited<ReturnType<typeof ours>>) => list?.filter((sandbox) => OWN_REST.test(sandbox.rest) && !making.has(sandbox.rest) && !young(sandbox.rest)) ?? null;
+        const stale = (list: Awaited<ReturnType<typeof ours>>) => list?.filter((sandbox) => ownOf(sandbox.rest) !== null && !making.has(sandbox.rest) && !young(sandbox.rest)) ?? null;
         const before = stale(await ours(set));
         for (const sandbox of before ?? []) await tool(set).run(["rm", "--force", sandbox.name]).catch(() => null);
         const still = before === null ? null : before.length === 0 ? [] : stale(await ours(set));
@@ -417,7 +428,8 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
           const leftFacts = await facts(imageRef, set, now.measured, errors);
           return { offering: key, facts: leftFacts, verdict: evaluateEngineKind("arm64", leftFacts), lines, hold: now.hold };
         }
-        making.add(`probe-${stamp}-a`).add(`probe-${stamp}-b`);
+        const named = runnerRest(namedProbeId(stamp));
+        making.add(`probe-${stamp}-a`).add(`probe-${stamp}-b`).add(named);
         try {
           const result = await probe({
             sbx: tool(set),
@@ -445,6 +457,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         } finally {
           making.delete(`probe-${stamp}-a`);
           making.delete(`probe-${stamp}-b`);
+          making.delete(named);
         }
       }
       const { measured, hold } = await measuredNow(set, fixed, found);
@@ -465,7 +478,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const here = await ours(set);
       if (here === null) return;
       for (const sandbox of here) {
-        if (!OWN_REST.test(sandbox.rest) || making.has(sandbox.rest) || young(sandbox.rest)) continue;
+        if (ownOf(sandbox.rest) === null || making.has(sandbox.rest) || young(sandbox.rest)) continue;
         context.log(`Removing a sandbox of this host's that was cut short: ${sandbox.name}.`);
         await tool(set).run(["rm", "--force", sandbox.name]);
       }
@@ -516,7 +529,9 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       if ((measurement as SbxMeasurement).hold !== null) return `held: ${(measurement as SbxMeasurement).hold!.code}`;
       const sbx = tool(set);
       const name = sandboxName(mark, runner.id);
-      making.add(runner.id);
+      // Its folder, and everything else kept by name, goes by the part of the name after the mark.
+      const own = runnerRest(runner.id);
+      making.add(own);
       const fail = (why: string, seen?: string) => {
         failures += 1;
         if (failures >= FAILURES_HOLD) holdBegan();
@@ -547,7 +562,8 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const ended = AbortSignal.any([stopped, context.signal]);
       const deps: ValidateDeps = { sbx, config: set, listen: options.listen ?? realListen, lanAddress: options.lanAddress ?? lanAddress, hostEngineId, stopped: ended };
       try {
-        const made = await makeSandbox({ sbx, config: set, root, uid: options.uid }, name, runner.id);
+        if (!SANDBOX_NAME.test(name)) return fail("the runner's id gives no name a sandbox may have");
+        const made = await makeSandbox({ sbx, config: set, root, uid: options.uid }, name, own);
         if ("failed" in made) return fail("the sandbox could not be made", made.failed);
         // THIS sandbox, where the job will run, before anything is allowed to it or fetched into it: not taken
         // from a stand-in of some check, and not from how the sandbox was asked for.
@@ -583,7 +599,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         validated.ok += 1;
         return null;
       } finally {
-        making.delete(runner.id);
+        making.delete(own);
       }
     },
 
@@ -622,9 +638,11 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const here = await ours(set);
       if (here === null) return null;
       return here
-        .filter((sandbox) => RUNNER_ID_PATTERN.test(sandbox.rest) && (runnerId === undefined || sandbox.rest === runnerId))
+        // The id is read back from the name. The stand-in a check names as a runner's is no runner.
+        .map((sandbox) => ({ ...sandbox, id: runnerOfRest(sandbox.rest) }))
+        .filter((sandbox): sandbox is typeof sandbox & { id: string } => sandbox.id !== null && !NAMED_PROBE_ID.test(sandbox.id) && (runnerId === undefined || sandbox.id === runnerId))
         // A state the tool named in a word this release does not know counts as running: it holds its place.
-        .map((sandbox): Instance => ({ runnerId: sandbox.rest, containerId: sandbox.name, state: sandbox.running === false ? "exited" : "running", exitCode: null, hostLabel: null }));
+        .map((sandbox): Instance => ({ runnerId: sandbox.id, containerId: sandbox.name, state: sandbox.running === false ? "exited" : "running", exitCode: null, hostLabel: null }));
     },
 
     async remove(runnerId) {
@@ -643,7 +661,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         if (here.some((sandbox) => sandbox.name === name)) {
           absent = 0;
           last = await tool(set).run(["rm", "--force", name]);
-        } else if (++absent >= 2) return removeWorkspace(root, runnerId);
+        } else if (++absent >= 2) return removeWorkspace(root, runnerRest(runnerId));
         await sleep();
       }
       context.log(`${name} could not be removed${last ? `: ${said(last)}` : ""}`);
@@ -653,7 +671,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
 
     async removeInstance(instanceId) {
       const set = await config();
-      if (set === null || "problem" in set || !instanceId.startsWith(prefix) || !RUNNER_ID_PATTERN.test(instanceId.slice(prefix.length))) return;
+      if (set === null || "problem" in set || !instanceId.startsWith(prefix) || runnerOfRest(instanceId.slice(prefix.length)) === null) return;
       await tool(set).run(["rm", "--force", instanceId]);
     },
 

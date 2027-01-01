@@ -533,7 +533,8 @@ it. Whether the job passed is what GitHub says, shown as the job's result.
 
 ## Each job's sandbox
 
-- One sandbox per runner, named `rm-<mark of this host>-<runner id>`, removed when its runner has
+- One sandbox per runner, named `rm-<mark of this host>-<the runner's id in hexadecimal>` (the
+  tool takes no underscore in a name, and an id has one), removed when its runner has
   ended. The worker asks the tool for its list of sandboxes (`sbx ls --json`), which includes
   yours, and reads from it the names and states only; it runs no other command on a sandbox
   without its own mark, so yours are never stopped, removed, entered or given a rule by it. The

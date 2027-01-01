@@ -4,6 +4,8 @@
 
 Everything under "As reported" is the operator's, in substance, with no name of a machine, account, repository or person. Each finding says whether the operator **saw** it or **inferred** it. What this project concluded by reading its own code and its earlier records is kept apart, under "Read from the code and the earlier records". The first run of the same day is in [live-run-2027-01-01.md](./live-run-2027-01-01.md) and is left as it was written.
 
+**What came after**: the operator ran the corrected worker the same day; that report is in [live-run-2027-01-01-third.md](./live-run-2027-01-01-third.md). This file is left as it was written.
+
 ## What was run
 
 | Item | Value (as reported) |

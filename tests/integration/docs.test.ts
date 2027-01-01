@@ -8,8 +8,8 @@ import { join } from "path";
 import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
 import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
-import { FULL_READ_EVERY_MS, RECHECK_AFTER_MS, STATIC_EVERY_MS } from "../../worker/methods/sbx";
-import { INNER_ADDRESS_SOURCES, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
+import { FULL_READ_EVERY_MS, RECHECK_AFTER_MS, sandboxName, STATIC_EVERY_MS } from "../../worker/methods/sbx";
+import { INNER_ADDRESS_SOURCES, namedProbeId, runnerRest, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
 import { VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "../../worker/methods/sbx-probe";
 import { HOLD_NOTES } from "../../shared/separation";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
@@ -146,7 +146,7 @@ describe("a minimum of runners for one repository of a runner group", () => {
 const SBX_ROW_PENDING = "| **LIVE VALIDATION PENDING** |";
 const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-01; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
 /** The rows the two reports of 2027-01-01 answered in whole or in part: these, and no others. */
-const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47"];
+const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19"];
 function sbxRowStatus(row: string): "pending" | "reported" | "other" {
   const line = row.trimEnd();
   if (/PASSED|VERIFIED BY US|\bACCEPTED\b/.test(line.slice(line.lastIndexOf("| **")))) return "other";
@@ -859,6 +859,31 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     // What was never run is said so, where the operator will read it.
     expect(live).toContain("**Only the `python3` listener was run at all — on a Linux machine of this project's, outside any sandbox; `socat` and `nc` were never run.**");
     expect(guide).toContain("it is never counted as \"not reached\"");
+  });
+
+  test("the third run is recorded as reported: what passed without its shapes, and the name the tool refused", () => {
+    const third = read("specs/013-engine-runners/evidence/live-run-2027-01-01-third.md");
+    expect(third).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);
+    expect(third).toContain("This project observed none of it.");
+    expect(third).toContain("**none of that was run against a real `sbx` either.**");
+    expect(third).not.toMatch(/\b[Ww]e (saw|observed|measured|verified)\b|\bPASSED\b|\bVERIFIED BY US\b/);
+    for (const heading of ["## As reported", "### Reported as not shown", "## Read from the code and the earlier records (this project's own reading; nothing here was observed on a Mac)", "## What the next run will be the first to reach"]) {
+      expect([heading, third.includes(heading)]).toEqual([heading, true]);
+    }
+    expect(third).toContain("sandbox name cannot contain underscores: ");
+    expect(third).toContain("**The shapes were not received.**");
+    expect(read("specs/013-engine-runners/evidence/README.md")).toContain("[live-run-2027-01-01-third.md](./live-run-2027-01-01-third.md) | **REPORTED by the operator, 2027-01-01; not verified by us**");
+    expect(read("specs/013-engine-runners/evidence/live-run-2027-01-01-second.md")).toContain("[live-run-2027-01-01-third.md](./live-run-2027-01-01-third.md)");
+    // The name the documents give is the name the worker makes, and the rows that a report answered say that their shapes are missing.
+    const name = sandboxName("<mark>", "rnr_w0rLRtOnszhbaJxh");
+    expect(name).toHaveLength("rm-<mark>-".length + 32);
+    expect(third).toContain(`\`${name}\``);
+    const rows = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n");
+    for (const id of ["S-23", "S-24", "S-30", "S-35"]) expect([id, rows.find((line) => line.startsWith(`| ${id} |`))!.includes("REPORTED as passing; shapes not yet received")]).toEqual([id, true]);
+    const row = rows.find((line) => line.startsWith("| S-40 |"))!;
+    expect(row).toContain(`rm-00000000-${runnerRest(namedProbeId(1798815363162))}`);
+    expect(row).toMatch(/\*\*LIVE VALIDATION PENDING\*\* \|$/);
+    for (const text of [read("specs/013-engine-runners/contracts/sbx-method.md"), read("docs/engine-runners.md")]) expect(text).toContain("hexadecimal");
   });
 
   test("the second run is recorded as reported, and the documents have the removal in the form the tool was reported to take", () => {

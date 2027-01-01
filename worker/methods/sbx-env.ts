@@ -306,13 +306,45 @@ export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent
 /** What a template's name may be: checked where the configuration is read AND where a command is built from it. */
 export const TEMPLATE_NAME = /^[a-z0-9][a-z0-9._/-]{0,100}(:[A-Za-z0-9._-]{1,100})?$/;
 
+/**
+ * What a sandbox's name may be. REPORTED 2027-01-01 (sbx 0.57.0; not seen by this project): the tool refuses a
+ * name with an underscore (`sandbox name cannot contain underscores: <name>`). Read in the tool's reference
+ * (research.md R1): "2–63 ASCII letters, numbers, hyphens or periods". The rest of its rule was not reported,
+ * so a stricter one is ASSUMED and kept to: lowercase letters, digits and single hyphens, beginning and ending
+ * with a letter or digit, at most 63 characters (one label of a host name; every name here is longer than 2).
+ * Checked on every name of this host's that a command carries, before the command is run.
+ */
+export const SANDBOX_NAME = /^(?=.{1,63}$)[a-z0-9]+(-[a-z0-9]+)*$/;
+const RUNNER_ID_PREFIX = "rnr_";
+const NAME_RULE = "a sandbox's name is lowercase letters, digits and single hyphens, begins and ends with a letter or digit, and is at most 63 characters";
+/**
+ * The part of a runner's sandbox name after the host's mark: the bytes of the id after its fixed `rnr_`, each
+ * as two lowercase hexadecimal digits. An id may hold `_`, `-` and capitals anywhere, none of which a name
+ * may (see `SANDBOX_NAME`); two digits per byte can be read back exactly, and never hold a hyphen, so it is
+ * never taken for a test's (`probe-…`) or a template's (`template-…`).
+ */
+export const runnerRest = (runnerId: string): string => Buffer.from(runnerId.slice(RUNNER_ID_PREFIX.length), "latin1").toString("hex");
+/** The runner's id that a name's part after the mark stands for; null when it is not one `runnerRest` makes. */
+export const runnerOfRest = (rest: string): string | null => {
+  if (!/^([0-9a-f]{2}){1,64}$/.test(rest)) return null;
+  const id = RUNNER_ID_PREFIX + Buffer.from(rest, "hex").toString("latin1");
+  return RUNNER_ID_PATTERN.test(id) ? id : null;
+};
+/**
+ * The runner id a check names one stand-in after, so that every check proves on the real tool that a runner's
+ * sandbox can be named: an underscore, capitals and a hyphen at the end, all before encoding. No runner has it:
+ * the server's ids are 16 characters after `rnr_`, and this is 20 or more.
+ */
+export const namedProbeId = (stamp: number): string => `rnr_Check_${String(stamp).padStart(13, "0")}-`;
+export const NAMED_PROBE_ID = /^rnr_Check_(\d{13,16})-$/;
+
 const MARK = /^[0-9a-f]{8}$/;
 const PROBE_REST = /^probe-\d{1,16}-[ab]$/;
 /** The sandbox a template is being made in: `engine sbx template`, run by the owner. */
 const TEMPLATE_REST = /^template-\d{1,16}$/;
 
 export interface SbxScope {
-  /** This host's mark: the only sandboxes a command may name are `rm-<mark>-<runner id>` and its test sandboxes. */
+  /** This host's mark: the only sandboxes a command may name are `rm-<mark>-<runner id in hexadecimal>` and its test sandboxes. */
   mark: string;
   /** `<state>/engine-sbx`: the only place a sandbox's folder may be. */
   root: string | null;
@@ -334,8 +366,10 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
   const rest = (name: string | undefined): string | null => {
     if (name === undefined || !name.startsWith(prefix)) return null;
     const tail = name.slice(prefix.length);
-    return RUNNER_ID_PATTERN.test(tail) || PROBE_REST.test(tail) || TEMPLATE_REST.test(tail) ? tail : null;
+    return runnerOfRest(tail) !== null || PROBE_REST.test(tail) || TEMPLATE_REST.test(tail) ? tail : null;
   };
+  // A name of this host's that the tool would refuse is refused here, in words, before any command.
+  if (args.some((arg) => arg.startsWith(prefix) && !SANDBOX_NAME.test(arg))) return NAME_RULE;
   /** What a rule of one sandbox may be asked about or taken away for: a plain name, or a port of the test's own listener. */
   const ruleTarget = (name: string, target: string): boolean => {
     const port = /^localhost:([1-9]\d{0,4})$/.exec(target)?.[1];
@@ -380,7 +414,7 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
         // The host's loopback: one port, a listener of the test that is open now, for the sandbox it was opened for —
         // a check's stand-in, or a job's own sandbox while it is tested, before it holds a runner. Never a
         // template's. Only `permitLoopback` opens this, and only for as long as that listener is.
-        if (port !== undefined) return (PROBE_REST.test(tail) || RUNNER_ID_PATTERN.test(tail)) && scope.loopback.get(name)?.has(Number(port)) ? null : "the host's loopback is allowed only to a sandbox under test, for the port of its test's own listener";
+        if (port !== undefined) return (PROBE_REST.test(tail) || runnerOfRest(tail) !== null) && scope.loopback.get(name)?.has(Number(port)) ? null : "the host's loopback is allowed only to a sandbox under test, for the port of its test's own listener";
         return isAllowName(target) || RELEASE_PATTERNS.includes(target) ? null : "not a name for the allow list";
       }
       return "only rules scoped to one sandbox of this host; never the preset, a reset, or a rule for all";
