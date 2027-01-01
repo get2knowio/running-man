@@ -89,6 +89,15 @@ export class FakeSbxMac extends FakeMac {
   diagnose: unknown = null;
   policyRaw: unknown = null;
   templateList: unknown = null;
+  /**
+   * When the tool makes the image it keeps of a sandbox (`sandbox-kit-assembled:<tag>`). "save": at a save, as
+   * the second round was read. "create": when a sandbox is made from the stock image, and it stays when that
+   * sandbox goes — REPORTED 2027-01-01 from a run that failed before it ever saved, and was left with one.
+   * Which step really makes it was not seen.
+   */
+  kitAt: "save" | "create" = "save";
+  /** `template rm` of such an image says it worked and removes nothing. */
+  kitStays = false;
   /** A tool that makes no second image at a save. */
   noKit = false;
   /** The next listings of the sandboxes answer `[]` although sandboxes are there: a daemon that is coming back. */
@@ -104,6 +113,23 @@ export class FakeSbxMac extends FakeMac {
   noPgrep = false;
   /** What the next questions "is the runner's program running" print, whatever is running: a runner replacing its own program. */
   aliveNext: number[] = [];
+  /** What `policy check` exits with when the answer is "not allowed" (reported: 1) and when it is "allowed" (not said: 0). */
+  checkExitDenied = 1;
+  checkExitAllowed = 0;
+  /** A tool that exits as for "not allowed" and prints `"allowed": true`: it contradicts itself. */
+  checkContradicts = false;
+  /**
+   * What the image holds of the programs the listener inside a test sandbox is looked for with. As REPORTED
+   * (2027-01-01): of `python3 nc socat` only `python3` and `socat`; no `hostname`. `ip` was not reported.
+   */
+  programs = new Set<string>(["python3", "socat"]);
+  /** Programs that are there and do not work: a listener that cannot bind, an address that cannot be read. */
+  listenerBroken = new Set<string>();
+  addressBroken = new Set<string>();
+  /** Whether `/etc/hosts` inside names the sandbox's own address. Not reported. */
+  hostsNamesItself = false;
+  /** What a source of the address prints, where a test wants something that is not one. */
+  innerAddress = PEER_ADDRESS;
   /** A rule is kept although it was removed with `--force`. */
   ruleStays = false;
   /** `/etc/resolv.conf` is shared read-write. */
@@ -251,13 +277,13 @@ export class FakeSbxMac extends FakeMac {
           this.templates = [...this.templates.filter((template) => template.name !== as), { name: as, id: `sha256:t${++this.imageCount}` }];
           // The second image: a tag of sixteen hex characters, of the tool's own choosing (reported).
           const count = ++this.imageCount;
-          if (!this.noKit) this.kits.push({ name: `sandbox-kit-assembled:${count.toString(16).padStart(16, "0")}`, id: `sha256:k${count}` });
+          if (!this.noKit && this.kitAt === "save") this.kits.push({ name: `sandbox-kit-assembled:${count.toString(16).padStart(16, "0")}`, id: `sha256:k${count}` });
           this.saved.set(args[3]!, from.hasRunner);
           return this.ok();
         }
         if (second === "rm") {
           this.templates = this.templates.filter((template) => template.name !== args[2]);
-          this.kits = this.kits.filter((kit) => kit.name !== args[2]);
+          if (!this.kitStays) this.kits = this.kits.filter((kit) => kit.name !== args[2]);
           return this.ok();
         }
         return this.fail("unknown template command");
@@ -279,8 +305,10 @@ export class FakeSbxMac extends FakeMac {
         if (second === "check") {
           if (blank("policy check")) return this.ok("");
           const allowed = this.sandboxes.get(args[4]!)?.rules.has(args[5]!) ?? false;
-          // Exit 0 either way (reported): the answer is the field.
-          return this.ok(JSON.stringify(allowed ? { allowed: true, rule: args[5] } : { allowed: false, deny_kind: "default", reason: "no rule allows it" }));
+          // Reported from a Mac, 2027-01-01: "not allowed" is printed AND exits 1. (The earlier "exits 0 either
+          // way" was a mistake of the script that read it.) The status beside "allowed" was not said: 0 here.
+          const stdout = JSON.stringify(allowed || this.checkContradicts ? { allowed: true, rule: args[5] } : { allowed: false, deny_kind: "default", reason: "no rule allows it" });
+          return { exitCode: allowed ? this.checkExitAllowed : this.checkExitDenied, stdout, stderr: "" };
         }
         if (second === "rm") {
           // Without `--force`, and with no terminal, the tool keeps the rule (reported).
@@ -316,6 +344,10 @@ export class FakeSbxMac extends FakeMac {
         const last = args.at(-1)!;
         // `create` with no path shares no folder (reported); `run` with a path shares that folder.
         this.sandboxes.set(name, { running: verb === "run", rules: new Set(), ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: template !== null && (this.saved.get(template) ?? true), listener: false, job: false, inner: null });
+        if (this.kitAt === "create" && template === null && !this.noKit) {
+          const count = ++this.imageCount;
+          this.kits.push({ name: `sandbox-kit-assembled:${count.toString(16).padStart(16, "0")}`, id: `sha256:k${count}` });
+        }
         return this.ok(`${name}\n`);
       }
       case "rm": {
@@ -402,9 +434,13 @@ export class FakeSbxMac extends FakeMac {
       }
       case "stdinEcho":
         return this.ok(`sha=${createHash("sha256").update(this.stdinBroken ? line.slice(0, 1024) : line).digest("hex")}\nend=stdin\n`);
-      case "innerListen":
-        sandbox.inner = "";
-        return this.ok(`addr=${PEER_ADDRESS}\nend=listen\n`);
+      case "innerListen": {
+        // As the script does: the first program that is there and works, for the listener and for the address.
+        const listener = (["python3", "socat", "nc"] as const).find((program) => this.programs.has(program) && !this.listenerBroken.has(program)) ?? "none";
+        const from = (["python3", "ip", "hosts", "hostname"] as const).find((source) => (source === "hosts" ? this.hostsNamesItself : this.programs.has(source)) && !this.addressBroken.has(source)) ?? "none";
+        if (listener !== "none") sandbox.inner = "";
+        return this.ok(`listener=${listener}\naddr=${from === "none" ? "" : this.innerAddress}\naddr_from=${from}\nend=listen\n`);
+      }
       case "innerHeard":
         return this.ok(`${sandbox.inner ?? ""}\nend=heard\n`);
       case "status": {

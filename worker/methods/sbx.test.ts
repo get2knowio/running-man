@@ -20,9 +20,9 @@ import { methodsOf, METHODS, sbxSandbox, dockerContainer } from "./index";
 import { listen, MAX_CONNECTIONS, type Listen, type ProbeListener } from "./probe-listener";
 import { createSbxMethod, LAUNCHER, markOf, PROBE_MAX_AGE_MS, sandboxName, type SbxMeasurement, type SbxOptions } from "./sbx";
 import { staticCheck, storedCount, toolProblem } from "./sbx-check";
-import { answer, createSbx, createArgs, execArgs, isAllowName, makeArgs, parseAllowed, removeRule, startArgs, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, type SbxScope } from "./sbx-env";
+import { answer, createSbx, createArgs, execArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, isAllowName, makeArgs, parseAllowed, PYTHON_LISTENER, pythonLine, removeRule, startArgs, takeRuleAway, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, type SbxScope } from "./sbx-env";
 import { assertWorkspace, FolderRefused, makeRoot, makeWorkspace, removeWorkspace } from "./sbx-folder";
-import { DOWNLOAD_RULES, LISTEN_WINDOW_MS, sharedMounts } from "./sbx-probe";
+import { DOWNLOAD_RULES, innerProblem, LISTEN_WINDOW_MS, readInner, sharedMounts } from "./sbx-probe";
 
 /**
  * The names a build fetches, on every job's list by the owner's decision of 2027-01-01 (D11), written out here
@@ -808,15 +808,47 @@ describe("a job", () => {
       ["policy", "rm", "network", "--sandbox", sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com", "--force"],
       ["policy", "check", "network", "--sandbox", sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com", "--json"],
     ]);
-    // The answer is the field, never the exit status (0 either way); anything else is "not seen".
+    // The answer is the boolean `allowed` of the tool's JSON, at exit 0 or at exit 1. Reported from a Mac on
+    // 2027-01-01: "not allowed" is printed AND exits 1 (the earlier "exits 0 either way" was a mistake of the
+    // script that read it). Anything else is "not seen".
     const said = (stdout: string, exitCode = 0) => parseAllowed({ exitCode, stdout, stderr: "" });
-    expect(said('{"allowed":false,"deny_kind":"default","reason":"x"}')).toBe(false);
-    expect(said('{"allowed":true,"rule":"x"}')).toBe(true);
-    for (const other of ["", "{}", "[]", "null", '{"allowed":"false"}', "allowed: false", "false"]) expect([other, said(other)]).toEqual([other, null]);
-    expect(said('{"allowed":false}', 1)).toBeNull();
+    expect(said('{"allowed":false,"deny_kind":"default","reason":"x"}', 1)).toBe(false);
+    expect(said('{"allowed":true,"rule":"x"}', 0)).toBe(true);
+    // With `--sandbox` the status beside "not allowed" was not seen separately: 0 is read as the same answer.
+    expect(said('{"allowed":false,"deny_kind":"default","reason":"x"}', 0)).toBe(false);
+    // Exit 1 beside "allowed": true contradicts itself: not an answer.
+    expect(said('{"allowed":true,"rule":"x"}', 1)).toBeNull();
+    // Another status is not an answer, whatever was printed.
+    for (const status of [2, 64, 125, 127, 130, -1]) {
+      expect([status, said('{"allowed":false}', status)]).toEqual([status, null]);
+      expect([status, said('{"allowed":true}', status)]).toEqual([status, null]);
+    }
+    // No JSON, or no boolean: not an answer, at either status.
+    for (const status of [0, 1]) for (const other of ["", "{}", "[]", "null", "5", '{"allowed":"false"}', '{"allowed":0}', '{"allowed":null}', "allowed: false", "false", "ALLOWED  false\n"]) expect([status, other, said(other, status)]).toEqual([status, other, null]);
+
+    // The scripted tool answers as reported: exit 1 with "allowed": false confirms a removal.
+    const asked = await kept.run([kept.sbxPath, "policy", "check", "network", "--sandbox", sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com", "--json"]);
+    expect(asked.exitCode).toBe(1);
+    expect(JSON.parse(asked.stdout)).toMatchObject({ allowed: false });
+    // What a removal that is not seen says of itself: the command and what it printed, to report.
+    const seen = async (prepare: (m: FakeSbxMac) => unknown) => {
+      const odd = new FakeSbxMac();
+      odd.sandboxes.set(sandboxName(MARK, RUNNER), { running: true, rules: new Set(["release-assets.githubusercontent.com"]), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
+      prepare(odd);
+      return takeRuleAway(createSbx(odd, { path: odd.sbxPath, mark: MARK }), sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com");
+    };
+    const command = `\`sbx policy check network --sandbox ${sandboxName(MARK, RUNNER)} release-assets.githubusercontent.com --json\``;
+    expect(await seen(() => {})).toEqual({ gone: true, answered: true, seen: `${command} exited 1; it printed: {"allowed":false,"deny_kind":"default","reason":"no rule allows it"}; and on standard error: (nothing)` });
+    // An unexpected status holds, though the rule is gone and the tool says so.
+    expect(await seen((m) => (m.checkExitDenied = 2))).toEqual({ gone: false, answered: false, seen: `${command} exited 2; it printed: {"allowed":false,"deny_kind":"default","reason":"no rule allows it"}; and on standard error: (nothing)` });
+    // The status of "not allowed" beside "allowed": true: a contradiction, and a hold.
+    expect(await seen((m) => (m.checkContradicts = true))).toMatchObject({ gone: false, answered: false, seen: expect.stringContaining('exited 1; it printed: {"allowed":true') });
+    // The status this release first assumed (0) is still an answer.
+    expect((await seen((m) => (m.checkExitDenied = 0))).gone).toBe(true);
+    expect(await seen((m) => (m.ruleStays = true))).toMatchObject({ gone: false, answered: true, seen: expect.stringContaining("the tool says it is still allowed: `sbx policy check network") });
 
     // A tool that keeps the rule even so, or whose answer cannot be read: not seen to be gone.
-    for (const prepare of [(m: FakeSbxMac) => (m.ruleStays = true), (m: FakeSbxMac) => m.blank.add("policy check")]) {
+    for (const prepare of [(m: FakeSbxMac) => (m.ruleStays = true), (m: FakeSbxMac) => m.blank.add("policy check"), (m: FakeSbxMac) => (m.checkExitDenied = 2), (m: FakeSbxMac) => (m.checkContradicts = true)]) {
       const stuck = new FakeSbxMac();
       stuck.sandboxes.set(sandboxName(MARK, RUNNER), { running: true, rules: new Set(["release-assets.githubusercontent.com"]), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
       prepare(stuck);
@@ -1267,6 +1299,205 @@ describe("the test by data cannot pass because its listener was not there", () =
   });
 });
 
+describe("the listener inside the neighbouring sandbox, with what the image holds (reported 2027-01-01: python3 and socat; no nc, no hostname)", () => {
+  const LINE = "a listener inside the neighbouring sandbox, and that sandbox's own address";
+  const inner = (measurement: SbxMeasurement) => measurement.lines.find((line) => line.what === LINE)!;
+
+  test("the image as reported: python3 listens, python3 reads the address, and the check says so in its own line", async () => {
+    const { mac, check } = await setUp();
+    expect([...mac.programs].sort()).toEqual(["python3", "socat"]);
+    const measurement = await check();
+    expect(measurement.hold).toBeNull();
+    expect(inner(measurement)).toEqual({ what: LINE, ok: true, observed: "listening with python3; the address read from python3" });
+    expect(measurement.facts.measured).toMatchObject({ "sep.peer": "not_reached", "sep.host": "not_reached" });
+    // The neighbour heard itself before and after; A tried its address past the proxy and through it.
+    const toInner = mac.sentUrls.filter((url) => url.includes(`:${INNER_PORT}/`));
+    expect(toInner.map((url) => new URL(url).hostname)).toEqual(["127.0.0.1", "10.99.0.2", "10.99.0.2", "127.0.0.1"]);
+  });
+
+  test("the listener's candidates, in order, each absent or not working in turn; the line names the one used", async () => {
+    for (const [have, broken, used] of [
+      [["python3", "socat", "nc", "ip"], [], "python3"],
+      [["socat", "nc", "ip"], [], "socat"],
+      [["python3", "socat", "nc", "ip"], ["python3"], "socat"],
+      [["nc", "ip"], [], "nc"],
+      [["python3", "socat", "nc", "ip"], ["python3", "socat"], "nc"],
+    ] as const) {
+      const { check } = await setUp({}, (m) => ((m.programs = new Set(have)), (m.listenerBroken = new Set(broken))));
+      const measurement = await check();
+      expect([have, broken, measurement.hold]).toEqual([have, broken, null]);
+      expect(inner(measurement).observed).toStartWith(`listening with ${used}; `);
+    }
+    expect(INNER_LISTENERS).toEqual(["python3", "socat", "nc"]);
+  });
+
+  test("the address's candidates, in order, each absent or not working in turn", async () => {
+    for (const [have, hosts, broken, used] of [
+      [["python3", "ip", "hostname"], true, [], "python3"],
+      [["python3", "ip", "hostname"], true, ["python3"], "ip"],
+      [["socat", "ip", "hostname"], true, [], "ip"],
+      [["socat", "hostname"], true, [], "/etc/hosts"],
+      [["python3", "ip", "hostname"], true, ["python3", "ip"], "/etc/hosts"],
+      [["socat", "hostname"], false, [], "hostname"],
+      [["python3", "ip", "hostname"], true, ["python3", "ip", "hosts"], "hostname"],
+    ] as const) {
+      const { check } = await setUp({}, (m) => ((m.programs = new Set(have)), (m.hostsNamesItself = hosts), (m.addressBroken = new Set(broken))));
+      const measurement = await check();
+      expect([have, hosts, broken, measurement.hold]).toEqual([have, hosts, broken, null]);
+      expect(inner(measurement).observed).toEndWith(`; the address read from ${used}`);
+    }
+    expect(INNER_ADDRESS_SOURCES).toEqual(["python3", "ip", "hosts", "hostname"]);
+  });
+
+  test("no program to listen with, no address, or a listener that hears nothing: not measured, held, and the reason names what is missing", async () => {
+    for (const [prepare, note, said] of [
+      // What the first live run met, as the worker was then: neither `nc` nor `hostname` — and here, nothing else either.
+      [(m: FakeSbxMac) => (m.programs = new Set(["hostname", "ip"])), "no_inner_listener", "no program to listen with was found inside the neighbouring sandbox (looked for, in this order: python3, socat, nc)"],
+      [(m: FakeSbxMac) => (m.programs = new Set<string>()), "no_inner_listener", "no program to listen with was found inside the neighbouring sandbox (looked for, in this order: python3, socat, nc)"],
+      [(m: FakeSbxMac) => (m.programs = new Set(["nc"])), "inner_address_unread", "the neighbouring sandbox's own address could not be read inside it (tried, in this order: python3, ip, /etc/hosts, hostname)"],
+      [(m: FakeSbxMac) => (m.addressBroken = new Set(["python3"])), "inner_address_unread", "the neighbouring sandbox's own address could not be read inside it (tried, in this order: python3, ip, /etc/hosts, hostname)"],
+      // What a source printed is not an address to send to: the machine's own loopback, another family, other text.
+      [(m: FakeSbxMac) => (m.innerAddress = "127.0.0.1"), "inner_address_unread", "the neighbouring sandbox's own address could not be read"],
+      [(m: FakeSbxMac) => (m.innerAddress = "fe80::1"), "inner_address_unread", "the neighbouring sandbox's own address could not be read"],
+      [(m: FakeSbxMac) => (m.innerAddress = "10.0.0.5 10.0.0.6"), "inner_address_unread", "the neighbouring sandbox's own address could not be read"],
+      [(m: FakeSbxMac) => (m.innerDead = true), "inner_listener_deaf", "the listener inside the neighbouring sandbox (python3) did not hear that sandbox's own values before and after, or what it heard could not be read"],
+      [(m: FakeSbxMac) => (m.execFailure = { scripts: ["innerListen"], result: { exitCode: 1, stdout: "", stderr: "exec failed" } }), "inner_listener_unread", "the script that starts a listener inside the neighbouring sandbox did not run to its end"],
+    ] as const) {
+      const { method, check } = await setUp({}, prepare);
+      const measurement = await check();
+      expect([note, measurement.hold?.code, measurement.hold?.note]).toEqual([note, "separation_not_measured", note]);
+      expect(measurement.verdict.pass).toBe(false);
+      // The neighbour reads "not measured" — never "not reached" — while what WAS measured stays said.
+      expect(measurement.facts.measured).toMatchObject({ "sep.peer": "not_measured", "sep.host": "not_reached", "sep.control": "reached", hold: "separation_not_measured", hold_detail: note });
+      expect(measurement.facts.measured!["sep.observed"]).toBe("The control arrived, and not every test could be run or read: a listener inside another sandbox.");
+      expect(inner(measurement)).toMatchObject({ ok: false, observed: expect.stringContaining(said) });
+      // For the owner's terminal and log: the fixed sentences, how many connections each listener saw, and the reason.
+      expect(measurement.hold!.detail).toBe(`The control arrived, and not every test could be run or read: a listener inside another sandbox. ${HOLD_NOTES[note]}`);
+      expect(measurement.hold!.local).toStartWith("connections seen: 2, 2, 0, 2; ");
+      expect(measurement.hold!.local).toContain(said);
+      // The server, given the same measurements, holds it too, with the sentence of that name and nothing else.
+      expect(holdOf(measurement.facts.measured, "arm64")).toEqual({ code: "separation_not_measured", detail: HOLD_NOTES[note] });
+      expect(await method.ready!({ runner: { id: RUNNER, name: "rm-x" }, hostId: HOST, measurement, placement: "p", stopped: new AbortController().signal, deadline: 0 })).toBe("held: separation_not_measured");
+    }
+  });
+
+  test("a neighbour that IS reached is a finding with every listener, and whatever else could not be measured", async () => {
+    for (const have of [["python3", "socat"], ["socat", "ip"], ["nc", "hostname"]]) {
+      const { check } = await setUp({}, (m) => ((m.programs = new Set(have)), m.leaks.add("peer")));
+      const measurement = await check();
+      expect([have, measurement.hold?.code]).toEqual([have, "separation_failed"]);
+      expect(measurement.facts.measured).toMatchObject({ "sep.peer": "reached" });
+      expect(measurement.facts.measured!["sep.observed"]).toBe("Data sent from inside a test sandbox arrived at a listener inside another sandbox.");
+    }
+    // Only the listener inside is named beside the hold when it is the ONLY thing unmeasured: a control that
+    // did not arrive says nothing of the listener, and no such sentence travels with it.
+    const both = await setUp({}, (m) => ((m.programs = new Set<string>()), (m.controlBroken = true)));
+    const unproved = await both.check();
+    expect(unproved.hold).toMatchObject({ code: "separation_not_measured", note: null });
+    expect(unproved.facts.measured!.hold_detail).toBeUndefined();
+  });
+
+  test("what the script said of itself is read strictly: a word that is not a candidate, or an end that is missing, is nothing", () => {
+    const read = (stdout: string, exitCode = 0) => readInner({ exitCode, stdout, stderr: "" });
+    expect(read("listener=python3\naddr=10.1.2.3\naddr_from=python3\nend=listen\n")).toEqual({ answered: true, listener: "python3", address: "10.1.2.3", from: "python3" });
+    expect(read("listener=socat\naddr=172.20.0.5\naddr_from=ip\nend=listen\n")).toEqual({ answered: true, listener: "socat", address: "172.20.0.5", from: "ip" });
+    expect(read("listener=none\naddr=\naddr_from=none\nend=listen\n")).toEqual({ answered: true, listener: null, address: null, from: null });
+    // A listener this release does not know, an address with no source, a source with no address.
+    expect(read("listener=busybox\naddr=10.1.2.3\naddr_from=python3\nend=listen\n").listener).toBeNull();
+    expect(read("listener=nc\naddr=10.1.2.3\naddr_from=none\nend=listen\n")).toMatchObject({ address: null, from: null });
+    expect(read("listener=nc\naddr=\naddr_from=hostname\nend=listen\n")).toMatchObject({ address: null, from: null });
+    for (const address of ["127.0.0.1", "0.0.0.0", "10.1.2", "10.1.2.3.4", "10.1.2.3 10.1.2.4", "::1", "host.docker.internal", "10.1.2.3;id"]) expect([address, read(`listener=nc\naddr=${address}\naddr_from=hostname\nend=listen\n`).address]).toEqual([address, null]);
+    // Cut short, or the tool's own failure: not answered at all.
+    expect(read("listener=python3\naddr=10.1.2.3\naddr_from=python3\n").answered).toBe(false);
+    expect(read("listener=python3\naddr=10.1.2.3\naddr_from=python3\nend=listen\n", 1).answered).toBe(false);
+    expect(innerProblem(read(""), null)?.note).toBe("inner_listener_unread");
+    expect(innerProblem(read("listener=python3\naddr=10.1.2.3\naddr_from=python3\nend=listen\n"), true)).toBeNull();
+  });
+
+  /** The script's own bytes, run by this machine's `/bin/sh` with stand-ins for every program it asks for: nothing listens, nothing is sent. */
+  const withStandIns = async (env: Record<string, string>) => {
+    const stand = [
+      "exec 3>&2",
+      'command() { case " $HAVE " in *" $2 "*) return 0;; esac; return 1; }',
+      'rm() { :; }; sleep() { :; }; timeout() { echo "ran: timeout $*" >&3; }',
+      'python3() { case "$2" in exec*) echo "ran: python3 listener" >&3; [ -z "$PY_LISTEN_FAILS" ];; *) echo "$PY_ADDR";; esac; }',
+      'ip() { echo "$IP_OUT"; }; hostname() { echo "$HOSTNAME_OUT"; }; uname() { echo a-name-no-hosts-file-holds; }',
+      "",
+    ].join("\n");
+    const child = Bun.spawn(["/bin/sh", "-c", stand + SCRIPTS.innerListen.script], { env: { PATH: process.env.PATH ?? "", ...env }, stdout: "pipe", stderr: "pipe" });
+    const [out, ran, code] = [await new Response(child.stdout).text(), await new Response(child.stderr).text(), await child.exited];
+    rmSync("/tmp/rm-probe.out", { force: true });
+    return { code, read: readInner({ exitCode: code, stdout: out, stderr: "" }), ran: ran.trim().split("\n").filter((line) => line !== "") };
+  };
+
+  test("the script itself, run here with stand-ins for its programs: the first candidate that is there and works is used, and named", async () => {
+    const ALL = "python3 socat nc ip hostname";
+    const IP_LINE = "2: eth0    inet 172.20.0.5/16 brd 172.20.255.255 scope global eth0\\       valid_lft forever preferred_lft forever";
+    expect(await withStandIns({ HAVE: ALL, PY_ADDR: "10.1.2.3", IP_OUT: IP_LINE, HOSTNAME_OUT: "192.168.64.7" })).toEqual({ code: 0, read: { answered: true, listener: "python3", address: "10.1.2.3", from: "python3" }, ran: ["ran: python3 listener"] });
+    // python3 is there and cannot listen (its port taken, say): the next one; and its address cannot be read: the next source.
+    expect(await withStandIns({ HAVE: ALL, PY_LISTEN_FAILS: "1", PY_ADDR: "", IP_OUT: IP_LINE, HOSTNAME_OUT: "192.168.64.7" })).toEqual({
+      code: 0,
+      read: { answered: true, listener: "socat", address: "172.20.0.5", from: "ip" },
+      ran: ["ran: python3 listener", `ran: timeout 120 socat -u TCP-LISTEN:${INNER_PORT},fork,reuseaddr SYSTEM:head -c 256 >>/tmp/rm-probe.out`],
+    });
+    // No python3 and no socat: nc, as this release first had it; no `ip`: `hostname -i`, of which the first address counts.
+    expect(await withStandIns({ HAVE: "nc hostname", HOSTNAME_OUT: "192.168.64.7 172.17.0.1" })).toEqual({
+      code: 0,
+      read: { answered: true, listener: "nc", address: "192.168.64.7", from: "hostname" },
+      ran: [`ran: timeout 120 sh -c while :; do nc -l -p ${INNER_PORT} 2>/dev/null || nc -l ${INNER_PORT} 2>/dev/null || exit 0; done`],
+    });
+    // The image as reported, as this release first was: neither — nothing is started, and the script says so.
+    expect(await withStandIns({ HAVE: "" })).toEqual({ code: 0, read: { answered: true, listener: null, address: null, from: null }, ran: [] });
+    // A source that prints the machine's own loopback, or text, is passed over for the next.
+    expect((await withStandIns({ HAVE: ALL, PY_ADDR: "127.0.0.1", IP_OUT: "", HOSTNAME_OUT: "192.168.64.7" })).read).toMatchObject({ address: "192.168.64.7", from: "hostname" });
+    expect((await withStandIns({ HAVE: ALL, PY_ADDR: "Traceback (most recent call last):", IP_OUT: IP_LINE })).read).toMatchObject({ address: "172.20.0.5", from: "ip" });
+    expect((await withStandIns({ HAVE: "python3", PY_ADDR: "fe80::1" })).read).toMatchObject({ listener: "python3", address: null, from: null });
+  });
+
+  test("the listener's program holds nothing of a check, is one argument of one line, reads 256 bytes at most and never writes to a connection", () => {
+    const program = PYTHON_LISTENER.join("\n");
+    expect(program).toContain("c.recv(256)");
+    expect(program).toContain("for i in range(64):");
+    expect(program).toContain("signal.alarm(120)");
+    expect(program).toContain(`s.bind(("0.0.0.0",${INNER_PORT}))`);
+    expect(program).not.toMatch(/\.send|\.sendall|\.write\((?!d\+)|print\(/);
+    // One line, between the shell's single quotes: no quote of that kind in it, and no line end.
+    const line = pythonLine(PYTHON_LISTENER);
+    expect(line).toStartWith(`python3 -c 'exec("import os,signal,socket\\ns=socket.socket()`);
+    expect(line.slice("python3 -c '".length, -1)).not.toMatch(/['\n]/);
+    expect(() => pythonLine(["print('x')"])).toThrow();
+    expect(SCRIPTS.innerListen.script).toContain(line);
+    // The script is fixed text: the same for every check, with no value of a check in it, and it takes no argument.
+    expect(SCRIPTS.innerListen).toMatchObject({ shell: "/bin/sh", stdin: false, args: [] });
+    expect(SCRIPTS.innerListen.script).not.toMatch(/[0-9a-f]{32}/);
+    expect(sbxRefusal(execArgs(`rm-${MARK}-probe-1-b`, "innerListen"), { mark: MARK, root: null, template: null, loopback: new Map(), loopbackEver: new Map() })).toBeNull();
+    expect(sbxRefusal([...execArgs(`rm-${MARK}-probe-1-b`, "innerListen"), "sh", "x"], { mark: MARK, root: null, template: null, loopback: new Map(), loopbackEver: new Map() })).toBe("that script takes no argument");
+  });
+
+  // The listener for real, where this machine is a Linux with python3 (the sandbox's image is one): it binds, is
+  // heard by a request made with the worker's own fixed script, answers nothing, and what it read is given back.
+  test.if(process.platform === "linux" && Bun.which("python3") !== null && Bun.which("curl") !== null)("the python3 listener, run for real on this machine: what is sent to it is read back, and nothing is answered", async () => {
+    const sh = async (script: string, stdin = "") => {
+      const child = Bun.spawn(["/bin/sh", "-c", script], { stdin: new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
+      return { out: await new Response(child.stdout).text(), code: await child.exited };
+    };
+    const value = "0123456789abcdef0123456789abcdef";
+    try {
+      const started = readInner({ exitCode: 0, stderr: "", stdout: (await sh(SCRIPTS.innerListen.script)).out });
+      expect(started).toMatchObject({ answered: true, listener: "python3" });
+      // `curl` 52: the connection was closed without a byte written to it.
+      expect((await sh(SCRIPTS.sendDirect.script, `http://127.0.0.1:${INNER_PORT}/${value}\n`)).out).toBe("curl=52\n");
+      const heard = await sh(SCRIPTS.innerHeard.script);
+      expect(heard.out).toContain(`GET /${value} HTTP/1.1`);
+      expect(heard.out.trimEnd()).toEndWith("end=heard");
+    } finally {
+      // It would end by itself after two minutes; it is ended now, by the words only its own command line holds.
+      await Bun.spawn(["pkill", "-f", 'exec\\("import os,signal,socket'], { stdout: "ignore", stderr: "ignore" }).exited.catch(() => {});
+      rmSync("/tmp/rm-probe.out", { force: true });
+    }
+  });
+});
+
 describe("what a job is started on is minutes old, never days", () => {
   test("a test older than fifteen minutes holds the next launch as not measured, whatever it found; so does a clock that went back", async () => {
     const { mac, method, check, launchMeasure, advance } = await setUp();
@@ -1308,12 +1539,23 @@ describe("what a job is started on is minutes old, never days", () => {
 
 describe("what the operator reported of the real tool (P-SBX-18 to 23), and what is held when it is otherwise", () => {
   test("the control's rule that is not SEEN to be gone holds the offering, whatever else the test found", async () => {
-    for (const prepare of [(m: FakeSbxMac) => (m.ruleStays = true), (m: FakeSbxMac) => m.blank.add("policy check")]) {
+    // Kept by the tool; an answer that cannot be read; a status that is neither 0 nor 1; a status that contradicts the answer.
+    for (const prepare of [(m: FakeSbxMac) => (m.ruleStays = true), (m: FakeSbxMac) => m.blank.add("policy check"), (m: FakeSbxMac) => (m.checkExitDenied = 2), (m: FakeSbxMac) => (m.checkContradicts = true)]) {
       const { mac, check } = await setUp({}, prepare);
       const measurement = await check();
       expect(measurement.hold).toMatchObject({ code: "separation_not_measured", note: "rule_not_removed" });
       expect(measurement.verdict.pass).toBe(false);
-      expect(measurement.lines.find((line) => line.what === "the controls' rules are gone again")).toMatchObject({ ok: false });
+      const line = measurement.lines.find((line) => line.what === "the controls' rules are gone again")!;
+      expect(line.ok).toBe(false);
+      // The line says what to send: the command, its status and what it printed — for both test sandboxes.
+      expect(line.observed).toStartWith("not seen to be gone. ");
+      expect(line.observed.match(/`sbx policy check network --sandbox rm-[0-9a-f]{8}-probe-\d+-[ab] localhost:\d+ --json` exited \d/g)).toHaveLength(2);
+      // An answer this release does not know asks to be reported; a rule the tool plainly says it kept does not.
+      expect(line.observed.includes("This release does not know that answer. Please report it with exactly this: `sbx policy check network")).toBe(!mac.ruleStays);
+      if (mac.ruleStays) expect(line.observed).toContain("the tool says it is still allowed: `sbx policy check network");
+      // Only the name of a fixed sentence travels: nothing the tool printed.
+      expect(measurement.facts.measured).toMatchObject({ hold: "separation_not_measured", hold_detail: "rule_not_removed" });
+      expect(JSON.stringify(measurement.facts.measured)).not.toContain("policy check");
       // Asked for with --force all the same; the sandbox, and its rules with it, removed afterwards.
       expect(mac.sbxArgs().filter((args) => args[1] === "rm").every((args) => args.at(-1) === "--force")).toBe(true);
       expect(mac.names()).toEqual([]);

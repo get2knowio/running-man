@@ -196,7 +196,7 @@ export const findTemplate = (list: ListedTemplate[], name: string): ListedTempla
 export const isKit = (entry: ListedTemplate): boolean => entry.repository === "sandbox-kit-assembled" || entry.repository === "docker.io/library/sandbox-kit-assembled";
 
 const RUNNING = ["running", "up", "active"];
-const NOT_RUNNING = ["stopped", "exited", "created", "paused", "dead", "terminated", "removing"];
+export const NOT_RUNNING = ["stopped", "exited", "created", "paused", "dead", "terminated", "removing"];
 
 /**
  * The sandboxes the tool lists, by name and whether each is running: true, false, or null where the tool used a
