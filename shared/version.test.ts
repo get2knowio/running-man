@@ -5,7 +5,7 @@ import { compareVersions, MIN_DRAINING_SERVER, MIN_RECONCILING_WORKER, MIN_SELF_
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.15.0");
+    expect(VERSION).toBe("0.15.1");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -66,6 +66,13 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.15.1 corrects the sandbox kind after its first real jobs: the worker knows its own sandbox's rules, a wider default allow list, the template kept across a disable; no stored-data change, no worker refused", () => {
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_DRAINING_SERVER).toBe("0.12.0");
+    expect(UPDATE_FLOOR).toBeNull();
+    expect(compareVersions("0.15.1", "0.15.0")).toBe(1);
   });
 
   test("0.15.0 validates every sandbox before it is given a runner, names it as the tool accepts, and corrects scale sets after their first live run: no stored-data change, no worker refused", () => {

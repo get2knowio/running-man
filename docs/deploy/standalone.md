@@ -100,6 +100,26 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.15.1
+
+No stored-data change. Update the server first, then every worker. Only the
+sandbox kind changes, after its first real jobs:
+
+- The worker knows the rules of its own running sandbox for its own. On
+  0.15.0 a job longer than about a minute could hold the kind by its own
+  rules.
+- The default allow list is wider: 46 entries. It adds
+  `cdn.alpinelinux.org`, the sandbox image's own package source (`dhi.io`),
+  and GitHub's results storage as twenty exact names, without which a job's
+  log may not reach GitHub.
+- `engine disable sbx` keeps a record of the saved template, and
+  `engine sbx template --replace` rebuilds one the worker has no record of
+  (a host that turned the kind off on 0.15.0 or before: run `enable`, then
+  `engine sbx template --replace`).
+- Each step of making a job's sandbox ready is logged with its time.
+
+The kind is still experimental. See [engine runners](../engine-runners.md).
+
 ### Upgrading to 0.15.0
 
 No stored-data change. Update the server first, then every worker.
