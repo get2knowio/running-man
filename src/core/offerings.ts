@@ -7,7 +7,7 @@ import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from 
 import { evaluateMacos, macosHold, macosHoldText } from "../../shared/macos";
 import { engineHoldText } from "../../shared/reasons";
 import { hasEngineSuffix, hasOwnGates, isEngineKind, isReservedLabel, kindOf, knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
-import { holdOf, validatesEach, type OfferingHold } from "../../shared/separation";
+import { holdNoteText, holdOf, validatesEach, type OfferingHold } from "../../shared/separation";
 import { evaluateEngineKind, evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
 import { listActiveHosts, type Host } from "../db/hosts";
@@ -133,9 +133,20 @@ export function engineHold(db: Database, host: Pick<Host, "id" | "deploymentLabe
 export const checksItself = (state: Pick<OfferingState, "reported"> | null, measured?: Record<string, string>): boolean =>
   validatesEach(measured) || validatesEach(state?.reported.measured);
 
+/**
+ * The name of the note the host sent beside the hold that `engineHold` found — only where that hold IS the host's
+ * own word (its code, with that note's sentence), never beside a hold the server found itself. One note changes
+ * the hold's own sentence: the test passed and only its clean-up did not (`rules_left_after_test`).
+ */
+export function engineHoldNote(state: Pick<OfferingState, "key" | "reported">, hold: OfferingHold | null): string | null {
+  const { hold: code, hold_detail: note } = state.reported.measured;
+  if (hold === null || kindOf(state.key) === "guest" || note === undefined) return null;
+  return code === hold.code && hold.detail !== null && hold.detail === holdNoteText(note) ? note : null;
+}
+
 /** A hold in words, as suits the kind it holds: what it is, and the command that puts it right. */
-export const holdTextOf = (offering: string, code: string): { sentence: string; fix: string } =>
-  kindOf(offering) === "guest" ? macosHoldText(code) : engineHoldText(code);
+export const holdTextOf = (offering: string, code: string, note: string | null = null): { sentence: string; fix: string } =>
+  kindOf(offering) === "guest" ? macosHoldText(code) : engineHoldText(code, note);
 /** How many runners one offering is asked to keep, given its share of the host's maximum. */
 export const effectiveOf = (state: OfferingState, share: number): number =>
   isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;

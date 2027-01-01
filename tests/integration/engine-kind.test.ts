@@ -13,6 +13,7 @@ import { evaluateEngineKind, evaluateNative, parseFacts } from "../../shared/ver
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { ENGINE_CHECK_EVERY_MS } from "../../shared/recovery";
 import { parseOfferingReport } from "../../shared/protocol";
+import { engineHoldNote } from "../../src/core/offerings";
 import { launchGate } from "../../src/core/reconcile";
 import { recordCheck } from "../../src/core/preflight";
 import { getHost } from "../../src/db/hosts";
@@ -518,6 +519,40 @@ describe("a host that offers the engine kind", () => {
     const m = await mac({ ...alone, "sep.host": "not_applicable" });
     await m.poll();
     expect(m.gate()).toBe("offering_held");
+  });
+
+  test("the dashboard says that separation passed where only the clean-up of the test's rules failed: the note changes the hold's own sentence, as on the host (#304)", async () => {
+    const m = await mac(MEASURED);
+    const PROVED_NOTHING = ENGINE_HOLDS.separation_not_measured.sentence;
+    // The note the worker sends when every test passed and only a rule was not seen to be taken away again.
+    m.set({ ...EACH, hold: "separation_not_measured", hold_detail: "rules_left_after_test" });
+    await m.poll();
+    expect(m.gate()).toBe("offering_held");
+    const cleanUp = (await m.engineOffering()).engine!.hold!;
+    expect(cleanUp).toEqual({ code: "separation_not_measured", ...engineHoldText("separation_not_measured", "rules_left_after_test"), detail: HOLD_NOTES.rules_left_after_test });
+    expect(cleanUp.sentence).toStartWith("The test of separation passed");
+    expect(cleanUp.sentence).not.toBe(PROVED_NOTHING);
+    expect(cleanUp.fix).toBe(ENGINE_HOLDS.separation_not_measured.fix);
+    // Any other note of that code, no note, and a note this release does not know: the code's own sentence, as before.
+    for (const note of ["rule_not_removed", "test_sandbox_left", undefined, "rules_left_after_test; rm -rf /"]) {
+      m.set({ ...EACH, hold: "separation_not_measured", ...(note === undefined ? {} : { hold_detail: note }) });
+      await m.poll();
+      const other = (await m.engineOffering()).engine!.hold!;
+      expect(other.sentence).toBe(PROVED_NOTHING);
+      expect(other.detail).toBe(holdNoteText(note));
+    }
+    // The same note beside another code changes nothing of that code's sentence.
+    m.set({ ...EACH, hold: "host_path_mounted", hold_detail: "rules_left_after_test" });
+    await m.poll();
+    expect((await m.engineOffering()).engine!.hold!.sentence).toBe(ENGINE_HOLDS.host_path_mounted.sentence);
+    // A hold the server found itself is never said with a note of the host's: only the host's own word carries its note.
+    const state = (measured: Record<string, string>) => ({ key: LINUX_ARM64_SBX, reported: { measured } }) as Parameters<typeof engineHoldNote>[0];
+    const said = { ...EACH, hold: "separation_not_measured", hold_detail: "rules_left_after_test" };
+    expect(engineHoldNote(state(said), holdOf(said, "arm64"))).toBe("rules_left_after_test");
+    expect(engineHoldNote(state(said), { code: "separation_not_measured", detail: "sep.peer = not_applicable beside a maximum above 1" })).toBeNull();
+    expect(engineHoldNote(state(said), { code: "label_collision", detail: "studio carries sbx" })).toBeNull();
+    expect(engineHoldNote(state(said), null)).toBeNull();
+    expect(engineHoldNote(state({ ...EACH, hold: "separation_not_measured" }), holdOf({ ...EACH, hold: "separation_not_measured" }, "arm64"))).toBeNull();
   });
 
   test("what a host says of its validations is read strictly, and only from a host that says it tests each sandbox", () => {
