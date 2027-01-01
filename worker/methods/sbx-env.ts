@@ -277,12 +277,13 @@ export const makeArgs = (shape: SandboxShape, name: string, ws: string): string[
   ws,
 ];
 
-/** A saved template of this worker's: `running-man-runner:<runner version>`; and the second image the tool keeps of it (reported). */
+/**
+ * A saved template of this worker's: `running-man-runner:<runner version>`. It is the only image the worker
+ * ever removes: a `sandbox-kit-assembled` image is the tool's own (reported 2027-01-01: its cache of the stock
+ * kit a sandbox is made from), whenever it appeared.
+ */
 export const templateName = (version: string): string => `running-man-runner:${version}`;
 const OUR_TEMPLATE = /^running-man-runner:\d{1,3}\.\d{1,4}\.\d{1,4}$/;
-// The tag is of the tool's own choosing (reported: sixteen hex characters). WHICH such image is the worker's is
-// decided where the command is made (engine-cli.ts: the one this host saw its own save make, by id).
-const OUR_KIT = /^sandbox-kit-assembled:[A-Za-z0-9._-]{1,64}$/;
 
 export const execArgs = (name: string, which: ScriptName, args: readonly string[] = []): string[] => {
   const { shell, script: text, stdin } = SCRIPTS[which];
@@ -357,7 +358,8 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
       if (is("template", "ls", "--format", "json")) return null;
       // Saved from a sandbox this host made for the purpose, under this worker's own name; removed by that name only.
       if (args.length === 4 && args[1] === "save") return TEMPLATE_REST.test(rest(args[2]) ?? "") && OUR_TEMPLATE.test(args[3]!) ? null : "a template is saved only from this host's own template sandbox, under the worker's own name";
-      if (args.length === 3 && args[1] === "rm") return OUR_TEMPLATE.test(args[2]!) || OUR_KIT.test(args[2]!) ? null : "only a template this worker saved is removed";
+      // Always with `--force`: without a terminal the tool would ask, and not remove (reported from its help).
+      if (args[1] === "rm") return args.length === 4 && args[3] === "--force" && OUR_TEMPLATE.test(args[2]!) ? null : "only a template this worker saved is removed; an image the tool keeps for itself is never removed";
       return "templates are listed, and the worker's own saved or removed";
     }
     case "stop":
@@ -366,9 +368,10 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
       if (is("policy", "ls", "--format", "json")) return null;
       if (args.length === 4 && is("policy", "log", args[2]!, "--json")) return rest(args[2]) !== null ? null : "the log of a sandbox that is not this host's";
       // A rule of one sandbox of this host's, asked about; or taken away — with `--force`, without which the tool
-      // keeps the rule when there is no terminal (reported, P-SBX-23).
+      // keeps the rule when there is no terminal (reported, P-SBX-23), and with the target after `--resource`:
+      // the tool refuses it as a bare word after the sandbox's name (reported 2027-01-01, sbx 0.57.0).
       if (args.length === 7 && is("policy", "check", "network", "--sandbox", args[4]!, args[5]!, "--json")) return rest(args[4]) !== null && ruleTarget(args[4]!, args[5]!) ? null : "only a rule of one sandbox of this host is asked about";
-      if (args.length === 7 && is("policy", "rm", "network", "--sandbox", args[4]!, args[5]!, "--force")) return rest(args[4]) !== null && ruleTarget(args[4]!, args[5]!) ? null : "only a rule of one sandbox of this host is taken away";
+      if (args.length === 8 && is("policy", "rm", "network", "--sandbox", args[4]!, "--resource", args[6]!, "--force")) return rest(args[4]) !== null && ruleTarget(args[4]!, args[6]!) ? null : "only a rule of one sandbox of this host is taken away";
       if (args.length === 6 && is("policy", "allow", "network", "--sandbox", args[4]!, args[5]!)) {
         const [name, target] = [args[4]!, args[5]!];
         const tail = rest(name);
@@ -503,8 +506,14 @@ export function parseAllowed(result: CommandResult): boolean | null {
   return result.exitCode === 1 && allowed ? null : allowed;
 }
 
-/** The end of one stream of a command, on one line, for this machine's terminal. */
-const clip = (text: string): string => text.replace(/\s+/g, " ").trim().slice(-200) || "(nothing)";
+/**
+ * One stream of a command, on one line, for this machine's terminal. Shortened in the middle, never at the
+ * front: an answer in JSON says what matters first (reported 2027-01-01: the field `"allowed"` was cut away).
+ */
+export const clip = (text: string): string => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length <= 420 ? line || "(nothing)" : `${line.slice(0, 300)} … ${line.slice(-100)}`;
+};
 /**
  * A command as it was run and how it ended, in the words to send when the tool did not answer as this release
  * expects. For this machine's own terminal and log only — it holds the tool's text — and never for a command
@@ -515,18 +524,25 @@ export const toSend = (args: readonly string[], result: CommandResult | null): s
 /** The sentence that asks for it. */
 export const PLEASE_SEND = "This release does not know that answer. Please report it with exactly this";
 
+/** The one form a rule is taken away in. REPORTED 2027-01-01 (sbx 0.57.0; not seen by this project): exit 0, the rule gone. */
+export const ruleRemoval = (name: string, target: string): string[] => ["policy", "rm", "network", "--sandbox", name, "--resource", target, "--force"];
+
 /**
  * Takes one rule of one sandbox away, and says whether it was SEEN to be gone. `--force` always: without it,
- * and without a terminal, the tool keeps the rule (reported, P-SBX-23). What the removal printed or exited with
- * decides nothing; the tool is asked afterwards whether the target is still allowed for that sandbox, and only
- * its explicit "not allowed" (`parseAllowed`) is a removal. Anything else: not gone — the caller removes the
- * sandbox, or holds — with what the tool was asked and what it said, for this machine's terminal.
+ * and without a terminal, the tool keeps the rule (reported, P-SBX-23). The target follows `--resource`: as a
+ * bare word the tool refuses it (reported 2027-01-01). What the removal printed or exited with decides nothing;
+ * the tool is asked afterwards whether the target is still allowed for that sandbox, and only its explicit
+ * "not allowed" (`parseAllowed`) is a removal. Anything else: not gone — the caller removes the sandbox, or
+ * holds — with the removal as it was run and how it ended, then what the tool was asked and what it said, for
+ * this machine's terminal. (Neither command is given a secret: a sandbox's name and a host name or port.)
  */
 export async function takeRuleAway(sbx: Sbx, name: string, target: string, options: SbxOptions = {}): Promise<{ gone: boolean; answered: boolean; seen: string }> {
-  await sbx.run(["policy", "rm", "network", "--sandbox", name, target, "--force"], options).catch(() => null);
+  const removal = ruleRemoval(name, target);
+  const removed = await sbx.run(removal, options).catch(() => null);
   const ask = ["policy", "check", "network", "--sandbox", name, target, "--json"];
   const asked = await sbx.run(ask, options).catch(() => null);
   const allowed = asked === null ? null : parseAllowed(asked);
-  return { gone: allowed === false, answered: allowed !== null, seen: allowed === true ? `the tool says it is still allowed: ${toSend(ask, asked)}` : toSend(ask, asked) };
+  // A removal the tool refused is an answer of its own that this release does not know, whatever it says afterwards.
+  return { gone: allowed === false, answered: allowed !== null && removed?.exitCode === 0, seen: `the removal: ${toSend(removal, removed)}. Asked afterwards${allowed === true ? ", the tool says it is still allowed" : ""}: ${toSend(ask, asked)}` };
 }
 export const removeRule = async (sbx: Sbx, name: string, target: string): Promise<boolean> => (await takeRuleAway(sbx, name, target)).gone;

@@ -147,10 +147,9 @@ running-man-worker check
   sandbox, saves it as `running-man-runner:<x.y.z>` and removes the sandbox. From then on every
   sandbox is made from the template in about two seconds (as reported) and **the worker downloads
   nothing into it**. `engine sbx template --remove` goes back and removes the
-  template. The tool was reported to keep a second image of a saved template
-  (`sandbox-kit-assembled`, under a tag of its own choosing); that one is removed only if the command saw itself make it at
-  the save and it is still the same image — otherwise it says so, lists what is there, and leaves it to you. `check` counts such images and never judges them.
-  **If the command fails after it made its sandbox, it takes away again what it made, and says what is left.** It removes the sandbox. The tool was also reported (2027-01-01) to keep a `sandbox-kit-assembled` image of that sandbox although nothing was ever saved: the command lists the tool's images before it makes anything and again afterwards, and removes such an image only when exactly one is there that was not there before — then it asks the tool again and says whether it is gone. Anything else that is new is named and left to you, with the command to remove it; a list that cannot be read is said to be unread, never taken for empty. Where a step failed on an answer of the tool's, the command prints the exact `sbx` command, its exit status and what it printed, and asks you to report it: several of these steps (`sbx stop`, `sbx template save`, how the list shows a stopped sandbox and a saved template) have never been seen by this project.
+  template, with `sbx template rm <name> --force` — and nothing else. The tool lists an image of its own beside
+  yours, `sandbox-kit-assembled` under a tag of its own choosing: it was reported (2027-01-01) to be the tool's cache of the stock image a sandbox is made from, which comes back whenever a sandbox is made. **The worker never removes it**, whenever it appeared: it removes only a template it saved itself. `--remove` says how many such images the tool lists; `check` counts them and never judges them.
+  **If the command fails after it made its sandbox, it removes that sandbox, and says what is left.** It lists the tool's images before it makes anything and again afterwards. An image of the tool's own that is new is named and left in place; anything else that is new is named and left to you, with the command to remove it; a list that cannot be read is said to be unread, never taken for empty. Where a step failed on an answer of the tool's, the command prints the exact `sbx` command, its exit status and what it printed — shortened in the middle if it is long, never at the front — and asks you to report it: several of these steps (`sbx template save`, how the list shows a saved template) have never been seen by this project.
   The template is looked for in `sbx template ls` as `running-man-runner` or `docker.io/library/running-man-runner` with exactly its tag, and is used only while it has the id and digest it was saved with. If a save succeeds and the list does not show it there — how the tool lists a saved template was never reported — the command says exactly that, records nothing, and prints what is new in the list for you to remove. A template
   is used only with the runner it was saved with: record another runner with `enable` and the
   template goes out of use (the command says so) until you save one again. `engine sbx template`
@@ -533,15 +532,18 @@ it. Whether the job passed is what GitHub says, shown as the job's result.
   empty, readable only by the worker's account, inside the worker's own state directory, deleted
   once the sandbox is seen to be gone.
 - A rule the worker takes away from a sandbox — the two download rules of the sandbox a template is
-  made in, and the one rule each sandbox is given for a port of this Mac during its test (a check's stand-ins, and every job's own sandbox before it is given its runner) — is removed with `--force` (without it the tool keeps
-  the rule when there is no terminal) and then asked about with `sbx policy check network … --json`.
+  made in, and the one rule each sandbox is given for a port of this Mac during its test (a check's stand-ins, and every job's own sandbox before it is given its runner) — is removed with `sbx policy rm network --sandbox <name> --resource <target> --force` (without `--force` the tool keeps
+  the rule when there is no terminal; and with the target as a bare word `sbx` 0.57.0 refuses the command, as reported on 2027-01-01 — worker 0.14.1 and before sent it so) and then asked about with `sbx policy check network … --json`.
   Only the tool's explicit "not allowed" counts as removed: its JSON answer with `"allowed": false`,
   at exit status 0 or 1. (The tool was reported, 2027-01-01, to exit with 1 when the answer is "not
   allowed"; worker 0.14.0 took that status for a failure, so it could confirm no removal at all —
   `engine sbx template` stopped there, and every check held the kind.) Any other status, no JSON,
   no such field, or status 1 beside `"allowed": true` is "not seen to be gone": that sandbox is not
-  used, and a check holds the kind — and the line says the exact command, its status and what it
-  printed, for you to report.
+  used, and a check holds the kind — and the line says the removal as it was run, its status and
+  what it printed, then the question and its answer, for you to report. Where every test of a check
+  passed and only this clean-up failed, the hold says exactly that on the host ("The test of
+  separation passed, but what it set up could not be seen to be taken away again"); it holds all the
+  same.
 - The one-job configuration from GitHub is handed to the sandbox on standard input, once. On the
   Mac it is never an argument, an environment variable, a file or a line in a log. **Inside the
   sandbox** the launcher reads it and exports it to the runner's own process as

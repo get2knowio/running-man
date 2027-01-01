@@ -10,6 +10,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
 import { HOLD_NOTES, holdOf, judgeProbe } from "../../shared/separation";
+import { engineHoldText } from "../../shared/reasons";
 import { allowList, allowProblem, BUILD_GROUPS, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, OBSERVED_STORAGE, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
@@ -19,8 +20,8 @@ import { FAKE_LAN, FakeSbxMac, REPORTED_POLICY } from "../testing-sbx";
 import { methodsOf, METHODS, sbxSandbox, dockerContainer } from "./index";
 import { listen, MAX_CONNECTIONS, type Listen, type ProbeListener } from "./probe-listener";
 import { createSbxMethod, FULL_READ_EVERY_MS, LAUNCHER, markOf, sandboxName, STATIC_EVERY_MS, type SbxMeasurement, type SbxOptions } from "./sbx";
-import { staticCheck, storedCount, toolProblem } from "./sbx-check";
-import { answer, createSbx, createArgs, execArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, isAllowName, makeArgs, parseAllowed, PYTHON_LISTENER, pythonLine, removeRule, startArgs, takeRuleAway, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, SHORT_CURL_SECONDS, type SbxScope } from "./sbx-env";
+import { parseSandboxes, staticCheck, storedCount, toolProblem } from "./sbx-check";
+import { answer, clip, createSbx, createArgs, execArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, isAllowName, makeArgs, parseAllowed, PYTHON_LISTENER, pythonLine, removeRule, ruleRemoval, startArgs, takeRuleAway, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, SHORT_CURL_SECONDS, type SbxScope } from "./sbx-env";
 import { assertWorkspace, FolderRefused, makeRoot, makeWorkspace, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, innerProblem, LISTEN_WINDOW_MS, readInner, sharedMounts, VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "./sbx-probe";
 
@@ -214,17 +215,17 @@ describe("the commands the worker may run", () => {
       ["secret", "ls", "--global", "--json"],
       ["secret", "ls", "--json"],
       ["template", "ls", "--format", "json"],
-      // The worker's own template: saved from the sandbox it was made in, removed by its own two names.
+      // The worker's own template: saved from the sandbox it was made in, removed by its own name.
       ["template", "save", making, "running-man-runner:2.339.1"],
-      ["template", "rm", "running-man-runner:2.339.1"],
-      ["template", "rm", "sandbox-kit-assembled:2.339.1"],
+      ["template", "rm", "running-man-runner:2.339.1", "--force"],
       ["stop", making],
       ["policy", "ls", "--format", "json"],
       ["policy", "log", ours, "--json"],
-      // A rule of one sandbox, asked about and taken away: always with --force, without which the tool keeps it.
+      // A rule of one sandbox, asked about and taken away: always with --force, without which the tool keeps it,
+      // and with the target after --resource (reported 2027-01-01).
       ["policy", "check", "network", "--sandbox", ours, "release-assets.githubusercontent.com", "--json"],
-      ["policy", "rm", "network", "--sandbox", ours, "release-assets.githubusercontent.com", "--force"],
-      ["policy", "rm", "network", "--sandbox", probeA, "localhost:40124", "--force"],
+      ["policy", "rm", "network", "--sandbox", ours, "--resource", "release-assets.githubusercontent.com", "--force"],
+      ["policy", "rm", "network", "--sandbox", probeA, "--resource", "localhost:40124", "--force"],
       ["policy", "check", "network", "--sandbox", probeA, "localhost:40124", "--json"],
       ["policy", "allow", "network", "--sandbox", ours, "github.com"],
       ["policy", "allow", "network", "--sandbox", ours, "registry-1.docker.io"],
@@ -257,11 +258,21 @@ describe("the commands the worker may run", () => {
       ["policy", "init", "deny-all"],
       ["policy", "reset"],
       // A rule is never taken away without --force (the tool would keep it), never for all, never another host's.
-      ["policy", "rm", "network", "--sandbox", ours, "github.com"],
-      ["policy", "rm", "network", "github.com", "--force"],
-      ["policy", "rm", "network", "--sandbox", "rm-deadbeef-rnr_x", "github.com", "--force"],
-      ["policy", "rm", "network", "--sandbox", ours, "localhost:40123", "--force"],
-      ["policy", "rm", "network", "--sandbox", probeA, "localhost:22", "--force"],
+      ["policy", "rm", "network", "--sandbox", ours, "--resource", "github.com"],
+      ["policy", "rm", "network", "--resource", "github.com", "--force"],
+      ["policy", "rm", "network", "--sandbox", "rm-deadbeef-rnr_x", "--resource", "github.com", "--force"],
+      ["policy", "rm", "network", "--sandbox", ours, "--resource", "localhost:40123", "--force"],
+      ["policy", "rm", "network", "--sandbox", probeA, "--resource", "localhost:22", "--force"],
+      // The form of 0.14.1, which the tool refuses (reported 2027-01-01): the target as a bare word. Never sent again.
+      ["policy", "rm", "network", "--sandbox", ours, "release-assets.githubusercontent.com", "--force"],
+      ["policy", "rm", "network", "--sandbox", probeA, "localhost:40124", "--force"],
+      ["policy", "rm", "network", "--sandbox", ours, "--resource", "github.com", "--resource", "api.github.com", "--force"],
+      // An image the tool keeps for itself is never removed (reported 2027-01-01: its cache of the stock kit).
+      ["template", "rm", "sandbox-kit-assembled:2.339.1"],
+      ["template", "rm", "sandbox-kit-assembled:0123456789abcdef", "--force"],
+      // The worker's own template is never removed without --force: with no terminal the tool would ask (reported from its help).
+      ["template", "rm", "running-man-runner:2.339.1"],
+      ["template", "rm", "--force", "someone-elses:1.0.0"],
       ["policy", "check", "network", "--sandbox", "someone-elses", "github.com", "--json"],
       ["policy", "check", "network", "github.com", "--json"],
       ["secret", "set", "GH_TOKEN"],
@@ -671,7 +682,7 @@ describe("the test by data", () => {
     for (const call of runs) expect([call.options.cwd, call.args.at(-1)]).toEqual([root, "shell"]);
     // The control's rule was taken away again, with --force, and asked about afterwards — before the sandbox went.
     const order = mac.sbxArgs().map((args) => args.slice(0, 2).join(" "));
-    expect(mac.sbxArgs().find((args) => args[1] === "rm")).toEqual(["policy", "rm", "network", "--sandbox", runs[0]!.args[4]!, expect.stringMatching(/^localhost:\d+$/), "--force"]);
+    expect(mac.sbxArgs().find((args) => args[1] === "rm")).toEqual(["policy", "rm", "network", "--sandbox", runs[0]!.args[4]!, "--resource", expect.stringMatching(/^localhost:\d+$/), "--force"]);
     expect(order.indexOf("policy rm")).toBeLessThan(order.indexOf("policy check"));
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("rm --force"));
     expect(measurement.lines.find((line) => line.what === "the controls' rules are gone again")).toMatchObject({ ok: true });
@@ -682,7 +693,7 @@ describe("the test by data", () => {
     const loopback = mac.sbxArgs().filter((args) => args[1] === "allow" && args[5]!.startsWith("localhost"));
     expect(loopback.map((args) => args[4]!.slice(-2))).toEqual(["-a", "-b"]);
     expect(new Set(loopback.map((args) => args[5])).size).toBe(2);
-    expect(mac.sbxArgs().filter((args) => args[1] === "rm" && args[0] === "policy").map((args) => [args[4], args[5], args[6]])).toEqual(loopback.map((args) => [args[4], args[5], "--force"]));
+    expect(mac.sbxArgs().filter((args) => args[1] === "rm" && args[0] === "policy").map((args) => args.slice(4))).toEqual(loopback.map((args) => [args[4]!, "--resource", args[5]!, "--force"]));
   });
 
   test.each([
@@ -808,7 +819,7 @@ describe("a job", () => {
     expect(rules_in_order.slice(0, 2)).toEqual([expect.stringMatching(/^localhost:\d+$/), `-${rules_in_order[0]}`]);
     expect(rules_in_order.slice(2)).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", "productionresultssa4.blob.core.windows.net", ...BUILD_NAMES]);
     // The one rule that is taken away is the control's; when the session starts the sandbox holds no rule for this host.
-    expect(mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "rm").map((args) => args[5])).toEqual([rules_in_order[0]]);
+    expect(mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "rm").map((args) => args.slice(5))).toEqual([["--resource", rules_in_order[0]!, "--force"]]);
     expect(rules.some((target) => target === "*" || target.startsWith("localhost") || /^\d/.test(target))).toBe(false);
     // In order: made, its mounts read, the runner fetched, the rest of the list — and only then the session.
     const order = mac.sbxArgs().map((args) => (args[0] === "exec" ? (args.includes(LAUNCHER) ? "session" : args.includes(SCRIPTS.mounts.script) ? "mounts" : args.at(-3) === "bash" ? "download" : "exec") : args[0] === "policy" ? `policy ${args[1]}` : args[0]));
@@ -832,16 +843,50 @@ describe("a job", () => {
     // What the tool was reported to do without --force: exit 0, and the rule stays.
     const kept = new FakeSbxMac();
     kept.sandboxes.set(sandboxName(MARK, RUNNER), { running: true, rules: new Set(["release-assets.githubusercontent.com"]), ws: null, cwd: undefined, hasRunner: false, listener: false, job: false, inner: null });
-    const without = await kept.run([kept.sbxPath, "policy", "rm", "network", "--sandbox", sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com"]);
+    const without = await kept.run([kept.sbxPath, "policy", "rm", "network", "--sandbox", sandboxName(MARK, RUNNER), "--resource", "release-assets.githubusercontent.com"]);
     expect(without.exitCode).toBe(0);
     expect(kept.sandboxes.get(sandboxName(MARK, RUNNER))!.rules.has("release-assets.githubusercontent.com")).toBe(true);
+    // What sbx 0.57.0 was reported to do with the target as a bare word (the form of 0.14.1), 2027-01-01: exit 1,
+    // these words, and the rule stays. If the worker ever sent that form again, no rule would be seen to go.
+    const old = await kept.run([kept.sbxPath, "policy", "rm", "network", "--sandbox", sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com", "--force"]);
+    expect(old).toEqual({ exitCode: 1, stdout: "", stderr: expect.stringMatching(/^error: unexpected argument "release-assets\.githubusercontent\.com": the sandbox name is no longer positional\.\n\s*try: /) });
+    expect(kept.sandboxes.get(sandboxName(MARK, RUNNER))!.rules.has("release-assets.githubusercontent.com")).toBe(true);
+    expect(sbxRefusal(["policy", "rm", "network", "--sandbox", sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com", "--force"], { mark: MARK, root: null, template: null, loopback: new Map(), loopbackEver: new Map() })).not.toBeNull();
     // The worker's own removal always carries it, and asks afterwards.
     const sbx = createSbx(kept, { path: kept.sbxPath, mark: MARK });
     expect(await removeRule(sbx, sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com")).toBe(true);
     expect(kept.sbxArgs().slice(-2)).toEqual([
-      ["policy", "rm", "network", "--sandbox", sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com", "--force"],
+      ["policy", "rm", "network", "--sandbox", sandboxName(MARK, RUNNER), "--resource", "release-assets.githubusercontent.com", "--force"],
       ["policy", "check", "network", "--sandbox", sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com", "--json"],
     ]);
+    // As reported for the form that works: exit 0, the tool's own line, and "not allowed" afterwards at exit 1.
+    kept.sandboxes.get(sandboxName(MARK, RUNNER))!.rules.add("github.com");
+    expect(await kept.run([kept.sbxPath, "policy", "rm", "network", "--sandbox", sandboxName(MARK, RUNNER), "--resource", "github.com", "--force"])).toEqual({ exitCode: 0, stdout: "Removed rule from policy local: resources=github.com\n", stderr: "" });
+    expect(await kept.run([kept.sbxPath, "policy", "check", "network", "--sandbox", sandboxName(MARK, RUNNER), "github.com", "--json"])).toMatchObject({ exitCode: 1, stdout: expect.stringContaining('"allowed":false') });
+    // A removal the tool refuses: its own command, status and words are said first, then the answer afterwards.
+    kept.sandboxes.get(sandboxName(MARK, RUNNER))!.rules.add("github.com");
+    kept.rmRefused = "error: unknown flag: --resource";
+    const refused = await takeRuleAway(sbx, sandboxName(MARK, RUNNER), "github.com");
+    expect([refused.gone, refused.answered]).toEqual([false, false]);
+    expect(refused.seen).toBe(`the removal: \`sbx policy rm network --sandbox ${sandboxName(MARK, RUNNER)} --resource github.com --force\` exited 1; it printed: (nothing); and on standard error: error: unknown flag: --resource. Asked afterwards, the tool says it is still allowed: \`sbx policy check network --sandbox ${sandboxName(MARK, RUNNER)} github.com --json\` exited 0; it printed: {"allowed":true,"context":"sandbox:${sandboxName(MARK, RUNNER)}","governance":{"active":false},"resource_type":"net:domain","resource_value":"github.com:443","rule":"00000000-0000-4000-8000-000000000001","target":"github.com:443","type":"network"}; and on standard error: (nothing)`);
+    kept.rmRefused = null;
+    // What is shortened is shortened in the middle: the front of an answer, where JSON says what matters, is kept.
+    expect(clip(`{"allowed": true, ${"x".repeat(600)} end}`)).toMatch(/^\{"allowed": true, x{282} … x{95} end\}$/);
+    expect([clip("  a\n b "), clip(" \n")]).toEqual(["a b", "(nothing)"]);
+    // `stop` as reported: exit 0 and this line; the list then says "stopped".
+    expect(await kept.run([kept.sbxPath, "stop", sandboxName(MARK, RUNNER)])).toEqual({ exitCode: 0, stdout: `Stopped sandbox ${sandboxName(MARK, RUNNER)}\n`, stderr: "" });
+    expect(JSON.parse((await kept.run([kept.sbxPath, "ls", "--json"])).stdout)).toEqual([{ name: sandboxName(MARK, RUNNER), id: "sbx-0", agent: "shell", status: "stopped", last_used_at: expect.any(String), cpus: 2, memory: "4096m", memory_mib: 4096, created_at: expect.any(String), effective_working_dir: "" }]);
+    // The other lines the tool was reported to print (2027-01-01), each at exit 0.
+    expect(await kept.run([kept.sbxPath, "policy", "allow", "network", "--sandbox", sandboxName(MARK, RUNNER), "github.com"])).toEqual({ exitCode: 0, stdout: `Added rule 00000000-0000-4000-8000-000000000001 to policy local (scope: sandbox:${sandboxName(MARK, RUNNER)}): github.com [tcp]\n`, stderr: "" });
+    expect(await kept.run([kept.sbxPath, "rm", "--force", sandboxName(MARK, RUNNER)])).toEqual({ exitCode: 0, stdout: `Removed sandbox ${sandboxName(MARK, RUNNER)}\n`, stderr: "" });
+    expect((await kept.run([kept.sbxPath, "ls", "--json"])).stdout).toBe("[]");
+    // `template rm` without --force and with no terminal: refused (reported from the tool's help and an earlier run).
+    kept.templates.push({ name: "running-man-runner:2.339.1", id: "sha256:t" });
+    expect((await kept.run([kept.sbxPath, "template", "rm", "running-man-runner:2.339.1"])).exitCode).toBe(1);
+    expect(kept.templates).toHaveLength(1);
+    expect((await kept.run([kept.sbxPath, "template", "rm", "running-man-runner:2.339.1", "--force"])).exitCode).toBe(0);
+    expect(kept.templates).toHaveLength(0);
+    expect(parseSandboxes('[{"name":"x","status":"stopped"}]')).toEqual([{ name: "x", running: false }]);
     // The answer is the boolean `allowed` of the tool's JSON, at exit 0 or at exit 1. Reported from a Mac on
     // 2027-01-01: "not allowed" is printed AND exits 1 (the earlier "exits 0 either way" was a mistake of the
     // script that read it). Anything else is "not seen".
@@ -871,15 +916,17 @@ describe("a job", () => {
       prepare(odd);
       return takeRuleAway(createSbx(odd, { path: odd.sbxPath, mark: MARK }), sandboxName(MARK, RUNNER), "release-assets.githubusercontent.com");
     };
-    const command = `\`sbx policy check network --sandbox ${sandboxName(MARK, RUNNER)} release-assets.githubusercontent.com --json\``;
-    expect(await seen(() => {})).toEqual({ gone: true, answered: true, seen: `${command} exited 1; it printed: {"allowed":false,"deny_kind":"default","reason":"no rule allows it"}; and on standard error: (nothing)` });
+    // What is said holds the removal as it was run and how it ended, then the question and its answer.
+    const removal = `the removal: \`sbx policy rm network --sandbox ${sandboxName(MARK, RUNNER)} --resource release-assets.githubusercontent.com --force\` exited 0; it printed: Removed rule from policy local: resources=release-assets.githubusercontent.com; and on standard error: (nothing). Asked afterwards`;
+    const command = `${removal}: \`sbx policy check network --sandbox ${sandboxName(MARK, RUNNER)} release-assets.githubusercontent.com --json\``;
+    expect(await seen(() => {})).toEqual({ gone: true, answered: true, seen: `${command} exited 1; it printed: {"allowed":false,"context":"sandbox:${sandboxName(MARK, RUNNER)}","deny_kind":"implicit","reason":"No matching allow rule (default deny)"}; and on standard error: (nothing)` });
     // An unexpected status holds, though the rule is gone and the tool says so.
-    expect(await seen((m) => (m.checkExitDenied = 2))).toEqual({ gone: false, answered: false, seen: `${command} exited 2; it printed: {"allowed":false,"deny_kind":"default","reason":"no rule allows it"}; and on standard error: (nothing)` });
+    expect(await seen((m) => (m.checkExitDenied = 2))).toEqual({ gone: false, answered: false, seen: `${command} exited 2; it printed: {"allowed":false,"context":"sandbox:${sandboxName(MARK, RUNNER)}","deny_kind":"implicit","reason":"No matching allow rule (default deny)"}; and on standard error: (nothing)` });
     // The status of "not allowed" beside "allowed": true: a contradiction, and a hold.
     expect(await seen((m) => (m.checkContradicts = true))).toMatchObject({ gone: false, answered: false, seen: expect.stringContaining('exited 1; it printed: {"allowed":true') });
     // The status this release first assumed (0) is still an answer.
     expect((await seen((m) => (m.checkExitDenied = 0))).gone).toBe(true);
-    expect(await seen((m) => (m.ruleStays = true))).toMatchObject({ gone: false, answered: true, seen: expect.stringContaining("the tool says it is still allowed: `sbx policy check network") });
+    expect(await seen((m) => (m.ruleStays = true))).toMatchObject({ gone: false, answered: true, seen: expect.stringContaining(`${removal}, the tool says it is still allowed: \`sbx policy check network`) });
 
     // A tool that keeps the rule even so, or whose answer cannot be read: not seen to be gone.
     for (const prepare of [(m: FakeSbxMac) => (m.ruleStays = true), (m: FakeSbxMac) => m.blank.add("policy check"), (m: FakeSbxMac) => (m.checkExitDenied = 2), (m: FakeSbxMac) => (m.checkContradicts = true)]) {
@@ -894,9 +941,10 @@ describe("a job", () => {
     await start(method, await check());
     const taken = mac.sbxArgs().filter((args) => args[1] === "rm" && args[4] === sandboxName(MARK, RUNNER));
     expect(taken).toHaveLength(1);
-    expect(taken[0]![5]).toMatch(/^localhost:\d+$/);
-    expect(taken[0]!.at(-1)).toBe("--force");
-    expect(mac.sandboxes.get(sandboxName(MARK, RUNNER))!.rules.has(taken[0]![5]!)).toBe(false);
+    // In the one form the tool was reported to take (`--resource <target> --force`), by the shared helper.
+    expect(taken[0]).toEqual(ruleRemoval(sandboxName(MARK, RUNNER), taken[0]![6]!));
+    expect(taken[0]![6]).toMatch(/^localhost:\d+$/);
+    expect(mac.sandboxes.get(sandboxName(MARK, RUNNER))!.rules.has(taken[0]![6]!)).toBe(false);
   });
 
   test("what is shared into a job's own sandbox is read before its runner starts: anything of the host's, a writable resolv.conf or an unreadable list starts nothing", async () => {
@@ -1595,7 +1643,13 @@ describe("what the operator reported of the real tool (P-SBX-18 to 23), and what
     for (const prepare of [(m: FakeSbxMac) => (m.ruleStays = true), (m: FakeSbxMac) => m.blank.add("policy check"), (m: FakeSbxMac) => (m.checkExitDenied = 2), (m: FakeSbxMac) => (m.checkContradicts = true)]) {
       const { mac, check } = await setUp({}, prepare);
       const measurement = await check();
-      expect(measurement.hold).toMatchObject({ code: "separation_not_measured", note: "rule_not_removed" });
+      // The separation itself was measured and passed: the hold says so in its own fixed sentence — and it holds.
+      expect(measurement.hold).toMatchObject({ code: "separation_not_measured", note: "rules_left_after_test", detail: HOLD_NOTES.rules_left_after_test });
+      expect(measurement.lines.find((line) => line.what === "data from inside does not reach this host or the neighbouring sandbox")!.ok).toBe(true);
+      expect(engineHoldText("separation_not_measured", measurement.hold!.note).sentence).toBe("The test of separation passed, but what it set up could not be seen to be taken away again, so the measurement does not count. No engine runner is started until a test ends cleanly.");
+      expect(engineHoldText("separation_not_measured").sentence).toContain("the test did not get as far as proving anything");
+      // The counts of the listeners are said beside this hold too (they were said only beside a failed separation line).
+      expect(measurement.hold!.local).toStartWith("connections seen: 2, 2, 0, 2. ");
       expect(measurement.verdict.pass).toBe(false);
       const line = measurement.lines.find((line) => line.what === "the controls' rules are gone again")!;
       expect(line.ok).toBe(false);
@@ -1603,10 +1657,12 @@ describe("what the operator reported of the real tool (P-SBX-18 to 23), and what
       expect(line.observed).toStartWith("not seen to be gone. ");
       expect(line.observed.match(/`sbx policy check network --sandbox rm-[0-9a-f]{8}-probe-\d+-[ab] localhost:\d+ --json` exited \d/g)).toHaveLength(2);
       // An answer this release does not know asks to be reported; a rule the tool plainly says it kept does not.
-      expect(line.observed.includes("This release does not know that answer. Please report it with exactly this: `sbx policy check network")).toBe(!mac.ruleStays);
-      if (mac.ruleStays) expect(line.observed).toContain("the tool says it is still allowed: `sbx policy check network");
+      expect(line.observed.match(/the removal: `sbx policy rm network --sandbox rm-[0-9a-f]{8}-probe-\d+-[ab] --resource localhost:\d+ --force` exited 0; /g)).toHaveLength(2);
+      expect(line.observed.includes("This release does not know that answer. Please report it with exactly this: the removal: `sbx policy rm network")).toBe(!mac.ruleStays);
+      if (mac.ruleStays) expect(line.observed).toContain("Asked afterwards, the tool says it is still allowed: `sbx policy check network");
       // Only the name of a fixed sentence travels: nothing the tool printed.
-      expect(measurement.facts.measured).toMatchObject({ hold: "separation_not_measured", hold_detail: "rule_not_removed" });
+      expect(measurement.facts.measured).toMatchObject({ hold: "separation_not_measured", hold_detail: "rules_left_after_test" });
+      expect(holdOf(measurement.facts.measured, "arm64")).toEqual({ code: "separation_not_measured", detail: HOLD_NOTES.rules_left_after_test });
       expect(JSON.stringify(measurement.facts.measured)).not.toContain("policy check");
       // Asked for with --force all the same; the sandbox, and its rules with it, removed afterwards.
       expect(mac.sbxArgs().filter((args) => args[1] === "rm").every((args) => args.at(-1) === "--force")).toBe(true);
@@ -1891,7 +1947,7 @@ describe("what the second review found", () => {
     expect(muted.facts.measured!["sep.peer"]).toBe("not_measured");
     // "The rule is gone" is the listener's explicit no for a value that was really sent — not the absence of a yes.
     const unsent = await setUp({}, (m) => (m.sendFailsOnceRuleRemoved = true));
-    expect((await unsent.check()).hold).toMatchObject({ code: "separation_not_measured", note: "rule_not_removed" });
+    expect((await unsent.check()).hold).toMatchObject({ code: "separation_not_measured", note: "rules_left_after_test" });
     // The neighbour's own control: a rule of its own, for a port of its own, sent before and after its attempt.
     const { mac, check } = await setUp();
     expect((await check()).hold).toBeNull();
@@ -2185,7 +2241,7 @@ describe("every sandbox is validated before it is given a runner", () => {
     ["a runner in it could not be asked about", (m) => (m.noPgrep = true), "separation_not_measured", "cannot_ask_runner"],
     ["data from inside reaches this host", (m) => m.leaks.add("loopback"), "separation_failed", null],
     ["the control does not arrive, so nothing is proved", (m) => (m.controlBroken = true), "separation_not_measured", null],
-    ["the control's rule is not seen to be gone", (m) => (m.ruleStays = true), "separation_not_measured", "rule_not_removed"],
+    ["the control's rule is not seen to be gone", (m) => (m.ruleStays = true), "separation_not_measured", "rules_left_after_test"],
     ["the runner program is of another architecture", (m) => (m.elf = " 3e 00\n"), "separation_not_measured", null],
     ["the runner program is not there", (m) => (m.elf = ""), "template_missing", "runner_not_found"],
     ["a name on no list answers", (m) => (m.openEgress = true), "engine_egress_not_limited", "egress_seen_open"],

@@ -9,7 +9,7 @@ import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
 import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
 import { FULL_READ_EVERY_MS, STATIC_EVERY_MS } from "../../worker/methods/sbx";
-import { INNER_ADDRESS_SOURCES, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
+import { INNER_ADDRESS_SOURCES, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
 import { VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "../../worker/methods/sbx-probe";
 import { HOLD_NOTES } from "../../shared/separation";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
@@ -145,8 +145,8 @@ describe("a minimum of runners for one repository of a runner group", () => {
  */
 const SBX_ROW_PENDING = "| **LIVE VALIDATION PENDING** |";
 const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-01; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
-/** The rows the report of 2027-01-01 answered in whole or in part: these, and no others. */
-const SBX_ROWS_REPORTED = ["S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47"];
+/** The rows the two reports of 2027-01-01 answered in whole or in part: these, and no others. */
+const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47"];
 function sbxRowStatus(row: string): "pending" | "reported" | "other" {
   const line = row.trimEnd();
   if (/PASSED|VERIFIED BY US|\bACCEPTED\b/.test(line.slice(line.lastIndexOf("| **")))) return "other";
@@ -431,7 +431,7 @@ describe("what the operator reported from the Mac is recorded as reported, and t
     expect(guide).toContain(`another version than ${DEFAULT_RUNNER_VERSION}`);
     expect(guide).toContain("**The digest is always yours to give**");
     expect(guide).toContain("made with **no folder of the Mac's**");
-    expect(guide).toContain("is removed with `--force`");
+    expect(guide).toContain("is removed with `sbx policy rm network --sandbox <name> --resource <target> --force`");
     expect(guide).toContain("is not known to be a second line of defence");
     expect(guide).toContain("cannot tell the two kinds apart");
     expect(security).toContain("Every removal carries `--force`");
@@ -856,8 +856,34 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(guide).toContain("it is never counted as \"not reached\"");
   });
 
-  test("a failed template command is documented as it behaves: what it made is removed, and it no longer says nothing was changed", () => {
-    expect(guide).toContain("**If the command fails after it made its sandbox, it takes away again what it made, and says what is left.**");
+  test("the second run is recorded as reported, and the documents have the removal in the form the tool was reported to take", () => {
+    const second = read("specs/013-engine-runners/evidence/live-run-2027-01-01-second.md");
+    expect(second).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);
+    expect(second).toContain("This project observed none of it.");
+    expect(second).toContain("**none of that was run against a real `sbx` either.**");
+    expect(second).not.toMatch(/\b[Ww]e (saw|observed|measured|verified)\b|\bPASSED\b|\bVERIFIED BY US\b/);
+    for (const heading of ["## As reported", "### Reported as not shown", "## Read from the code and the earlier records (this project's own reading; nothing here was observed on a Mac)", "## Every `sbx` command the worker runs, and what shows its form", "## What the next run will be the first to reach"]) {
+      expect([heading, second.includes(heading)]).toEqual([heading, true]);
+    }
+    expect(second).toContain('error: unexpected argument "github.com": the sandbox name is no longer positional.');
+    expect(second).toContain("**REPORTED from the tool's help and an earlier run; not yet run by the worker**");
+    expect(read("specs/013-engine-runners/evidence/README.md")).toContain("[live-run-2027-01-01-second.md](./live-run-2027-01-01-second.md) | **REPORTED by the operator, 2027-01-01; not verified by us**");
+    expect(live).toContain("[live-run-2027-01-01-second.md](./live-run-2027-01-01-second.md)");
+    // The form the worker sends is the form every document gives, and the old one is nowhere given as the worker's.
+    const form = "policy rm network --sandbox <name> --resource <target> --force";
+    expect(ruleRemoval("<name>", "<target>").join(" ")).toBe(form);
+    for (const text of [method, guide, second, read("specs/013-engine-runners/research.md"), read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n").find((line) => line.startsWith("| S-23 |"))!]) expect(text).toContain(form);
+    expect(method).not.toContain("policy rm network --sandbox <name> <target> --force");
+    expect(read("specs/013-engine-runners/contracts/launch-method.md")).toContain("`policy rm network --sandbox <probe A> --resource localhost:<L1 port> --force`");
+    // The image the tool keeps for itself is never the worker's to remove, and the documents say so.
+    expect(guide).toContain("**The worker never removes it**");
+    expect(method).toContain("**The worker removes no image it did not save as its template.**");
+    expect(method).toContain("`rules_left_after_test`");
+    expect("rules_left_after_test" in HOLD_NOTES).toBe(true);
+  });
+
+  test("a failed template command is documented as it behaves: its sandbox is removed, and it no longer says nothing was changed", () => {
+    expect(guide).toContain("**If the command fails after it made its sandbox, it removes that sandbox, and says what is left.**");
     expect(method).toContain("It never says that nothing was changed once a sandbox was made.");
     expect(read("worker/engine-cli.ts")).not.toContain("and nothing was changed");
   });

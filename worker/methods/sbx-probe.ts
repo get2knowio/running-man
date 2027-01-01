@@ -498,10 +498,13 @@ export async function dataTest(deps: DataDeps, a: string, b: string | null, opti
     };
     if (!(await taken("a", l1, "ruleGone"))) ruleLeft.add("a");
     if (l3 && !(await taken("b", l3, "ruleGoneB"))) ruleLeft.add("b");
-    if (ruleLeft.size > 0) holdWith(held("separation_not_measured", "rule_not_removed", notGone.join(" | ")));
     const plural = b !== null;
+    const goneLine = plural ? "the controls' rules are gone again" : "the control's rule is gone again";
+    // Where every test of separation passed, the hold says so in a sentence of its own: only the clean-up failed.
+    // It holds all the same. What the tool said is in the line below, whole; beside the hold go the counts.
+    if (ruleLeft.size > 0) holdWith(held("separation_not_measured", judged.hold === null ? "rules_left_after_test" : "rule_not_removed", `${counted}. The line "${goneLine}" says what was seen`));
     lines.push({
-      what: plural ? "the controls' rules are gone again" : "the control's rule is gone again",
+      what: goneLine,
       ok: ruleLeft.size === 0,
       observed: ruleLeft.size === 0 ? `the tool says the port${plural ? "s are" : " is"} not allowed, and nothing arrived after` : `not seen to be gone. ${notGone.join(" | ")}`,
     });
