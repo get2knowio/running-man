@@ -5,7 +5,7 @@ import { compareVersions, MIN_DRAINING_SERVER, MIN_RECONCILING_WORKER, MIN_SELF_
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.14.1");
+    expect(VERSION).toBe("0.14.2");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -66,6 +66,15 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.14.2 corrects the sandbox kind after its second run on a real machine: a worker change, no stored-data change, no worker refused", () => {
+    // The worker takes a rule away in the form the tool accepts, removes a template without a prompt, and leaves the tool's own
+    // cached image alone. A host that never turned the kind on is served as by 0.14.1.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_DRAINING_SERVER).toBe("0.12.0");
+    expect(UPDATE_FLOOR).toBeNull();
+    expect(compareVersions("0.14.2", "0.14.1")).toBe(1);
   });
 
   test("0.14.1 corrects the sandbox kind after its first run on a real machine: a worker change, no stored-data change, no worker refused", () => {
