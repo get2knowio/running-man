@@ -150,6 +150,7 @@ running-man-worker check
   template. The tool was reported to keep a second image of a saved template
   (`sandbox-kit-assembled`, under a tag of its own choosing); that one is removed only if the command saw itself make it at
   the save and it is still the same image — otherwise it says so, lists what is there, and leaves it to you. `check` counts such images and never judges them.
+  **If the command fails after it made its sandbox, it takes away again what it made, and says what is left.** It removes the sandbox. The tool was also reported (2027-01-01) to keep a `sandbox-kit-assembled` image of that sandbox although nothing was ever saved: the command lists the tool's images before it makes anything and again afterwards, and removes such an image only when exactly one is there that was not there before — then it asks the tool again and says whether it is gone. Anything else that is new is named and left to you, with the command to remove it; a list that cannot be read is said to be unread, never taken for empty. Where a step failed on an answer of the tool's, the command prints the exact `sbx` command, its exit status and what it printed, and asks you to report it: several of these steps (`sbx stop`, `sbx template save`, how the list shows a stopped sandbox and a saved template) have never been seen by this project.
   The template is looked for in `sbx template ls` as `running-man-runner` or `docker.io/library/running-man-runner` with exactly its tag, and is used only while it has the id and digest it was saved with. If a save succeeds and the list does not show it there — how the tool lists a saved template was never reported — the command says exactly that, records nothing, and prints what is new in the list for you to remove. A template
   is used only with the runner it was saved with: record another runner with `enable` and the
   template goes out of use (the command says so) until you save one again. `engine sbx template`
@@ -180,7 +181,7 @@ runners are not affected.
 | `host_agent_forwarded` | SSH agent forwarding is on, a socket path is set, `SBX_SSH_AGENT_SOCK` is in the worker's environment, or a setting could not be read (no output is not "off") | `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart`; leave `ssh.agentSocketPath` unset |
 | `host_agent_reachable` | inside a test sandbox the agent's variable was set, or a socket was found whose name looks like an agent's, or one that answers as an agent — on any filesystem of the sandbox, `/run`, `/tmp` and `/dev/shm` included | do not use this kind on this host; report what `check` says |
 | `host_credential_injectable` | a credential is stored in the tool — for all sandboxes or for one, which this release cannot tell apart yet — or the list could not be read | `sbx secret ls --global` and `sbx secret ls`; remove each |
-| `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test, the rule a test sandbox was given for one port of this Mac could not be seen to be taken away again (or that sandbox is still there) — or the last test is older than fifteen minutes | `running-man-worker check` says which step did not succeed |
+| `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test, no program to listen with was found inside a test sandbox or its own address could not be read there, the rule a test sandbox was given for one port of this Mac could not be seen to be taken away again (or that sandbox is still there) — or the last test is older than fifteen minutes | `running-man-worker check` says which step did not succeed |
 | `separation_failed` | data sent from inside a test sandbox arrived where it must not | do not use this kind on this host; report it |
 | `engine_tool_missing`, `engine_tool_too_old`, `engine_tool_not_usable` | `sbx` is not where it was recorded (or is not a program only you can change), is too old, or what it prints cannot be read | install or update it, `sbx diagnose`, then `running-man-worker engine sbx enable` |
 | `engine_daemon_down` | the Docker Sandboxes daemon is not running for the worker's account | `sbx daemon start` — the worker never starts it for you |
@@ -199,7 +200,9 @@ sandbox alone until it is five minutes old, and removes an older one as cut shor
 The dashboard and `running-man-worker check` give the reason and the command in full. After you
 change something, `running-man-worker check` measures again at once; otherwise the worker reads the
 settings again about every 60 seconds, and the server asks for a whole new check of the kind
-every 5 minutes, held or not: a job is started only on a test that is less than fifteen minutes
+every 5 minutes, held or not — also while the kind's maximum on the host is 0 and nothing can be
+started (reported from a Mac, 2027-01-01: two test sandboxes for about half a minute, about every
+five minutes): a job is started only on a test that is less than fifteen minutes
 old, and the settings and the network policy are read again at the launch itself. Beside a reason
 the dashboard shows only fixed sentences; what a tool actually printed, and paths of your Mac, stay
 in the worker's log on the Mac (`running-man-worker service logs`) and in `check`'s output.
@@ -221,6 +224,24 @@ proves nothing. The test therefore sends **data**:
 - two more, at the Mac's own network address with and without a proxy. No control can be sent to
   that address, so nothing arriving there proves nothing; these two can only show that data *did*
   cross.
+
+The listener inside the other test sandbox is started with whatever that sandbox's image holds:
+`python3` first, then `socat`, then `nc`; and the sandbox's own address is read with `python3`,
+then `ip`, then from `/etc/hosts`, then with `hostname`. The image was reported (2027-01-01) to
+hold `python3` and `socat` and neither `nc` nor `hostname`. `check` says which one it used, in a
+line of its own:
+
+```text
+PASS  a listener inside the neighbouring sandbox, and that sandbox's own address: listening with python3; the address read from python3
+```
+
+Whatever listens reads at most 256 bytes of a connection, answers nothing, and ends by itself
+after two minutes. That it really hears is not taken on trust: the sandbox sends a value to its
+own listener before and after the other sandbox tries it, and both must be heard. Where no
+program to listen with is found, or no address can be read, or the listener did not hear its own
+sandbox, that line reads `FAIL` and names what was missing, "Another job's sandbox" reads **not
+measured**, and the kind is held (`separation_not_measured`) — it is never counted as "not
+reached".
 
 Only when the control arrived both times and none of the others did is a job said to be kept
 apart — and "did not arrive" counts only while the listener could have received it: one that was
@@ -440,8 +461,14 @@ it. Whether the job passed is what GitHub says, shown as the job's result.
   once the sandbox is seen to be gone.
 - A rule the worker takes away from a sandbox — the two download rules of the sandbox a template is
   made in, and the one rule each of a check's two test sandboxes is given for a port of this Mac — is removed with `--force` (without it the tool keeps
-  the rule when there is no terminal) and then asked about. Only the tool's explicit "not allowed"
-  counts as removed: otherwise that sandbox is not used, and a check holds the kind.
+  the rule when there is no terminal) and then asked about with `sbx policy check network … --json`.
+  Only the tool's explicit "not allowed" counts as removed: its JSON answer with `"allowed": false`,
+  at exit status 0 or 1. (The tool was reported, 2027-01-01, to exit with 1 when the answer is "not
+  allowed"; worker 0.14.0 took that status for a failure, so it could confirm no removal at all —
+  `engine sbx template` stopped there, and every check held the kind.) Any other status, no JSON,
+  no such field, or status 1 beside `"allowed": true` is "not seen to be gone": that sandbox is not
+  used, and a check holds the kind — and the line says the exact command, its status and what it
+  printed, for you to report.
 - The one-job configuration from GitHub is handed to the sandbox on standard input, once. On the
   Mac it is never an argument, an environment variable, a file or a line in a log. **Inside the
   sandbox** the launcher reads it and exports it to the runner's own process as

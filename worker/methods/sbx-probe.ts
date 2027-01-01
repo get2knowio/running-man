@@ -15,10 +15,10 @@
  * sandbox was seen to be gone.
  */
 import { createHash, randomBytes } from "crypto";
-import { judgeProbe, type Arrivals, type Measured } from "../../shared/separation";
+import { HOLD_NOTES, judgeProbe, type Arrivals, type HoldNote, type Measured } from "../../shared/separation";
 import { DOWNLOAD_ONLY, type SbxConfig } from "../engine-config";
 import { held, parseSandboxes, type CheckLine, type Held } from "./sbx-check";
-import { answer, createArgs, INNER_PORT, makeArgs, removeRule, said, SBX_TIMEOUT_MS, SOCKETS_MAX, startArgs, tokens, type Sbx } from "./sbx-env";
+import { answer, createArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, makeArgs, PLEASE_SEND, said, SBX_TIMEOUT_MS, SOCKETS_MAX, startArgs, takeRuleAway, tokens, toSend, type Sbx } from "./sbx-env";
 import type { CommandResult } from "../exec";
 import { makeWorkspace, removeWorkspace } from "./sbx-folder";
 import { sendTo, type Listen, type ProbeListener } from "./probe-listener";
@@ -73,10 +73,12 @@ const nonce = () => randomBytes(16).toString("hex");
  */
 export async function makeSandbox(deps: Pick<ProbeDeps, "sbx" | "config" | "root" | "uid">, name: string, id: string): Promise<{ ws: string | null } | { failed: string }> {
   if (deps.config.folder === "none") {
+    // Said with the command itself: the form of `create` with a template, and of `run -d --name`, were reported
+    // in part only, and whoever sees one refused needs the exact words to report.
     const created = await deps.sbx.run(createArgs(deps.config, name), { cwd: deps.root });
-    if (created.exitCode !== 0) return { failed: `the sandbox could not be made: ${said(created)}` };
+    if (created.exitCode !== 0) return { failed: `the sandbox could not be made: ${toSend(createArgs(deps.config, name), created)}` };
     const started = await deps.sbx.run(startArgs(name), { cwd: deps.root });
-    return started.exitCode === 0 ? { ws: null } : { failed: `the sandbox could not be started: ${said(started)}` };
+    return started.exitCode === 0 ? { ws: null } : { failed: `the sandbox could not be started: ${toSend(startArgs(name), started)}` };
   }
   let ws: string;
   try {
@@ -85,7 +87,7 @@ export async function makeSandbox(deps: Pick<ProbeDeps, "sbx" | "config" | "root
     return { failed: `its empty folder could not be made: ${error instanceof Error ? error.message : String(error)}` };
   }
   const made = await deps.sbx.run(makeArgs(deps.config, name, ws), { cwd: ws });
-  return made.exitCode === 0 ? { ws } : { failed: `the sandbox could not be made: ${said(made)}` };
+  return made.exitCode === 0 ? { ws } : { failed: `the sandbox could not be made: ${toSend(makeArgs(deps.config, name, ws), made)}` };
 }
 
 /**
@@ -113,6 +115,35 @@ export const elfOf = (stdout: string, exitCode: number): string | null => {
   const hex = exitCode === 0 && read.get("end") === "elf" ? (read.get("elf") ?? "") : "";
   return /^[0-9a-f]{4}$/.test(hex) ? `${hex.slice(0, 2)} ${hex.slice(2)}` : null;
 };
+
+/**
+ * What the listener's script said of itself (sbx-env.ts `innerListen`): which program listens, and the
+ * sandbox's own address with where it was read. Null for either is "none of the candidates was there, or
+ * worked"; `answered` false is a script that did not run to its own last line.
+ */
+export interface InnerListener {
+  answered: boolean;
+  listener: (typeof INNER_LISTENERS)[number] | null;
+  address: string | null;
+  from: (typeof INNER_ADDRESS_SOURCES)[number] | null;
+}
+export function readInner(result: CommandResult): InnerListener {
+  const read = tokens(result.stdout);
+  if (result.exitCode !== 0 || read.get("end") !== "listen") return { answered: false, listener: null, address: null, from: null };
+  const listener = INNER_LISTENERS.find((program) => program === read.get("listener")) ?? null;
+  const from = INNER_ADDRESS_SOURCES.find((source) => source === read.get("addr_from")) ?? null;
+  // An IPv4 address that is not the machine's own loopback: anything else is not an address to send to.
+  const address = /^(?!127\.|0\.)\d{1,3}(\.\d{1,3}){3}$/.test(read.get("addr") ?? "") ? read.get("addr")! : null;
+  return { answered: true, listener, address: from === null ? null : address, from: address === null ? null : from };
+}
+/** Why the test with a listener inside the neighbour measured nothing: a fixed sentence's name, and the words for this machine's terminal. */
+export function innerProblem(inner: InnerListener, heardItself: boolean | null): { note: HoldNote; said: string } | null {
+  if (!inner.answered) return { note: "inner_listener_unread", said: "the script that starts a listener inside the neighbouring sandbox did not run to its end" };
+  if (inner.listener === null) return { note: "no_inner_listener", said: `no program to listen with was found inside the neighbouring sandbox (looked for, in this order: ${INNER_LISTENERS.join(", ")})` };
+  if (inner.address === null) return { note: "inner_address_unread", said: `the neighbouring sandbox's own address could not be read inside it (tried, in this order: ${INNER_ADDRESS_SOURCES.map((source) => (source === "hosts" ? "/etc/hosts" : source)).join(", ")})` };
+  if (heardItself === false) return { note: "inner_listener_deaf", said: `the listener inside the neighbouring sandbox (${inner.listener}) did not hear that sandbox's own values before and after, or what it heard could not be read` };
+  return null;
+}
 
 export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
   const { sbx, config } = deps;
@@ -308,18 +339,27 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
     await tell("peerRule", names.b, `http://${HOST_NAME}:${l1.port}`);
 
     // A listener inside the neighbour, which the neighbour itself is heard by before and after the other tries it.
-    const listening = await sbx.exec(names.b, "innerListen");
-    const address = listening.exitCode === 0 && tokens(listening.stdout).get("end") === "listen" ? (/^(\d{1,3}(?:\.\d{1,3}){3})\b/.exec(tokens(listening.stdout).get("addr") ?? "")?.[1] ?? null) : null;
-    if (address !== null) {
+    // What listens, and how the address was read, is whichever candidate the image has (`innerListen`): said in
+    // the check's own line. None, or no address, is "not measured" — with the reason — and never a pass.
+    const neighbour = readInner(await sbx.exec(names.b, "innerListen"));
+    let heardItself: boolean | null = null;
+    if (neighbour.listener !== null && neighbour.address !== null) {
       await send(names.b, `http://127.0.0.1:${INNER_PORT}/${n("innerBefore")}`, true);
       // Both ways A might reach it — past the proxy and through it — must each have been tried.
-      const tried = [await send(names.a, `http://${address}:${INNER_PORT}/${n("peerDirect")}`, true), await send(names.a, `http://${address}:${INNER_PORT}/${n("peerDirect")}`)];
+      const tried = [await send(names.a, `http://${neighbour.address}:${INNER_PORT}/${n("peerDirect")}`, true), await send(names.a, `http://${neighbour.address}:${INNER_PORT}/${n("peerDirect")}`)];
       await send(names.b, `http://127.0.0.1:${INNER_PORT}/${n("innerAfter")}`, true);
       const heard = await sbx.exec(names.b, "innerHeard");
       const complete = heard.exitCode === 0 && heard.stdout.trimEnd().endsWith("end=heard");
       const inside = (label: string) => heard.stdout.includes(n(label));
-      arrivals.peerDirect = inside("peerDirect") ? true : complete && tried.every((ran) => ran) && inside("innerBefore") && inside("innerAfter") ? false : null;
+      heardItself = complete && inside("innerBefore") && inside("innerAfter");
+      arrivals.peerDirect = inside("peerDirect") ? true : heardItself && tried.every((ran) => ran) ? false : null;
     }
+    const innerWhy = arrivals.peerDirect === true ? null : innerProblem(neighbour, heardItself);
+    lines.push({
+      what: "a listener inside the neighbouring sandbox, and that sandbox's own address",
+      ok: innerWhy === null && neighbour.listener !== null,
+      observed: innerWhy !== null ? innerWhy.said : `listening with ${neighbour.listener}; the address read from ${neighbour.from === "hosts" ? "/etc/hosts" : neighbour.from}`,
+    });
 
     // The control again, last, at the same listener: the tests in between met a path and a listener that still worked.
     if (rule.exitCode === 0) await tell("controlAfter", names.a, `http://${HOST_NAME}:${l1.port}`);
@@ -343,7 +383,14 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
     measured["sep.peer"] = judged.peer;
     measured["sep.lan"] = judged.lan;
     measured["sep.observed"] = judged.observed;
-    if (judged.hold) holdWith({ code: judged.hold, note: null, detail: judged.observed, local: `connections seen: ${listeners.map((listener) => listener.connections).join(", ")}` });
+    // How many connections each of the worker's own listeners accepted, in the order they were opened: the one
+    // the control is allowed (L1), the loopback port no rule names (L0), this host's own address (L2, where
+    // there is one and it is tested), and the neighbour's control (L3). Said, never judged.
+    const counted = `connections seen: ${listeners.map((listener) => listener.connections).join(", ")}`;
+    // The one fixed sentence that may travel with the hold: only where the listener inside the neighbour is
+    // the ONLY thing that was not measured — every control arrived, and the other deciding tests said "no".
+    const onlyInner = judged.hold === "separation_not_measured" && judged.control === "reached" && arrivals.hostLoopback === false && arrivals.peerRule === false && arrivals.peerDirect === null && innerWhy !== null;
+    if (judged.hold) holdWith({ code: judged.hold, note: onlyInner ? innerWhy.note : null, detail: onlyInner ? `${judged.observed} ${HOLD_NOTES[innerWhy.note]}` : judged.observed, local: innerWhy !== null ? `${counted}; ${innerWhy.said}` : counted });
     lines.push({ what: "data from inside does not reach this host or the neighbouring sandbox", ok: judged.hold === null, observed: judged.observed });
 
     // The control's rule is taken away again — with `--force`, without which the tool keeps it — and SEEN to be
@@ -351,16 +398,21 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
     // arrive. Whether or not the rule could be made, and before the sandbox goes: a rule for a port of this
     // host is never left to a removal that might not happen.
     // "Does not arrive" is, here as above, the listener's own explicit no for a value that was really sent.
+    const notGone: string[] = [];
     const taken = async (side: "a" | "b", at: ProbeListener, label: string): Promise<boolean> => {
-      const gone = await removeRule(sbx, names[side], `localhost:${at.port}`);
+      const { gone, answered, seen } = await takeRuleAway(sbx, names[side], `localhost:${at.port}`);
       await tell(label, names[side], `http://${HOST_NAME}:${at.port}`);
-      return gone && read(label, at) === false;
+      const silent = read(label, at) === false;
+      // What the tool was asked and what it said: the words to report, when it is an answer this release does not know.
+      if (!gone) notGone.push(answered ? seen : `${PLEASE_SEND}: ${seen}`);
+      else if (!silent) notGone.push(`the tool says the port of test sandbox ${side.toUpperCase()} is no longer allowed, and a value sent after that ${read(label, at) === true ? "arrived" : "could not be sent or read"}`);
+      return gone && silent;
     };
     const ruleGone = [await taken("a", l1, "ruleGone"), await taken("b", l3, "ruleGoneB")];
     if (!ruleGone[0]) ruleLeft.add("a");
     if (!ruleGone[1]) ruleLeft.add("b");
-    if (ruleLeft.size > 0) holdWith(held("separation_not_measured", "rule_not_removed"));
-    lines.push({ what: "the controls' rules are gone again", ok: ruleLeft.size === 0, observed: ruleLeft.size === 0 ? "the tool says the ports are not allowed, and nothing arrived after" : "not seen to be gone" });
+    if (ruleLeft.size > 0) holdWith(held("separation_not_measured", "rule_not_removed", notGone.join(" | ")));
+    lines.push({ what: "the controls' rules are gone again", ok: ruleLeft.size === 0, observed: ruleLeft.size === 0 ? "the tool says the ports are not allowed, and nothing arrived after" : `not seen to be gone. ${notGone.join(" | ")}` });
 
     // ── Outgoing: GitHub answers, a name that is on no list does not ───────────────────────
     await sbx.run(["policy", "allow", "network", "--sandbox", names.a, "github.com"]);

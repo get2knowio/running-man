@@ -31,6 +31,7 @@ import {
   readBlocked,
   readSbxConfig,
   githubAllowList,
+  parseBlockedLog,
   BUILD_GROUPS,
   SBX_OFFERING,
   writeSbxConfig,
@@ -41,8 +42,8 @@ import { readLimit, writeOfferingLimit } from "./limits";
 import type { Io } from "./main";
 import type { MethodContext } from "./method";
 import { createSbxMethod, markOf, type SbxMeasurement, type SbxOptions } from "./methods/sbx";
-import { findTemplate, isKit, parseSandboxes, parseTemplates, shownTemplate, staticCheck, templateForms, type CheckLine, type Held, type ListedTemplate } from "./methods/sbx-check";
-import { createArgs, createSbx, removeRule, said, startArgs, templateName, tokens } from "./methods/sbx-env";
+import { findTemplate, isKit, NOT_RUNNING, parseSandboxes, parseTemplates, shownTemplate, staticCheck, templateForms, type CheckLine, type Held, type ListedTemplate } from "./methods/sbx-check";
+import { createArgs, createSbx, said, startArgs, takeRuleAway, templateName, tokens, toSend } from "./methods/sbx-env";
 import { DOWNLOAD_RULES, elfOf, sharedMounts } from "./methods/sbx-probe";
 import { makeRoot } from "./methods/sbx-folder";
 import type { Platform } from "./platform";
@@ -288,36 +289,104 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
   }
   const key = (image: ListedTemplate) => `${image.repository}:${image.tag}@${image.id ?? ""}`;
   const listedBefore = new Set(before.map(key));
-  const failed = (why: string, seen?: string): number => {
-    io.err(`${why}${seen ? ` (${seen})` : ""}. No template was saved, and nothing was changed.`);
+  /** Whether the command ended with a template recorded, with the tool's list not showing it (said in full there), or failed at a step. */
+  let outcome: "saved" | "unlisted" | "failed" = "failed";
+  /** Whether a failure named an answer of the tool's: the owner is then asked to report it. */
+  let toldTool = false;
+  const failed = (why: string, seen?: string, tool = false): number => {
+    toldTool ||= tool;
+    io.err(`${why}${seen ? ` (${seen})` : ""}. No template was saved.`);
     return REFUSED;
+  };
+  /** One sandbox as the tool's own list gives it, for the owner to report: its entry, or that it is not there. */
+  const listedAs = (stdout: string): string => {
+    try {
+      const list: unknown = JSON.parse(stdout);
+      const entry = Array.isArray(list) ? list.find((item) => typeof item === "object" && item !== null && (item as { name?: unknown }).name === name) : undefined;
+      return entry === undefined ? "the list does not hold it" : `its entry: ${JSON.stringify(entry).slice(0, 300)}`;
+    } catch {
+      return `it printed: ${stdout.replace(/\s+/g, " ").trim().slice(0, 200) || "(nothing)"}`;
+    }
+  };
+  /**
+   * After a failure, what the command made is taken away again, and what is left is said as it is. The sandbox
+   * first. Then the image the tool keeps of a sandbox (`sandbox-kit-assembled:<tag>`; reported left behind by a
+   * run that failed before the save, 2027-01-01): by the rule the worker has for such an image — it is removed
+   * only when this command SAW itself make it, which here means that exactly one is listed now that was not
+   * listed before the sandbox was made. Anything else that is new is named, and left.
+   */
+  const tidy = async (): Promise<void> => {
+    const listed = await sbx.run(["ls", "--json"]).catch(() => null);
+    const here = listed && listed.exitCode === 0 ? parseSandboxes(listed.stdout) : null;
+    if (here === null) io.err(`Whether the sandbox ${name} is gone could not be read. Look with \`sbx ls\`; if it is still there: \`sbx rm --force ${name}\`.`);
+    else if (here.some((sandbox) => sandbox.name === name)) io.err(`The sandbox ${name} is still there: \`sbx rm --force ${name}\`. (The worker's service also removes it once it is thirty minutes old.)`);
+    const after = await images().catch(() => null);
+    if (after === null) {
+      io.err("Whether the tool kept an image of that sandbox could not be read: look with `sbx template ls`, and remove a `sandbox-kit-assembled` image that was not there before with `sbx template rm <name>`.");
+      return;
+    }
+    const fresh = after.filter((image) => !listedBefore.has(key(image)));
+    if (fresh.length === 0) {
+      if (here !== null && !here.some((sandbox) => sandbox.name === name)) io.err("The sandbox it was made in is removed, and the tool lists the same images as before: nothing is left of this run.");
+      return;
+    }
+    const kit = fresh.length === 1 && isKit(fresh[0]!) ? fresh[0]! : null;
+    if (kit === null) {
+      io.err(`Listed by the tool now and not before this command: ${fresh.map(shownTemplate).join(", ")}. This command removes such an image only when exactly one appeared and it is a \`sandbox-kit-assembled\` image, so it removed none. If they are what this run left behind, and are not in use: ${fresh.map((image) => `\`sbx template rm ${isKit(image) ? kitName(image) : shownTemplate(image)}\``).join(", ")}.`);
+      return;
+    }
+    const removal = ["template", "rm", kitName(kit)];
+    const removed = await sbx.run(removal).catch(() => null);
+    const again = await images().catch(() => null);
+    if (again !== null && !again.some((image) => key(image) === key(kit))) io.err(`The tool had kept an image of that sandbox, ${kitName(kit)}, which was not listed before this command. This command saw itself make it, and removed it: nothing is left of this run.`);
+    else io.err(`The tool keeps an image of that sandbox, ${kitName(kit)}, which was not listed before this command, and it ${again === null ? "could not be seen to be removed" : "is still listed"}: \`sbx template rm ${kitName(kit)}\`. ${toSend(removal, removed)}.`);
   };
   try {
     const shape = { ...config, template: null };
     const created = await sbx.run(createArgs(shape, name), { cwd: root });
-    if (created.exitCode !== 0) return failed("The sandbox to make the template in could not be made", said(created));
+    if (created.exitCode !== 0) return failed("The sandbox to make the template in could not be made", toSend(createArgs(shape, name), created), true);
     const started = await sbx.run(startArgs(name), { cwd: root });
-    if (started.exitCode !== 0) return failed("That sandbox could not be started", said(started));
+    if (started.exitCode !== 0) return failed("That sandbox could not be started", toSend(startArgs(name), started), true);
     const shared = sharedMounts(await sbx.exec(name, "mounts"), null);
-    if (shared === null || shared.shared.length > 0 || shared.resolvWritable) return failed("Something of this Mac's is shared into that sandbox, or what is shared could not be read");
+    if (shared === null || shared.shared.length > 0 || shared.resolvWritable) return failed("Something of this Mac's is shared into that sandbox, or what is shared could not be read", shared === null ? "its mounts could not be read to their end" : shared.shared.length > 0 ? `shared in: ${shared.shared.slice(0, 3).join(", ")}` : "/etc/resolv.conf is shared so that it can be written");
     for (const rule of DOWNLOAD_RULES) {
-      const allowed = await sbx.run(["policy", "allow", "network", "--sandbox", name, rule]);
-      if (allowed.exitCode !== 0) return failed(`${rule} could not be allowed for that sandbox`, said(allowed));
+      const allow = ["policy", "allow", "network", "--sandbox", name, rule];
+      const allowed = await sbx.run(allow);
+      if (allowed.exitCode !== 0) return failed(`${rule} could not be allowed for that sandbox`, toSend(allow, allowed), true);
     }
     io.out(`Downloading the Actions runner ${config.runner.version} in a sandbox of this host's own, and checking its SHA-256…`);
     const fetched = await sbx.exec(name, "download", { args: [config.runner.version, config.runner.sha256], timeoutMs: 15 * 60_000 });
-    if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") return failed("The runner could not be downloaded, or its SHA-256 is not the one recorded", said(fetched));
+    if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") {
+      // What the sandbox was not allowed to reach while it downloaded, read before the sandbox goes: GitHub may
+      // serve the archive from a name that is not one of the two it is allowed (acceptance row S-20).
+      const log = await sbx.run(["policy", "log", name, "--json"]).catch(() => null);
+      const blockedNames = log && log.exitCode === 0 ? parseBlockedLog(log.stdout) : null;
+      const blockedSaid = blockedNames === null ? "what the tool blocked meanwhile could not be read" : Object.keys(blockedNames).length === 0 ? "the tool blocked no connection of that sandbox meanwhile" : `meanwhile the tool blocked connections of that sandbox to: ${Object.keys(blockedNames).slice(0, 8).join(", ")} — if the archive is served from one of them, that is why; report the name`;
+      return failed("The runner could not be downloaded, or its SHA-256 is not the one recorded", `the download ended with exit ${fetched.exitCode} and said: ${said(fetched)}; ${blockedSaid}`);
+    }
     const read = await sbx.exec(name, "elf");
-    if (elfOf(read.stdout, read.exitCode) !== "b7 00") return failed("The runner program in that sandbox is not ARM64");
+    const elf = elfOf(read.stdout, read.exitCode);
+    if (elf !== "b7 00") return failed("The runner program in that sandbox is not ARM64", `bytes 18 and 19 of its program: ${elf ?? "not read"}; needed: b7 00`);
     // Nothing of the download is to be carried into what is saved: both rules are taken away, and seen to be gone.
-    for (const rule of DOWNLOAD_RULES) if (!(await removeRule(sbx, name, rule))) return failed(`The rule for ${rule} could not be seen to be taken away again`);
-    // The tool saves a stopped sandbox only (reported).
+    for (const rule of DOWNLOAD_RULES) {
+      const { gone, answered, seen } = await takeRuleAway(sbx, name, rule);
+      if (!gone) return failed(`The rule for ${rule} could not be seen to be taken away again`, seen, !answered);
+    }
+    // The tool saves a stopped sandbox only (reported). The form of `stop`, and the word the list has for a
+    // stopped sandbox, were never reported: what each said is printed when it is not what this release knows.
     const stopped = await sbx.run(["stop", name]);
     const after = await sbx.run(["ls", "--json"]);
     const now = after.exitCode === 0 ? parseSandboxes(after.stdout)?.find((sandbox) => sandbox.name === name) : undefined;
-    if (now === undefined || now.running !== false) return failed("That sandbox could not be seen to be stopped", said(stopped));
-    const save = await sbx.run(["template", "save", name, saved], { timeoutMs: 10 * 60_000 });
-    if (save.exitCode !== 0) return failed("The template could not be saved", said(save));
+    if (now === undefined || now.running !== false) {
+      return failed(
+        "That sandbox could not be seen to be stopped",
+        `${toSend(["stop", name], stopped)}. Then \`sbx ls --json\` exited ${after.exitCode}; ${listedAs(after.stdout)}. A stopped sandbox is known by one of the words ${NOT_RUNNING.join(", ")}`,
+        true
+      );
+    }
+    const saving = ["template", "save", name, saved];
+    const save = await sbx.run(saving, { timeoutMs: 10 * 60_000 });
+    if (save.exitCode !== 0) return failed("The template could not be saved", toSend(saving, save), true);
     const have = await images();
     const fresh = have?.filter((image) => !listedBefore.has(key(image))) ?? [];
     const mine = have === null ? [] : findTemplate(have, saved);
@@ -325,22 +394,30 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
       // The save said it worked, and the tool's list does not show the template where this release looks for it.
       // Under what repository and tag a saved template is listed was never reported: so this is said in full, the
       // template is not recorded, and whatever is new in the list is named for the owner to remove.
+      outcome = "unlisted";
       io.err(`\`sbx template save\` exited 0, but ${have === null ? "the tool's templates could not be listed afterwards" : mine.length === 0 ? "the tool's list does not show the template" : "the tool lists it more than once"}. Looked for: ${lookedFor(saved)}.`);
       if (have !== null) io.err(fresh.length > 0 ? `Listed now and not before the save: ${fresh.map(shownTemplate).join(", ")}.` : "Nothing is listed now that was not listed before the save.");
       io.err("No template was recorded: sandboxes go on downloading and verifying the runner, as before.");
       io.err(have === null || fresh.length === 0 ? "Look with `sbx template ls`; if the save left a template or an image behind, remove it with `sbx template rm <name>`." : `If those are what this save left behind, remove them: ${fresh.map((image) => `\`sbx template rm ${shownTemplate(image)}\``).join(", ")}. Please report what was listed: this release does not know that form.`);
+      io.err("To report it, send what `sbx template ls --format json` prints now (it holds names and ids of images, no secret).");
       return REFUSED;
     }
     // The second image, recorded only if this save was seen to bring it about: exactly one, not listed before.
     const kits = fresh.filter(isKit);
     const kit = kits.length === 1 ? kits[0]! : null;
     await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateKit: kit ? { name: kitName(kit), id: kit.id } : null, templateImage: { id: mine[0]!.id, digest: mine[0]!.digest } });
+    outcome = "saved";
     io.out(`Saved ${saved}: the Actions runner ${config.runner.version}, verified by SHA-256, on the tool's stock image.`);
     io.out("Sandboxes are made from it from now on, without a pull and without a download by the worker.");
     io.out("`running-man-worker check` tests a sandbox made from it; until that has passed, nothing is started. `running-man-worker engine sbx template --remove` goes back.");
     return OK;
   } finally {
     await sbx.run(["rm", "--force", name]).catch(() => null);
+    if (outcome === "failed") {
+      // Also when the command was cut short: what it made is looked for, and what is left is said.
+      await tidy().catch(() => io.err(`What this run left behind could not be looked at: \`sbx ls\` and \`sbx template ls\` show it; the sandbox was ${name}.`));
+      if (toldTool) io.err("If that is an answer of the tool's that this release does not know, please report it with exactly the command and the output printed above.");
+    }
   }
 }
 

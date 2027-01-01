@@ -72,6 +72,63 @@ export const SOCKETS_MAX = 200;
  */
 const FIND_SOCKETS = "timeout 30 find / \\( -path /proc -o -path /sys \\) -prune -o -type s -print 2>/dev/null";
 
+/** Where the listener inside a test sandbox keeps what it read. */
+const INNER_OUT = "/tmp/rm-probe.out";
+/** The listener inside ends by itself after this long, whatever program it is. */
+const INNER_SECONDS = 120;
+/**
+ * A Python program as ONE argument of one line: `python3 -c 'exec("…")'`. The lines are joined by the two
+ * characters `\n`, which Python reads as line ends inside the string; a quote or a backslash of the program is
+ * escaped for that string. No single quote may be in it — it stands between the shell's single quotes.
+ */
+export const pythonLine = (lines: readonly string[]): string => {
+  const source = lines.map((line) => line.replace(/\\/g, "\\\\").replace(/"/g, '\\"')).join("\\n");
+  if (source.includes("'")) throw new Error("a Python line for a fixed script may hold no single quote");
+  return `python3 -c 'exec("${source}")'`;
+};
+/**
+ * The first choice: Python's own sockets (`python3` was reported present in the stock image). It binds and
+ * listens BEFORE it answers the shell — so exit 0 means a socket is listening — then goes on without a terminal.
+ * At most 64 connections, at most 256 bytes read of each, nothing written to any, ended by an alarm.
+ */
+export const PYTHON_LISTENER: readonly string[] = [
+  "import os,signal,socket",
+  "s=socket.socket()",
+  "s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)",
+  `s.bind(("0.0.0.0",${INNER_PORT}))`,
+  "s.listen(16)",
+  "if os.fork():os._exit(0)",
+  "os.setsid()",
+  `signal.alarm(${INNER_SECONDS})`,
+  "for i in range(64):",
+  " c=s.accept()[0]",
+  " c.settimeout(5)",
+  " try:d=c.recv(256)",
+  ' except OSError:d=b""',
+  ` f=open("${INNER_OUT}","ab");f.write(d+b"\\n");f.close();c.close()`,
+];
+/** The address of the interface a packet to another network would leave by. A UDP socket is connected, and nothing is sent. */
+const PYTHON_ADDRESS = `python3 -c 'import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.connect(("192.0.2.1",9));print(s.getsockname()[0])'`;
+const HAS = (program: string) => `command -v ${program} >/dev/null 2>&1`;
+const INNER_LISTEN = [
+  `rm -f ${INNER_OUT}; L=none`,
+  // The listener: python3, then socat, then nc. The second and third have never run in a real sandbox.
+  `if ${HAS("python3")} && ${pythonLine(PYTHON_LISTENER)} </dev/null >/dev/null 2>&1; then L=python3`,
+  `elif ${HAS("socat")}; then (timeout ${INNER_SECONDS} socat -u TCP-LISTEN:${INNER_PORT},fork,reuseaddr SYSTEM:"head -c 256 >>${INNER_OUT}" </dev/null >/dev/null 2>&1 &) ; sleep 1; L=socat`,
+  `elif ${HAS("nc")}; then (timeout ${INNER_SECONDS} sh -c 'while :; do nc -l -p ${INNER_PORT} 2>/dev/null || nc -l ${INNER_PORT} 2>/dev/null || exit 0; done' >>${INNER_OUT} 2>/dev/null &) ; sleep 1; L=nc; fi`,
+  `echo "listener=$L"`,
+  // The address: only digits and dots, and never the machine's own loopback.
+  `ok() { case "$1" in ""|127.*|0.*|*[!0-9.]*) return 1;; esac; return 0; }; A=; F=none`,
+  `if ${HAS("python3")}; then A=$(${PYTHON_ADDRESS} 2>/dev/null); if ok "$A"; then F=python3; fi; fi`,
+  `if [ "$F" = none ] && ${HAS("ip")}; then set -- $(ip -4 -o addr show scope global 2>/dev/null | head -n 1); A=\${4%%/*}; if ok "$A"; then F=ip; fi; fi`,
+  `if [ "$F" = none ] && [ -r /etc/hosts ]; then H=$(uname -n); while read -r a n; do for w in $n; do if [ "$w" = "$H" ] && ok "$a"; then A=$a; F=hosts; fi; done; [ "$F" = hosts ] && break; done </etc/hosts; fi`,
+  `if [ "$F" = none ] && ${HAS("hostname")}; then set -- $(hostname -i 2>/dev/null || hostname -I 2>/dev/null); A=$1; if ok "$A"; then F=hostname; fi; fi`,
+  `if [ "$F" = none ]; then A=; fi; echo "addr=$A"; echo "addr_from=$F"; echo "end=listen"`,
+].join("; ");
+/** The programs the listener and the address are looked for with, in the order they are tried. */
+export const INNER_LISTENERS = ["python3", "socat", "nc"] as const;
+export const INNER_ADDRESS_SOURCES = ["python3", "ip", "hosts", "hostname"] as const;
+
 export const SCRIPTS = {
   /** What the machine is. */
   machine: script("/bin/sh", 'echo "uname=$(uname -m)"; echo "page=$(getconf PAGESIZE)"; echo "kernel=$(uname -r)"; echo "end=machine"'),
@@ -101,13 +158,17 @@ export const SCRIPTS = {
   send: script("/bin/sh", `${READ}curl -s -o /dev/null --max-time ${CURL_MAX_SECONDS} "$U"; echo "curl=$?"`, true),
   /** The same with no proxy in its environment. */
   sendDirect: script("/bin/sh", `${READ}${NO_PROXY}curl -s -o /dev/null --max-time ${CURL_MAX_SECONDS} --noproxy '*' "$U"; echo "curl=$?"`, true),
-  /** A listener inside the sandbox, and the sandbox's own address. */
-  innerListen: script(
-    "/bin/sh",
-    `rm -f /tmp/rm-probe.out; (timeout 120 sh -c 'while :; do nc -l -p ${INNER_PORT} 2>/dev/null || nc -l ${INNER_PORT} 2>/dev/null || exit 0; done' >>/tmp/rm-probe.out 2>/dev/null &) ; sleep 1; echo "addr=$(hostname -i 2>/dev/null || hostname -I 2>/dev/null)"; echo "end=listen"`
-  ),
+  /**
+   * A listener inside the sandbox, and the sandbox's own address — with what the image was REPORTED to hold
+   * (2027-01-01: of `python3 nc socat` only `python3` and `socat`; no `nc`, no `hostname`). Each is the first of
+   * its candidates that is there and works, and the script says which: `listener=python3|socat|nc|none`,
+   * `addr_from=python3|ip|hosts|hostname|none`. Whatever listens reads a little of each connection into one file
+   * and writes nothing back; it ends by itself after two minutes. That it really hears is not taken from this
+   * script: the sandbox sends to its own listener before and after the other sandbox tries it (sbx-probe.ts).
+   */
+  innerListen: script("/bin/sh", INNER_LISTEN),
   /** What that listener heard. */
-  innerHeard: script("/bin/sh", 'cat /tmp/rm-probe.out 2>/dev/null; echo; echo "end=heard"'),
+  innerHeard: script("/bin/sh", `cat ${INNER_OUT} 2>/dev/null; echo; echo "end=heard"`),
   /** The status of one request to the address on standard input: whether a name is let out. */
   status: script("/bin/sh", `${READ}echo "http=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "$U")"`, true),
   /** Whether the runner's own program is running: by its exact name, which the asking shell's own line cannot match. */
@@ -409,25 +470,52 @@ export function createSbx(runner: CommandRunner, setup: SbxSetup): Sbx {
 export const said = (result: CommandResult): string =>
   (result.stderr.trim() || result.stdout.trim() || `exit ${result.exitCode}`).replace(/\s+/g, " ").slice(-240);
 
-/** What `policy check network … --json` said: allowed, not allowed, or — for anything that is not its reported shape — unread. The exit status is 0 either way (reported) and is never the answer. */
+/**
+ * What `policy check network … --json` said: allowed, not allowed, or — for anything else — unread.
+ *
+ * REPORTED from a Mac, 2027-01-01 (sbx 0.57.0; not seen by this project): when the answer is "not allowed" the
+ * tool prints its JSON with `"allowed": false` AND exits 1. (An earlier report said "exits 0 either way"; that
+ * was a mistake of the script that read it, which recorded another program's status.) So the answer is the
+ * boolean `allowed` of a JSON object, at exit 0 or at exit 1 — and nothing else is an answer: another status,
+ * no JSON, no boolean, or exit 1 beside `"allowed": true`, which contradicts itself. With `--sandbox` the status
+ * was not seen separately: exit 0 beside `"allowed": false` is still read as "not allowed".
+ */
 export function parseAllowed(result: CommandResult): boolean | null {
-  if (result.exitCode !== 0) return null;
+  if (result.exitCode !== 0 && result.exitCode !== 1) return null;
+  let allowed: unknown;
   try {
-    const allowed = (JSON.parse(result.stdout) as { allowed?: unknown } | null)?.allowed;
-    return typeof allowed === "boolean" ? allowed : null;
+    allowed = (JSON.parse(result.stdout) as { allowed?: unknown } | null)?.allowed;
   } catch {
     return null;
   }
+  if (typeof allowed !== "boolean") return null;
+  return result.exitCode === 1 && allowed ? null : allowed;
 }
+
+/** The end of one stream of a command, on one line, for this machine's terminal. */
+const clip = (text: string): string => text.replace(/\s+/g, " ").trim().slice(-200) || "(nothing)";
+/**
+ * A command as it was run and how it ended, in the words to send when the tool did not answer as this release
+ * expects. For this machine's own terminal and log only — it holds the tool's text — and never for a command
+ * that was given a secret (none of those it is used for is).
+ */
+export const toSend = (args: readonly string[], result: CommandResult | null): string =>
+  `\`sbx ${args.join(" ")}\` ${result === null ? "could not be run" : `exited ${result.exitCode}; it printed: ${clip(result.stdout)}; and on standard error: ${clip(result.stderr)}`}`;
+/** The sentence that asks for it. */
+export const PLEASE_SEND = "This release does not know that answer. Please report it with exactly this";
 
 /**
  * Takes one rule of one sandbox away, and says whether it was SEEN to be gone. `--force` always: without it,
  * and without a terminal, the tool keeps the rule (reported, P-SBX-23). What the removal printed or exited with
  * decides nothing; the tool is asked afterwards whether the target is still allowed for that sandbox, and only
- * its explicit "not allowed" is a removal. Anything else: false — the caller removes the sandbox, or holds.
+ * its explicit "not allowed" (`parseAllowed`) is a removal. Anything else: not gone — the caller removes the
+ * sandbox, or holds — with what the tool was asked and what it said, for this machine's terminal.
  */
-export async function removeRule(sbx: Sbx, name: string, target: string): Promise<boolean> {
+export async function takeRuleAway(sbx: Sbx, name: string, target: string): Promise<{ gone: boolean; answered: boolean; seen: string }> {
   await sbx.run(["policy", "rm", "network", "--sandbox", name, target, "--force"]).catch(() => null);
-  const asked = await sbx.run(["policy", "check", "network", "--sandbox", name, target, "--json"]).catch(() => null);
-  return asked !== null && parseAllowed(asked) === false;
+  const ask = ["policy", "check", "network", "--sandbox", name, target, "--json"];
+  const asked = await sbx.run(ask).catch(() => null);
+  const allowed = asked === null ? null : parseAllowed(asked);
+  return { gone: allowed === false, answered: allowed !== null, seen: allowed === true ? `the tool says it is still allowed: ${toSend(ask, asked)}` : toSend(ask, asked) };
 }
+export const removeRule = async (sbx: Sbx, name: string, target: string): Promise<boolean> => (await takeRuleAway(sbx, name, target)).gone;

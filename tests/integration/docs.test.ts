@@ -9,7 +9,8 @@ import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
 import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
 import { PROBE_MAX_AGE_MS } from "../../worker/methods/sbx";
-import { RELEASE_PATTERNS, SBX_UNSET, SCRIPTS } from "../../worker/methods/sbx-env";
+import { INNER_ADDRESS_SOURCES, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, SBX_UNSET, SCRIPTS } from "../../worker/methods/sbx-env";
+import { HOLD_NOTES } from "../../shared/separation";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -137,6 +138,21 @@ describe("a minimum of runners for one repository of a runner group", () => {
   });
 });
 
+/**
+ * The status of a live row of the `sbx` checklist. A row is pending, or it carries what the operator reported from
+ * the first run of the built worker (2027-01-01) and stays pending for the rest. No row reads passed.
+ */
+const SBX_ROW_PENDING = "| **LIVE VALIDATION PENDING** |";
+const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-01; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
+/** The rows the report of 2027-01-01 answered in whole or in part: these, and no others. */
+const SBX_ROWS_REPORTED = ["S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47"];
+function sbxRowStatus(row: string): "pending" | "reported" | "other" {
+  const line = row.trimEnd();
+  if (/PASSED|VERIFIED BY US|\bACCEPTED\b/.test(line.slice(line.lastIndexOf("| **")))) return "other";
+  if (SBX_ROW_REPORTED.test(line)) return "reported";
+  return line.endsWith(SBX_ROW_PENDING) ? "pending" : "other";
+}
+
 describe("engine runners in the documents (013, increment B)", () => {
   const guide = read("docs/engine-runners.md");
   const text = flat(guide);
@@ -230,8 +246,17 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(rows.length).toBeGreaterThanOrEqual(30);
     // The sleep row is the one exception: the owner chose on 2026-12-31 that no sleep test is run (#157).
     const NOT_APPLICABLE = "| **NOT APPLICABLE by the owner's choice (2026-12-31)** |";
-    for (const row of rows) expect([row.slice(0, 8), row.trimEnd().endsWith(row.startsWith("| B-44 |") ? NOT_APPLICABLE : "| **LIVE VALIDATION PENDING** |")]).toEqual([row.slice(0, 8), true]);
+    // Since the first live run (2027-01-01) some rows carry what the operator reported, and stay pending for the
+    // rest: exactly the rows named above. Every other row is pending, and none reads passed.
+    for (const row of rows) {
+      const id = row.slice(2, 6);
+      if (id === "B-44") expect([id, row.trimEnd().endsWith(NOT_APPLICABLE)]).toEqual([id, true]);
+      else expect([id, sbxRowStatus(row)]).toEqual([id, SBX_ROWS_REPORTED.includes(id) ? "reported" : "pending"]);
+    }
+    expect(report).not.toMatch(/\| \**PASSED\**[^|]* \|$/m);
     expect(report).toMatch(/^> \*\*Summary: NOT YET ACCEPTED/m);
+    // What was reported is a failure of the built worker, and the summary says so: it is not read as a step forward.
+    expect(report).toMatch(/^> \*\*Summary: NOT YET ACCEPTED\.\*\*.*the template command failed and the check held the kind/m);
   });
 
   test("the checklist begins with every shape of `sbx` the build assumes, each with the command that shows it and each pending", () => {
@@ -244,7 +269,8 @@ describe("engine runners in the documents (013, increment B)", () => {
     for (const row of rows) {
       const cells = row.split(/(?<!\\) \| /);
       // An id, what is assumed, a command in code, what the worker does otherwise, and the status.
-      expect([cells[0], cells.length >= 5, /`[^`]+`/.test(cells[2] ?? ""), row.trimEnd().endsWith("| **LIVE VALIDATION PENDING** |")]).toEqual([cells[0], true, true, true]);
+      const id = row.slice(2, 6);
+      expect([cells[0], cells.length >= 5, /`[^`]+`/.test(cells[2] ?? ""), sbxRowStatus(row)]).toEqual([cells[0], true, true, SBX_ROWS_REPORTED.includes(id) ? "reported" : "pending"]);
     }
     // Every assumption the review named has its row.
     for (const named of [
@@ -488,7 +514,10 @@ describe("what the second review corrected in the documents: no sentence promise
       ["S-25", "A rule of **one sandbox** is listed"],
       ["S-26", "`docker.io/library/sandbox-kit-assembled`"],
       ["S-27", "while the daemon restarts"],
+      // `nc` was reported absent (2027-01-01): the row keeps what it first assumed, and says what was reported.
       ["S-28", "`pgrep`, `nc`"],
+      ["S-38", "`python3` binds port 47631"],
+      ["S-39", "never after a pipe"],
       ["S-29", "Where a forwarded SSH agent's socket appears"],
       ["S-30", "`--template <name>` on `create`"],
       ["S-31", "onto a name that already exists"],
@@ -504,7 +533,7 @@ describe("what the second review corrected in the documents: no sentence promise
       ["B-56", "engine allow nas.lan"],
       ["B-57", "`runs-on: self-hosted` only"],
     ] as const) {
-      expect([id, row(id).includes(about), row(id).trimEnd().endsWith("| **LIVE VALIDATION PENDING** |")]).toEqual([id, true, true]);
+      expect([id, row(id).includes(about), sbxRowStatus(row(id))]).toEqual([id, true, SBX_ROWS_REPORTED.includes(id) ? "reported" : "pending"]);
     }
     expect(read("specs/013-engine-runners/tasks.md")).toContain("A deciding test for a route from a sandbox to the host that goes past the tool's proxy: none exists");
   });
@@ -746,5 +775,77 @@ describe("the scale-set guide says what is and is not validated, how to turn it 
     expect(guide).toMatch(/Experimental\. Not validated live\./);
     expect(guide).not.toMatch(/(?<!not )validated live/i);
     expect(guide).not.toMatch(/(?<!not )verified by us/i);
+  });
+});
+
+describe("the first run of the built worker against a real `sbx` is recorded as reported, and the documents say what the build reads since", () => {
+  const live = read("specs/013-engine-runners/evidence/live-run-2027-01-01.md");
+  const proof = read("specs/013-engine-runners/evidence/proof-sbx-mac.md");
+  const method = read("specs/013-engine-runners/contracts/sbx-method.md");
+  const guide = flat(read("docs/engine-runners.md"));
+
+  test("the record says who reported it, that nothing in it was observed by this project, and that the run failed", () => {
+    expect(live).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);
+    expect(live).toContain("This project observed none of it.");
+    expect(live).toContain("**`engine sbx template` failed (exit 2) and `running-man-worker check` held the kind (`separation_not_measured`)**");
+    expect(live).toContain("**none of that was run against a real `sbx` either.**");
+    // Seen and inferred are kept apart, and so is what was not shown.
+    for (const heading of ["### 4. Cause A — the exit status of `sbx policy check` (seen)", "the consequence inferred)", "### Reported as not shown", "## Read from the code (this project's own reading; nothing here was observed on a Mac)"]) {
+      expect([heading, live.includes(heading)]).toEqual([heading, true]);
+    }
+    expect(live).not.toMatch(/\b[Ww]e (saw|observed|measured|verified)\b|\bPASSED\b|\bVERIFIED BY US\b/);
+    expect(read("specs/013-engine-runners/evidence/README.md")).toContain("[live-run-2027-01-01.md](./live-run-2027-01-01.md) | **REPORTED by the operator, 2027-01-01; not verified by us**");
+  });
+
+  test("the status that was wrong is corrected where it stood, and no document still says the check exits 0 either way", () => {
+    const row = proof.split("\n").find((line) => line.startsWith("| P-SBX-21 |") && line.includes("`policy check network --json`"))!;
+    expect(row).toContain("~~exits 0 either way~~ — **corrected by the operator on 2027-01-01: that was wrong.**");
+    expect(row).toContain("**and exits 1**");
+    for (const text of [method, guide, read("specs/013-engine-runners/contracts/launch-method.md"), read("SECURITY.md")]) {
+      expect(text).not.toMatch(/exits 0 (either way|whatever the answer) \(reported|the exit status says nothing/);
+    }
+    expect(method).toContain("only when `policy check` printed a JSON object whose `allowed` is `false`, **at exit status 0 or 1**");
+    expect(guide).toContain('Only the tool\'s explicit "not allowed" counts as removed: its JSON answer with `"allowed": false`, at exit status 0 or 1.');
+    // And that is what the code reads.
+    const said = (stdout: string, exitCode: number) => parseAllowed({ exitCode, stdout, stderr: "" });
+    expect([said('{"allowed":false}', 1), said('{"allowed":false}', 0), said('{"allowed":true}', 0), said('{"allowed":true}', 1), said('{"allowed":false}', 2)]).toEqual([false, false, true, null, null]);
+  });
+
+  test("every exit status the worker reads has its row, and what no report gives says NOT SEEN", () => {
+    const table = live.slice(live.indexOf("## Every exit status the worker reads from `sbx`"), live.indexOf("## What the build did with it"));
+    for (const command of ["`version`", "`daemon status`", "`diagnose --format json`", "`ls --json`", "`policy ls --format json`", "`settings get <key> --json`", "`secret ls [--global] --json`", "`template ls --format json`", "`policy check network --sandbox <name> <target> --json`", "`policy allow network --sandbox <name> <target>`", "`policy rm network --sandbox <name> <target> --force`", "`policy log <name> --json`", "`create … shell`", "`run -d --name <name>`", "`exec [-i] --no-progress <name> <shell> -c <script>`", "`stop <name>`", "`template save <sandbox> <name>`", "`template rm <name>`", "`rm --force <name>`"]) {
+      expect([command, table.split("\n").some((line) => line.startsWith(`| ${command} |`) || line.startsWith(`| **${command}** |`))]).toEqual([command, true]);
+    }
+    const row = (command: string) => table.split("\n").find((line) => line.startsWith(`| ${command} |`) || line.startsWith(`| **${command}** |`))!;
+    for (const unseen of ["`stop <name>`", "`template save <sandbox> <name>`", "`template rm <name>`", "`policy check network --sandbox <name> <target> --json`", "`exec [-i] --no-progress <name> <shell> -c <script>`"]) {
+      expect([unseen, row(unseen).includes("NOT SEEN")]).toEqual([unseen, true]);
+    }
+  });
+
+  test("the listener's programs and the address's sources are in the documents in the order the code tries them", () => {
+    expect([...INNER_LISTENERS]).toEqual(["python3", "socat", "nc"]);
+    expect([...INNER_ADDRESS_SOURCES]).toEqual(["python3", "ip", "hosts", "hostname"]);
+    expect(guide).toContain("`python3` first, then `socat`, then `nc`; and the sandbox's own address is read with `python3`, then `ip`, then from `/etc/hosts`, then with `hostname`");
+    expect(method).toContain("is the first of `python3`, `socat`, `nc` that the image holds and that starts, and B's address the first answer of `python3`, `ip -4 -o addr show scope global`, `/etc/hosts` (the line of the sandbox's own name), `hostname -i`");
+    for (const note of ["no_inner_listener", "inner_address_unread", "inner_listener_unread", "inner_listener_deaf"]) {
+      expect([note, method.includes(`\`${note}\``), note in HOLD_NOTES]).toEqual([note, true, true]);
+    }
+    // What was never run is said so, where the operator will read it.
+    expect(live).toContain("**Only the `python3` listener was run at all — on a Linux machine of this project's, outside any sandbox; `socat` and `nc` were never run.**");
+    expect(guide).toContain("it is never counted as \"not reached\"");
+  });
+
+  test("a failed template command is documented as it behaves: what it made is removed, and it no longer says nothing was changed", () => {
+    expect(guide).toContain("**If the command fails after it made its sandbox, it takes away again what it made, and says what is left.**");
+    expect(method).toContain("It never says that nothing was changed once a sandbox was made.");
+    expect(read("worker/engine-cli.ts")).not.toContain("and nothing was changed");
+  });
+
+  test("the check at maximum 0 is left as the spec has it, and the number reported is with the deferred item that owns it", () => {
+    expect(live).toContain("That is a change of what the spec promises, so it was not made here. It belongs with deferred item 24 (#189)");
+    const item = read("specs/013-engine-runners/tasks.md").split("\n").find((line) => line.startsWith("24. "))!;
+    expect(item).toContain("Reported from the first live run (2027-01-01)");
+    expect(item.trimEnd().endsWith("— #189")).toBe(true);
+    expect(guide).toContain("also while the kind's maximum on the host is 0 and nothing can be started");
   });
 });
