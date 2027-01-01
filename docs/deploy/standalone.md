@@ -100,6 +100,18 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.14.1
+
+No stored-data change. This release corrects the sandbox kind after its first
+run on a real machine, where it was held: the worker now reads the tool's
+answer when a rule is not allowed, measures from inside a sandbox without
+programs the stock image lacks, and removes what a failed
+`engine sbx template` made. Update the server, then the worker of every host
+that has the kind on; on such a host run `running-man-worker engine sbx
+template` and `running-man-worker check` again. A host that never turned the
+kind on is served as by 0.14.0. The kind is still experimental and has not run
+a job on a real machine. See [engine runners](../engine-runners.md).
+
 ### Upgrading to 0.14.0
 
 No stored-data change: 0.13.1 opens a database 0.14.0 has opened. Upgrade the

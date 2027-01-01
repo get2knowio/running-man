@@ -5,7 +5,7 @@ import { compareVersions, MIN_DRAINING_SERVER, MIN_RECONCILING_WORKER, MIN_SELF_
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.14.0");
+    expect(VERSION).toBe("0.14.1");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -66,6 +66,15 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.14.1 corrects the sandbox kind after its first run on a real machine: a worker change, no stored-data change, no worker refused", () => {
+    // The worker reads the tool's answer at exit 0 or 1, listens inside a sandbox without nc or hostname, and cleans up after a
+    // template that failed. A host that never turned the kind on is served as by 0.14.0.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_DRAINING_SERVER).toBe("0.12.0");
+    expect(UPDATE_FLOOR).toBeNull();
+    expect(compareVersions("0.14.1", "0.14.0")).toBe(1);
   });
 
   test("0.14.0 renames the sandbox kind's label and widens its default allow list: no stored-data change, and no worker is refused", () => {
