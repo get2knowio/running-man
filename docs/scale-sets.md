@@ -191,6 +191,19 @@ In full:
 | no free slot · 2 other organizations | every slot of the kind is taken; its jobs wait queued at GitHub, unassigned |
 | organization at its maximum | its organization has as many runners as its maximum allows |
 
+A job that names the scale set and has waited more than two minutes is said at
+the top of the home page. While it waits only behind the scale set's own
+running job, it is said there in plain words, "behind a job of its own scale
+set", and is not counted among what needs a look: the wait ends when that job
+does. That is so while all of this holds: the scale set is listening; no job
+has been given to it without a runner, none waits for a slot and none was
+taken back; the row says "no free slot" or "organization at its maximum"; and
+every runner of a scale set on a slot of the kind is this scale set's own and
+busy (at its organization's maximum, only its own are looked at). A standing
+runner does not count either way: its slot is not the scale set's to have.
+When one of these is not so, the job is counted and the strip is amber, as for
+any other job that waits.
+
 Each row whose slots are shared has a line *How slots are shared* that says
 which rule is in force and what it means, and the row's *More* describes that
 rule and no other.

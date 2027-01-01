@@ -662,6 +662,12 @@ export interface AttentionEntry {
   name: string;
   /** One phrase. */
   line: string;
+  /**
+   * Said, and not something that needs a look (#302): the strip keeps the line, without its warning tone and
+   * without counting it. Only on a repository's waiting jobs, while each of them waits behind a slot that its own
+   * scale set holds with a running job (`waitsBehindOwnSlot`). Absent otherwise.
+   */
+  quiet?: true;
 }
 
 export interface LandscapeView {

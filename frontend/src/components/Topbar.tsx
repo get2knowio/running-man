@@ -28,7 +28,8 @@ export default function Topbar() {
         <NavLink to="/settings" className="nav-link">Settings</NavLink>
       </nav>
       <div className="nav-actions">
-        <span className="nav-user">{snapshot?.operator ?? 'Operator'}</span>
+        {/* Nothing stands where the name goes until the server has said whose session this is. */}
+        {snapshot?.operator && <span className="nav-user">{snapshot.operator}</span>}
         <button type="button" onClick={toggle} className="button button-ghost theme-toggle" aria-label={theme === 'dark' ? 'Light theme' : 'Dark theme'} aria-pressed={theme === 'light'}>
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
             {theme === 'dark'

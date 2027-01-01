@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { githubPage } from '../../../shared/github-url'
 import type { HostView, RunnerView } from '../../../shared/snapshot'
@@ -9,7 +10,7 @@ import { cleanupLeft, CONTAINER_UNCONFIRMED, containerUnconfirmed } from './runn
 import StatusBadge from './StatusBadge'
 
 /** Whom a runner serves, in one phrase: the repository of its job, or what it is registered for. */
-function Serves({ runner, now }: { runner: RunnerView; now: number }) {
+function Serves({ runner, now, lead }: { runner: RunnerView; now: number; lead: ReactNode }) {
   const target = runner.target
   const group = target?.kind === 'organization'
   const registered = target ? (group ? target.account : (target.repository ?? target.account)) : runner.repoFullName || null
@@ -21,18 +22,20 @@ function Serves({ runner, now }: { runner: RunnerView; now: number }) {
     const url = githubPage(from.url)
     const work = workName(from) ?? (url ? 'job on GitHub' : null)
     return (
-      <>
+      // The whole of it as a title: past two lines it is cut.
+      <span className="runner-serves" title={[from.repository, work].filter(Boolean).join(' · ') || undefined}>
+        {lead}
         {from.repository
           ? <span className="mono runner-serves-repo">{from.repository}</span>
           : <span className="runner-serves-unknown" title={`Its job has not been found yet in the repositories of ${registered ?? 'its account'}. They are looked through, a few at a time, while it is busy.`}>job not known yet{registered ? <> (<span className="mono">{registered}</span>{tag})</> : null}</span>}
         {work && <> · {url ? <a href={url} target="_blank" rel="noreferrer">{work}</a> : work}</>}
         {runner.endedAt === null && runner.state === 'busy' && <> · {ago(runner.stateChangedAt, now)}</>}
-      </>
+      </span>
     )
   }
-  if (!registered) return <>—</>
-  const lead = runner.contactLost ? 'was ready for' : runner.display === 'idle' ? 'ready for' : 'for'
-  return <>{lead} <span className="mono">{registered}</span>{tag}</>
+  if (!registered) return <span className="runner-serves">{lead}—</span>
+  const word = runner.contactLost ? 'was ready for' : runner.display === 'idle' ? 'ready for' : 'for'
+  return <span className="runner-serves" title={`${word} ${registered}`}>{lead}{word} <span className="mono">{registered}</span>{tag}</span>
 }
 
 /**
@@ -88,7 +91,7 @@ export default function RunnerLines({ host, runners, hidden, now, marked, onMark
                       ? <span className="status status-muted" title={`Last known ${runner.display}. ${whySilent}`}>not confirmed<span className="sr-only">: last known {runner.display}. {whySilent}</span></span>
                       : <StatusBadge state={runner.display} />}
                 </span>
-                <span className="runner-serves">{isMarked && <span className="sr-only">(marked) </span>}<Serves runner={runner} now={now} /></span>
+                <Serves runner={runner} now={now} lead={isMarked && <span className="sr-only">(marked) </span>} />
                 <Link className="mono runner-line-name" to={`/runners/${runner.id}`}>{runner.name}</Link>
                 <span className="runner-line-actions">
                   {runner.endedAt === null && <button type="button" className="button button-ghost button-small" aria-label={`Stop ${runner.name}`} onClick={() => onStop(runner)}>Stop</button>}

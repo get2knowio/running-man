@@ -79,6 +79,12 @@ describe('the activity panel, with every host shown', () => {
     expect(cap(/^CPU across/)).toBe('CPU busymean, by CPUsleast to most loaded hostmean 40% · highest 90% vm-x64 · 3 of 5 hosts reporting')
     expect(chart(/^CPU across/)).toHaveAccessibleName('CPU across 3 of 5 hosts reporting: mean 40%, highest 90% on vm-x64.')
     expect(cap(/^Memory across/)).toContain('mean 61% · highest 72% mac-1 · 3 of 5 hosts reporting')
+    // #302: the reading is three parts, each kept whole, so a caption too narrow for it breaks between them.
+    for (const name of [/^CPU across/, /^Memory across/]) {
+      const parts = [...chart(name).closest('.act-chart')!.querySelectorAll('.act-read > .act-part')]
+      expect(parts.map((part) => part.textContent!.trim())).toEqual([expect.stringMatching(/^mean \d+%$/), expect.stringMatching(/^· highest \d+% \S+$/), '· 3 of 5 hosts reporting'])
+    }
+    expect(chart(/^Memory across/).closest('.act-chart')!.querySelectorAll('.act-part')[1]).toHaveAttribute('title', 'mac-1')
     expect(document.querySelectorAll('.act-plot')).toHaveLength(4)
     expect(document.querySelector('.act-band')!.getAttribute('d')).not.toBe('')
     expect(document.querySelectorAll('[data-line]')).toHaveLength(0)
