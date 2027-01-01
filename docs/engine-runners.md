@@ -248,8 +248,32 @@ the server for the one-job configuration — so before anything is registered at
 Only a sandbox for which every one of these is as required is claimed for and handed its
 configuration. Each request inside is cut off after 2 seconds and each command after 15, so the
 test by data waits at most 8 seconds for the four values that must not arrive; its listeners are
-closed the moment the last one was read (135 seconds is only their ceiling). **How much this adds
-to a job's start on a real Mac has not been measured** (acceptance row B-58).
+closed the moment the last one was read (135 seconds is only their ceiling).
+
+**How long it takes** is said by the worker itself, one line for each step
+(`running-man-worker service logs`): fixed words and seconds, nothing a tool printed.
+
+```text
+<runner>: sandbox step: made, 2.1 s
+<runner>: sandbox step: machine, 0.4 s
+<runner>: sandbox step: engine, 0.6 s
+<runner>: sandbox step: mounts, 0.3 s
+<runner>: sandbox step: ssh agent, 1.2 s
+<runner>: sandbox step: standard input, 0.3 s
+<runner>: sandbox step: runner can be asked about, 0.3 s
+<runner>: sandbox step: data to this host, 9.0 s
+<runner>: sandbox step: runner program read, 0.3 s
+<runner>: sandbox step: 25 of 25 allow rule(s), 12.0 s
+<runner>: sandbox step: outgoing connections, 2.5 s
+<runner>: its sandbox passed validation: 11 steps, 29.0 s in all. The launch is claimed now.
+```
+
+The numbers above are an illustration of the form, not a measurement. What was **reported** from
+the first real jobs (2027-01-01, not verified by this project): from launch to "Verified" 36.5
+seconds without a template and 33.6 with one, of which the allow rules — one command for each
+name — took about 12. Those jobs ran before these lines existed; per step, nothing has been
+measured on a real Mac yet (acceptance row B-58). Without a template there are two more lines:
+the two rules the download needs, and "runner downloaded and verified".
 
 **What a failure looks like.** The sandbox is removed — seen to be gone, and tried again until it
 is — and was handed nothing. GitHub was asked for nothing, so the job simply stays queued there.
@@ -475,9 +499,11 @@ is held when the worker sees that one of them does not:
   host's own sandboxes, or an entry that is neither a network nor a filesystem one, or no network
   rule for all sandboxes that denies everything. The filesystem
   rules a clean installation has do not hold the
-  kind: the worker does not interpret them, see below. How the tool lists a rule of one sandbox was never reported to this
-  project, so a rule in a shape this release does not recognise holds too — say so in an issue if
-  it holds a host that has only its own;
+  kind: the worker does not interpret them, see below. A rule of one sandbox is read as the first
+  real jobs reported the tool to list it (2027-01-01, not seen by this project: `scope` and
+  `applies_to` as `sandbox:<name>`, the plain name in `sandbox_id`); before that report a job's
+  own rules held the kind. A rule in a shape this release does not recognise holds too — say so
+  in an issue if it holds a host that has only its own;
 - a name on no list was seen not to answer from a sandbox under test (measured at every full check, and in every job's own sandbox before its runner);
 - the tool matches a name as the connection claims it. A job can reach any address that an allowed
   name shares, and whoever answers under an allowed name; and what it does with other protocols

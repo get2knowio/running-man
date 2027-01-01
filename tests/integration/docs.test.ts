@@ -11,6 +11,7 @@ import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAI
 import { FULL_READ_EVERY_MS, RECHECK_AFTER_MS, sandboxName, STATIC_EVERY_MS } from "../../worker/methods/sbx";
 import { INNER_ADDRESS_SOURCES, namedProbeId, runnerRest, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
 import { VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "../../worker/methods/sbx-probe";
+import { ownSandboxOf } from "../../worker/methods/sbx-check";
 import { HOLD_NOTES } from "../../shared/separation";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
 
@@ -146,7 +147,7 @@ describe("a minimum of runners for one repository of a runner group", () => {
 const SBX_ROW_PENDING = "| **LIVE VALIDATION PENDING** |";
 const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-01; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
 /** The rows the two reports of 2027-01-01 answered in whole or in part: these, and no others. */
-const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19"];
+const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19", "S-08", "S-25", "S-37", "B-20", "B-21", "B-22", "B-33a", "B-33b", "B-40", "B-53", "B-58"];
 function sbxRowStatus(row: string): "pending" | "reported" | "other" {
   const line = row.trimEnd();
   if (/PASSED|VERIFIED BY US|\bACCEPTED\b/.test(line.slice(line.lastIndexOf("| **")))) return "other";
@@ -349,7 +350,7 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect([SHORT_CURL_SECONDS, VALIDATE_STEP_MS, VALIDATE_WINDOW_MS]).toEqual([2, 15_000, 135_000]);
     expect(text).toContain("Each request inside is cut off after 2 seconds and each command after 15, so the test by data waits at most 8 seconds for the four values that must not arrive");
     expect(text).toContain("(135 seconds is only their ceiling)");
-    expect(text).toContain("has not been measured** (acceptance row B-58)");
+    expect(text).toContain("per step, nothing has been measured on a real Mac yet (acceptance row B-58)");
     expect(SCRIPTS.sendShort.script).toContain(`--max-time ${SHORT_CURL_SECONDS} `);
     for (const path of ["specs/013-engine-runners/spec.md", "specs/013-engine-runners/contracts/launch-method.md", "specs/013-engine-runners/contracts/sbx-method.md", "specs/013-engine-runners/evidence/acceptance-sbx-mac.md"]) {
       expect([path, flat(read(path)).toLowerCase().includes("every sandbox is validated before it is given a runner") || flat(read(path)).toLowerCase().includes("every instance is validated before it is given a runner")]).toEqual([path, true]);
@@ -886,6 +887,35 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     for (const text of [read("specs/013-engine-runners/contracts/sbx-method.md"), read("docs/engine-runners.md")]) expect(text).toContain("hexadecimal");
   });
 
+  test("the fourth run — the first real jobs — is recorded as reported: what was not received is said, and the rows and the documents follow", () => {
+    const fourth = read("specs/013-engine-runners/evidence/live-run-2027-01-01-fourth.md");
+    expect(fourth).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);
+    expect(fourth).toContain("This project observed none of it.");
+    expect(fourth).toContain("the operator's full report has not.");
+    expect(fourth).toContain("**none of that was run against a real `sbx` either.**");
+    expect(fourth).not.toMatch(/\b[Ww]e (saw|observed|measured|verified)\b|\bPASSED\b|\bVERIFIED BY US\b/);
+    for (const heading of ["## As reported", "### Reported as not run", "### Reported as not shown", "## Read from the code (this project's own reading; nothing here was observed on a Mac)", "## What the build did with it (none of it run against a real `sbx` by this project)", "## To learn next"]) {
+      expect([heading, fourth.includes(heading)]).toEqual([heading, true]);
+    }
+    // No mark of a real host; the question of several targets in one command is asked, not answered.
+    expect(fourth).not.toMatch(/rm-[0-9a-f]{8}-|sha256:[0-9a-f]{8}/);
+    expect(fourth).toContain("`sbx policy allow network --help`");
+    expect(fourth).toContain("Nothing is built on a guess of it.");
+    expect(read("specs/013-engine-runners/evidence/README.md")).toContain("[live-run-2027-01-01-fourth.md](./live-run-2027-01-01-fourth.md) | **REPORTED by the operator, 2027-01-01; not verified by us**");
+    const rows = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n");
+    for (const id of ["S-08", "S-24", "S-25", "S-37", "B-13", "B-19", "B-20", "B-21", "B-22", "B-33a", "B-33b", "B-40", "B-41", "B-53", "B-58"]) {
+      const row = rows.find((line) => line.startsWith(`| ${id} |`))!;
+      expect([id, row.includes("**The fourth run of the same day** (server and workers 0.15.0; [live-run-2027-01-01-fourth.md](./live-run-2027-01-01-fourth.md); REPORTED by the operator, a short account only — the full report has not been received; not verified by us)"), /The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/.test(row)]).toEqual([id, true, true]);
+    }
+    // The shape a rule of one sandbox was reported in is what the worker reads, and the documents say so.
+    const one = "rm-<mark>-abc";
+    expect(ownSandboxOf({ scope: `sandbox:${one}`, applies_to: `sandbox:${one}`, sandbox_id: one })).toBe(one);
+    expect(ownSandboxOf({ scope: "global", applies_to: "all" })).toBeNull();
+    for (const text of [read("specs/013-engine-runners/contracts/sbx-method.md"), read("SECURITY.md"), read("docs/engine-runners.md")]) expect(text.replace(/\s+/g, " ")).toContain("the plain name in `sandbox_id`");
+    // The lines a launch says of its steps are in the guide in the worker's own form.
+    expect(read("docs/engine-runners.md")).toContain("<runner>: sandbox step: 25 of 25 allow rule(s), 12.0 s");
+  });
+
   test("the shapes of the third run are recorded as reported, in a file of their own: what was not captured is said, and the rows and the documents follow", () => {
     const shapes = read("specs/013-engine-runners/evidence/live-run-2027-01-01-third-shapes.md");
     expect(shapes).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);
@@ -970,6 +1000,6 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
       expect([id, /\*\(Reworded 2027-01-01[^)]*issue #189/.test(row)]).toEqual([id, true]);
     }
     // And what is not known of the new rule is a row of its own, pending.
-    expect(read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md")).toMatch(/^\| B-58 \| \*\*What validating each sandbox adds to a job's start\.\*\*.*\*\*Not measured on a real machine by anybody\.\*\*.*\| \*\*LIVE VALIDATION PENDING\*\* \|$/m);
+    expect(read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md")).toMatch(/^\| B-58 \| \*\*What validating each sandbox adds to a job's start\.\*\*.*\*\*Not measured on a real machine by anybody\*\* beyond the two totals in this row's status\..*\| \*\*REPORTED by the operator, 2027-01-01; not verified by us\*\*: .*The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/m);
   });
 });
