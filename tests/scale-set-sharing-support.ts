@@ -94,7 +94,8 @@ export const promised = (s: Shared): number[] => s.orgs.map((org) => Math.max(0,
 /**
  * What must hold at every instant, read from the stand-in (what GitHub was actually sent) and the database:
  * the promises over all scale sets fit the free slots, so no slot is promised to two; and no capacity is below
- * the scale set's own live runners.
+ * the scale set's own live runners. (The second half holds while every host can start runners, which is where the
+ * suites call this: a runner on a host that is draining, held or away is left out of the number, issue #298.)
  */
 export function invariant(s: Shared): string | null {
   const open = promised(s);

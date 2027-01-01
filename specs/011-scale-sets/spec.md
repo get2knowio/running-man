@@ -294,7 +294,7 @@ For a scale-set account the cloud switch and the routing variable use the scale 
 - **FR-018**: A runner MUST be started for a **scale set**, never for a named job: GitHub gives it a job. Which job a runner ran MUST be recorded when GitHub reports the job's start. No rule or stored key may depend on the request id, which is 0 for an assigned job.
 - **FR-019**: The live runners of a scale set MUST never exceed the jobs GitHub reports as assigned to it (waiting for a runner or running). This is the rule that decides every start, and it MUST be checked again when the host claims.
 - **FR-020**: The one-job configuration MUST be obtained only when the host claims, after the host's own checks, the guards and the count of FR-019 passed, returned once, and never stored, logged or placed on a command line. *(Unchanged but for the count.)*
-- **FR-021**: The server MUST tell GitHub, on each poll, how many runners the scale set could have now: never less than its live runners, and no more than those while it must not be given jobs. **This number is the only thing that keeps a job from a scale set.** When it changes, the server MUST poll again at once with the new number and not wait for the held poll to end.
+- **FR-021**: The server MUST tell GitHub, on each poll, how many runners the scale set could have now: never less than its live runners, and no more than those while it must not be given jobs. **This number is the only thing that keeps a job from a scale set.** When it changes, the server MUST poll again at once with the new number and not wait for the held poll to end. *(Amended 2027-01-01, issue #298, after the first run of Running Man itself on a scale set: "its live runners" are those on a host where another runner of the kind could be started at that moment. A runner on a host that is draining for an update, held, drained, stopped or out of contact is not counted, while its job goes on: GitHub gives a scale set its next queued job in the instant one of its jobs ends, and on such a host that job would be assigned with nowhere to run. So the number can be below the runners that live. ASSUMED, not measured: that a number below the jobs already assigned ends none of them; live check S-21.)*
 - **FR-022**: A message MUST be acknowledged only after its effect is stored; handling a message twice MUST change nothing. A job is known by the job id its messages carry.
 
 **Sharing the pool**
@@ -440,7 +440,7 @@ Not changed by this: FR-002, FR-003, FR-005 to FR-015, FR-020, FR-023, FR-025, F
 | Requirement | Change |
 | --- | --- |
 | FR-016, FR-017, FR-018, FR-019, FR-020 | Runners are started for a scale set from GitHub's count of assigned jobs. No job is taken; no runner is bound to a job or a request id. The count is the rule. |
-| FR-021 | The reported capacity is the only gate; never below the live runners; a change is sent at once. |
+| FR-021 | The reported capacity is the only gate; never below the live runners on hosts that can start another (amended 2027-01-01, #298); a change is sent at once. |
 | FR-022 | "Twice changes nothing" is by the message's job id. |
 | FR-024, FR-026 | Rounds are over scale sets that are owed a runner. How a slot nobody is owed is offered to several accounts is the owner's decision; all three rules are built behind one setting. |
 | FR-028 | A scale set's runner is counted once and never handled by the allocation of standing runners. |

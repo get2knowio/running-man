@@ -29,11 +29,11 @@ function scaleSet(overrides: Partial<ScaleSetView> = {}): ScaleSetView {
     state: 'listening', sentence: 'Listening.', noHostBecause: null, action: null, holdCode: null, experimental: true,
     session: { since: Date.UTC(2026, 11, 30, 9, 0), lostAt: null, lastMessageAt: Date.UTC(2026, 11, 30, 9, 30), failures: 0, lastError: null },
     totals: { assigned: 2, running: 1, at: Date.UTC(2026, 11, 30, 9, 30) },
-    jobs: { waiting: 1, running: 1, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 0, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null } },
+    jobs: { waiting: 1, running: 1, runningUnconfirmed: 0, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 0, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null } },
     capacity: { reported: 1, offered: 0 },
     offer: { state: null, sharedWith: 0, line: null, givingWay: false },
     sharing: { rule: 'all', note: null },
-    place: { waiting: 0, since: null, line: null, takenBack: 0, takenBackLine: null },
+    place: { waiting: 0, since: null, line: null, takenBack: 0, takenBackLine: null, canAcknowledge: false },
     removal: null,
     accountLimit: { id: 7002, max: null, live: 2 },
     runners: { starting: 0, idle: 0, busy: 1 },
@@ -106,7 +106,7 @@ describe('ScaleSetList', () => {
 
   it('a job given to it for a while with no runner started: the line opens by itself, says so and why, and the attention column counts it', () => {
     const line = '1 job has been given to this scale set for 2 min with no runner started. GitHub takes such a job back after about 5 minutes and gives it again.'
-    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ jobs: { waiting: 1, running: 0, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 1, waitingBecause: 'no_free_slot', noRunner: { count: 1, since: Date.UTC(2026, 11, 30, 9, 29), lastOffer: 0, line } } })] }))
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ jobs: { waiting: 1, running: 0, runningUnconfirmed: 0, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 29), takenBack: 1, waitingBecause: 'no_free_slot', noRunner: { count: 1, since: Date.UTC(2026, 11, 30, 9, 29), lastOffer: 0, line } } })] }))
     const row = document.getElementById('scale-set-ss_1') as HTMLDetailsElement
     expect(row.open).toBe(true)
     expect(within(row.querySelector('summary')!).getByText('1 without a runner')).toBeTruthy()
@@ -122,7 +122,7 @@ describe('ScaleSetList', () => {
 
   it('a job on its third assignment with no runner is said louder: GitHub will not offer it again', () => {
     const line = '1 job is on the third assignment with no runner. GitHub will not offer such a job again: it stays assigned here and shows as queued at GitHub. Free a slot of this kind, or cancel the run.'
-    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ jobs: { waiting: 1, running: 0, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 0), takenBack: 2, waitingBecause: null, noRunner: { count: 1, since: Date.UTC(2026, 11, 30, 9, 10), lastOffer: 1, line } } })] }))
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ jobs: { waiting: 1, running: 0, runningUnconfirmed: 0, oldestWaitingAt: Date.UTC(2026, 11, 30, 9, 0), takenBack: 2, waitingBecause: null, noRunner: { count: 1, since: Date.UTC(2026, 11, 30, 9, 10), lastOffer: 1, line } } })] }))
     const row = document.getElementById('scale-set-ss_1') as HTMLDetailsElement
     expect(row.open).toBe(true)
     expect(within(row.querySelector('summary')!).getByText('job stuck')).toBeTruthy()
@@ -184,7 +184,7 @@ describe('ScaleSetList', () => {
 
   it('no host because its host is drained for an update, or its kind is held there: the state says which, and the row is open with the sentence', () => {
     const sentence = 'Listening, and no runner can be started now: the host that offers this kind is drained for an update of its worker, or restarting on it.'
-    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ state: 'no_host', noHostBecause: 'updating', sentence, jobs: { waiting: 1, running: 0, oldestWaitingAt: null, takenBack: 0, waitingBecause: 'no_host', noRunner: { count: 0, since: null, lastOffer: 0, line: null } } })] }))
+    show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ state: 'no_host', noHostBecause: 'updating', sentence, jobs: { waiting: 1, running: 0, runningUnconfirmed: 0, oldestWaitingAt: null, takenBack: 0, waitingBecause: 'no_host', noRunner: { count: 0, since: null, lastOffer: 0, line: null } } })] }))
     const row = screen.getByLabelText(`Scale set ${NAME} of acme, no host`)
     expect(row.textContent).toContain('no host: draining for an update')
     expect(screen.getByText(new RegExp(sentence.slice(0, 60)))).toBeTruthy()
@@ -246,7 +246,7 @@ describe('ScaleSetList', () => {
     })
 
     it('says how many jobs are assigned and waiting for a slot, and that they start first', () => {
-      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 2, since: 1_000_000, line: '2 jobs assigned and waiting for a slot · oldest 1 min', takenBack: 0, takenBackLine: null } })] }))
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 2, since: 1_000_000, line: '2 jobs assigned and waiting for a slot · oldest 1 min', takenBack: 0, takenBackLine: null, canAcknowledge: false } })] }))
       const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
       expect(row.querySelector('.host-attention')!.textContent).toBe('2 waiting for a slot')
       expect(row.parentElement!.textContent).toContain('2 jobs assigned and waiting for a slot · oldest 1 min. It is started first when a slot of this kind frees, before any standing runner.')
@@ -254,10 +254,75 @@ describe('ScaleSetList', () => {
 
     it('needs a look when GitHub took a waiting job back, with how often', () => {
       const takenBackLine = 'Waited for a slot; GitHub took it back 2 times. GitHub queues such a job and gives it again, three times in all as reported from a live run.'
-      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 0, since: null, line: null, takenBack: 2, takenBackLine } })] }))
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 0, since: null, line: null, takenBack: 2, takenBackLine, canAcknowledge: false } })] }))
       const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
       expect(row.querySelector('.host-attention')!.textContent).toBe('needs a look')
       expect(within(row.parentElement!).getAllByRole('alert').map((alert) => alert.textContent)).toContain(takenBackLine)
+    })
+
+    it('a take-back of a job that has not come again can be marked as seen; one of a job that waits now cannot', async () => {
+      const takenBackLine = 'Waited for a slot; GitHub took it back once.'
+      const { calls, request } = server({ [`POST /api/scale-sets/ss_1/acknowledge`]: undefined })
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 0, since: null, line: null, takenBack: 1, takenBackLine, canAcknowledge: true } })] }), request)
+      const alert = screen.getAllByRole('alert').find((entry) => entry.textContent!.startsWith(takenBackLine))!
+      fireEvent.click(within(alert).getByRole('button', { name: 'Seen' }))
+      await waitFor(() => expect(calls).toEqual([{ path: '/api/scale-sets/ss_1/acknowledge', method: 'POST', body: {} }]))
+      cleanup()
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ place: { waiting: 1, since: 1_000_000, line: '1 job assigned and waiting for a slot', takenBack: 1, takenBackLine, canAcknowledge: false } })] }))
+      expect(screen.queryByRole('button', { name: 'Seen' })).toBeNull()
+    })
+
+    it('counts a job as running from what its runner reports, and says that GitHub has not confirmed it yet', () => {
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ jobs: { waiting: 0, running: 1, runningUnconfirmed: 1, oldestWaitingAt: null, takenBack: 0, waitingBecause: null, noRunner: { count: 0, since: null, lastOffer: 0, line: null } } })] }))
+      const row = screen.getByLabelText(`Scale set ${NAME} of acme, listening`)
+      expect(row.querySelector('.host-attention')!.textContent).toBe('')
+      expect(row.parentElement!.textContent).toContain('1 running (as its runner reports; GitHub\u2019s message that it started has not come yet), 0 waiting for a runner')
+    })
+
+    it('once GitHub has said so, a running job is said plainly', () => {
+      show(snapshot({ targets: [acme()], scaleSets: [scaleSet()] }))
+      const body = screen.getByLabelText(`Scale set ${NAME} of acme, listening`).parentElement!.textContent!
+      expect(body).toContain('1 running, 1 waiting for a runner')
+      expect(body).not.toContain('has not come yet')
+    })
+
+    describe('"More" describes the rule in force (issue #301)', () => {
+      const more = (rule: ScaleSetView['sharing']['rule']) => {
+        show(snapshot({ targets: [acme()], scaleSets: [scaleSet({ sharing: { rule, note: null } })] }))
+        return screen.getByLabelText(`Scale set ${NAME} of acme, listening`).parentElement!.querySelector('details.more')!.textContent!
+      }
+
+      it('the default: every organization is told of every free slot at once, and nothing of turns or of a slot promised to one', () => {
+        const text = more('all')
+        expect(text).toContain('every one of them is told of every free slot at once, and nothing takes turns')
+        expect(text).toContain('two organizations can each be given a job for the same slot')
+        expect(text).toContain('is started first when a slot of its kind frees')
+        expect(text).not.toContain('never promised to two of them at once')
+        expect(text).not.toContain('go round in turns')
+        expect(text).not.toContain('SCALE_SET_OFFER')
+      })
+
+      it('one_at_a_time: named as set and not the default, with its promise and its turns', () => {
+        const text = more('one_at_a_time')
+        expect(text).toContain('SCALE_SET_OFFER=one_at_a_time is set, which is not the default')
+        expect(text).toContain('never promised to two of them at once')
+        expect(text).toContain('go round in turns')
+        expect(text).not.toContain('nothing takes turns')
+      })
+
+      it.each(['turns', 'all_then_turns'] as const)('%s: named as set and not the default, and not described as another rule', (rule) => {
+        const text = more(rule)
+        expect(text).toContain(`SCALE_SET_OFFER=${rule} is set, which is not the default`)
+        expect(text).not.toContain('never promised to two of them at once')
+        expect(text).not.toContain('nothing takes turns')
+      })
+
+      it('under every rule: a runner on a host that starts nothing is not in the number reported', () => {
+        for (const rule of ['all', 'one_at_a_time', 'turns', 'all_then_turns'] as const) {
+          expect(more(rule)).toContain('It does not count a runner on a host that is starting nothing')
+          cleanup()
+        }
+      })
     })
 
     it('says that a removal has not ended, and what holds it', () => {

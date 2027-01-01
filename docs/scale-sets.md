@@ -7,8 +7,10 @@ slots. It is off unless you switch it on.
 
 > **Experimental. Not validated live.** Every test of this passes against a
 > stand-in for GitHub's Actions service that we wrote ourselves. What is known
-> of the real service comes from reading GitHub's own listener and from three
-> runs **reported by the operator, not verified by us**; see
+> of the real service comes from reading GitHub's own listener and from four
+> runs **reported by the operator, not verified by us** (three of a test
+> script, and on 2027-01-01 the first of Running Man itself, with one
+> organization); see
 > [the evidence](../specs/011-scale-sets/evidence/README.md). **Do not put work
 > that matters on a scale set yet.** Each sentence below that rests on something
 > not measured says so, with "Not measured:", and each that rests on the
@@ -184,13 +186,21 @@ In full:
 | --- | --- |
 | on offer | GitHub has been told of a free slot for it: its next job is given and started at once |
 | job assigned, waiting for a slot · *1 job assigned and waiting for a slot · oldest 40 s* | GitHub gave it a job that has no runner; it is first for the next slot that frees |
-| *needs a look*: 1 job given to it 2 min ago with no runner started | the same, for longer than `SCALE_SET_ASSIGNED_NOTICE_SECONDS` (60); also at the top of the home page |
-| *needs a look*: Waited for a slot; GitHub took it back once | no slot freed in time, and GitHub took the job back; the count is how often. Shown until the job runs. (A run cancelled while its job waited looks the same until the job is given again) |
+| *needs a look*: 1 job given to it 2 min ago with no runner started | a job has been given for longer than `SCALE_SET_ASSIGNED_NOTICE_SECONDS` (60) and no host has started a runner for it; also at the top of the home page. Not said of a job whose runner is starting or busy |
+| *needs a look*: Waited for a slot; GitHub took it back once | no slot freed in time, and GitHub took the job back; the count is how often. Of a job that waits now it is shown until the job runs. Of a job that has not come again it is shown until the next job of the scale set starts, for a day at most, or until you press **Seen** on the row. (A run cancelled while its job waited with no runner looks the same; one cancelled while its runner was already starting is not shown) |
 | no free slot · 2 other organizations | every slot of the kind is taken; its jobs wait queued at GitHub, unassigned |
 | organization at its maximum | its organization has as many runners as its maximum allows |
 
 Each row whose slots are shared has a line *How slots are shared* that says
-which rule is in force and what it means.
+which rule is in force and what it means, and the row's *More* describes that
+rule and no other.
+
+**What the row counts as running.** *Jobs here* counts a job as running from
+the moment its runner is busy on its host, and says so while GitHub's own
+message that the job started has not come ("as its runner reports").
+*Reported* from the run of 2027-01-01: that message came about 40 seconds
+after the job had started. *GitHub counts*, in the row's line, is GitHub's own
+number and changes only with its messages.
 
 When no host can start a runner of the kind at all, the scale set's state is
 **no host** instead, with the reason where there is one that ends by itself or
@@ -202,7 +212,9 @@ in, beneath its runner group: the name, the same words, and its runners.
 
 **What it does not give you: fairness at a busy pool.** When a job ends,
 GitHub gives its scale set the next job it has queued **in the same instant**:
-the number reported for a scale set is never lower than the runners it has, so
+the number reported for a scale set counts the runners it has (on every host
+that can start another: see
+[Hosts that are updated, held or testing](#hosts-that-are-updated-held-or-testing)), so
 GitHub sees room the moment the job is over. That job is then assigned, and is
 started first. So an organization that always has another job queued tends to
 keep its slot. An organization whose job is already assigned and waiting is
@@ -297,7 +309,12 @@ are not recommended.
 ### Before two organizations share slots for real
 
 Everything above is tested against a stand-in we wrote. **None of it has been
-run against GitHub. Every check below is LIVE VALIDATION PENDING.** (#259) Before a
+run against GitHub with two organizations. Every check below is LIVE VALIDATION PENDING.** (#259)
+*Reported:* on 2027-01-01 the operator made those of the checks that one
+organization can show (S-02, S-04, S-10, S-15, S-18 and S-19 came out as
+expected; S-09 and S-12 in part; S-05, S-06 and S-13 did not arise); what was
+reported is in [the evidence](../specs/011-scale-sets/evidence/live-run-2027-01-01.md),
+and it changes no check's status. Before a
 second organization's scale set carries work that matters, make these checks,
 in this order, on two organizations you own, each with a scratch repository
 and a workflow of one job that sleeps (the length is given with each step) and
@@ -437,12 +454,22 @@ committing. Each step names the row it fills in
     host is waited for until a runner appears on it or you press **Go on**,
     because an empty host looks the same as one that has not come back to
     work. Write down what its card says, and press **Go on**.
+21. **S-21, a number below the runners that live.** One organization is
+    enough. With one host of the kind: start a job (sleep 300), and while it
+    runs press **Drain** on the host (or update its worker), then start a
+    second job. Expected: the row says *no host*, *Capacity reported* 0 with 1
+    busy; **the running job goes on and succeeds**; the second job stays
+    queued at GitHub, with nothing assigned on the row, also in the moment the
+    first ends; after **Resume** (or the update) it is assigned and started
+    within about fifteen seconds. *Not measured:* that GitHub ends no running
+    job when the number it is sent is below the jobs it has assigned. If the
+    running job is cancelled by GitHub here, stop and report it.
 
 Until S-01 to S-03 are written down as seen, treat two organizations on the
 same slots as an experiment. S-05 and S-06 decide what a job that gets no slot
-costs; S-12 and S-13 are the rule this design rests on. S-09 to S-11 are to be
-made before a host that scale sets use is updated from the dashboard with work
-that matters on it.
+costs; S-12 and S-13 are the rule this design rests on. S-09 to S-11 and S-21
+are to be made before a host that scale sets use is updated from the dashboard
+with work that matters on it.
 
 ## Hosts that are updated, held or testing
 
@@ -462,6 +489,16 @@ version:
 - a scale-set runner that **has a job** there finishes it. It is never told to
   stop, and the host is not switched while it runs, exactly as for a standing
   runner. Standing runners without a job are withdrawn as for any update;
+- **that runner is no longer in the number GitHub is sent**, from the moment
+  the drain begins. GitHub gives a scale set its next queued job in the
+  instant one of its jobs ends, for as long as the number it holds covers
+  that runner; on a host that starts nothing that job would be assigned with
+  nowhere to run. So the scale set's row can say *Capacity reported* 0 while
+  one of its runners is busy. *Reported* from the run of 2027-01-01, before
+  this was so: a job queued during an update's drain was assigned at the
+  moment the running job ended and waited 54 seconds for the update (#298).
+  *Not measured:* that a number below the jobs GitHub has already assigned
+  ends none of them (check S-21);
 - when the update is over the slots are offered again, and a job that waited
   through it, assigned, is started before the standing runners that left with
   the drain are all back.
@@ -471,11 +508,12 @@ in the instant before the drain began has no slot.** It
 waits, assigned, for the update; it holds nothing on the host, so the update
 goes on; and it is started first when the host is back. An update normally
 takes a minute or two, well inside the five minutes GitHub is reported to leave
-such a job. The same can happen once more when a job ends on a draining host
-and its organization has another queued: GitHub gives that one in the same
-instant, and it waits the same way. With several hosts of the kind it is
-started on another at once. *Not measured:* any of this against GitHub; checks
-S-09 and S-10. With `SCALE_SET_OFFER=one_at_a_time`, the one organization that
+such a job. A job that is queued later, during the drain, is not given: not
+while the running job goes on, and not in the instant it ends. With several
+hosts of the kind, the runners and free slots of the hosts that can start a
+runner are reported as before, and a job is started there at once. *Not
+measured:* any of this against GitHub with two organizations; checks S-09,
+S-10 and S-21. With `SCALE_SET_OFFER=one_at_a_time`, the one organization that
 had the slot on offer is sent its lower number when the drain begins, and
 nobody else is offered anything meanwhile.
 
@@ -489,6 +527,12 @@ on it until you press **Go on** on its card. Nothing is wrong with the host
 architecture, a permission, too many failed starts) offers no slot and has no runner
 started on it until the hold is cleared. Where that leaves no host, the line
 says **no host: its kind is held**. Check S-11.
+
+**The same for every host that starts nothing**: one you drained or stopped,
+one that is out of contact, and every host in the first seconds after the
+server starts, until it has been checked. Its free slots are not offered and
+its scale-set runners are not in the number reported; a job that runs there
+finishes.
 
 **The runner image** is the one in *Settings → Runner image*, for every runner:
 a scale-set runner is started from the same image as the standing runners
@@ -576,7 +620,10 @@ on 2026-12-30, whose report we have not read. It is not something we verified.
   is told of a job when GitHub assigns it. A job GitHub has queued for the scale set and not assigned is not shown
   there.
 - **The number Running Man reports is the slots that are free for the scale
-  set at the moment the poll is sent, plus the runners it already has.** By
+  set at the moment the poll is sent, plus the runners it already has on
+  hosts that can start another.** A runner on a host that is draining, held,
+  stopped or out of contact is left out, so the number can be lower than the
+  runners that live. By
   default the same free slot is reported to every organization's scale set, so
   the numbers over all scale sets can add up to more than the free slots; and
   a number already at GitHub stays there until the next poll is answered. A slot that frees is reported at once: the request being held is
@@ -599,6 +646,18 @@ on 2026-12-30, whose report we have not read. It is not something we verified.
     has been assigned for `SCALE_SET_ASSIGNED_NOTICE_SECONDS` (60) with no
     runner started, and says it louder on the third assignment: **GitHub will
     not offer the job again; free a slot of that kind, or cancel the run.**
+    "No runner started" is what Running Man itself knows: no host has taken
+    the launch of a runner for it. A job whose runner is starting, or is busy
+    while GitHub's message that it started is still on its way, is not said
+    to have none; the time is counted from when the server recorded the
+    assignment;
+  - tells a job that went away while its runner was already starting from one
+    that went away with no runner. GitHub sends the same message for a job it
+    takes back and for a run its user cancels, so the message cannot say
+    which; only the second is shown as "Waited for a slot; GitHub took it
+    back", and that lapses: with the next job of the scale set that starts,
+    after a day, or when you press **Seen**
+    (`POST /api/scale-sets/{id}/acknowledge`).
 
   *Not measured:* whether a runner that starts after the third assignment is
   still given the job. Until that is known, treat the third assignment as the

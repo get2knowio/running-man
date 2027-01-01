@@ -102,7 +102,7 @@ The later ids of a job that was taken back and assigned again. `scale_set_id`, `
 
 ### `scale_set_events` (new)
 
-`id`, `scale_set_id`, `at`, `type`, `by`, `detail` — created, session opened/lost/taken over, held and why, cleared, totals differ from the record, a job taken back, removed. No token in `detail`; the redaction guard covers the column.
+`id`, `scale_set_id`, `at`, `type`, `by`, `detail` — created, session opened/lost/taken over, held and why, cleared, totals differ from the record, a job taken back, removed. Since 2027-01-01 (issue #299) two of them are read back, and not only shown: `taken_back`, whose detail names the job row (`job`) and whether a host had started a runner for it (`waited`: `runner` or `slot`; absent in events written before, which count as `slot`), and `take_backs_acknowledged` (the operator has seen the take-backs shown; `by` says who). From them and the job rows the row's "GitHub took it back" is worked out (`takeBackMark`); no column was added. No token in `detail`; the redaction guard covers the column.
 
 ### `runners` (extended)
 
@@ -133,7 +133,7 @@ assigned ── not in the totals after a new session, no JobStarted ─▶ gone
 any ─────── repository outside the place ─────────────────────────▶ outside (and the scale set is held)
 ```
 
-A job's state changes no runner's state. `taken_back` and `gone` cannot be told apart at the moment of the `canceled` message (GitHub took it back, or its user cancelled it); the row is `taken_back` and becomes `gone` when no new assignment has come within GitHub's limit, which the dashboard words as "taken back or cancelled".
+A job's state changes no runner's state. `taken_back` and `gone` cannot be told apart at the moment of the `canceled` message (GitHub took it back, or its user cancelled it; what Running Man can tell is whether a runner had been started for the job, and that is written with the event, not in the state); the row is `taken_back` and becomes `gone` when no new assignment has come within GitHub's limit, which the dashboard words as "taken back or cancelled".
 
 ### Scale set and session
 

@@ -289,8 +289,9 @@ describe("a host drained for an update of its worker, with scale sets on its slo
     for (let i = 0; i < 24; i++) {
       // Two minutes with the job running: the host is not told to switch.
       expect(await w.pass()).toBeNull();
-      // GitHub's number for the organization never goes below the runner it has, and nobody is promised anything.
-      expect(atGitHub(s, first).capacity).toBe(1);
+      // The runner goes on, and GitHub's number for the organization no longer counts it: the host starts nothing,
+      // so the slot is not one the next job may be given on when this one ends (issue #298). Nobody is promised anything.
+      expect(atGitHub(s, first).capacity).toBe(0);
       expect(atGitHub(s, other).capacity).toBe(0);
       expect(promised(s)).toEqual([0, 0]);
     }
@@ -312,9 +313,16 @@ describe("a host drained for an update of its worker, with scale sets on its slo
     expect(w.startedWhileHeld).toEqual([]);
 
     await w.switched(updateId);
-    for (let i = 0; i < 8; i++) await w.pass();
+    // Offered again, in turns as before the update: one organization at a time, and nobody in the instant between
+    // two turns, when the lower number has gone out and the higher one has not yet.
+    const sums: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      await w.pass();
+      sums.push(promised(s).reduce((sum, n) => sum + n, 0));
+    }
     expect(invariant(s)).toBeNull();
-    expect(promised(s).reduce((sum, n) => sum + n, 0)).toBe(1);
+    expect(Math.max(...sums)).toBe(1);
+    expect(sums.filter((sum) => sum === 1).length).toBeGreaterThanOrEqual(4);
     expect(s.h.github.actions.violations).toEqual([]);
   }, 120_000);
 });
@@ -363,6 +371,63 @@ describe("the default rule (SCALE_SET_OFFER=all) across a drain for an update (S
     expect(jobs.map((job) => job.requeues)).toEqual([0, 0]);
     expect(s.h.github.actions.violations).toEqual([]);
   }, 120_000);
+});
+
+describe("a job ends on a host that is draining for an update, and its organization has another queued (SIMULATED; issue #298, reported 2027-01-01)", () => {
+  for (const offer of ["all", "one_at_a_time"] as const) {
+    test(`${offer}: the queued job is not given in the instant the running one ends, nor at any time in the drain; it is given and started when the update is over`, async () => {
+      const w = await world(offer);
+      const { s } = w;
+      const updateId = await w.staged(false);
+      const first = offer === "all" ? s.orgs[0]! : await w.holder();
+      if (offer === "all") await w.pass();
+      const running = queue(s, first);
+      for (let i = 0; i < 6 && (running.state as string) !== "running"; i++) await w.pass();
+      expect(running.state as string).toBe("running");
+      expect(atGitHub(s, first).capacity).toBe(1);
+
+      await w.drainNow();
+      // The next thing GitHub is sent says so: the runner is not told to stop, and it is no longer in the number.
+      expect(await w.pass()).toBeNull();
+      expect(liveOf(s, first)).toBe(1);
+      expect(atGitHub(s, first).capacity).toBe(0);
+      expect((await view(s, first)).capacity.reported).toBe(0);
+
+      // Queued in the middle of the drain, behind the running job.
+      const next = queue(s, first);
+      for (let i = 0; i < 4; i++) {
+        expect(await w.pass()).toBeNull();
+        expect(next.state).toBe("waiting");
+      }
+
+      // The running job ends. At GitHub that is one instant: the stand-in assigns whatever the number it holds allows,
+      // before the host has said anything and before this server has read a message.
+      const runner = s.h.github.actions.runners.get(s.h.github.actions.jobs.get(running.requestId)!.runnerId!)!;
+      s.h.github.actions.finishJob(running.requestId);
+      expect(next.state).toBe("waiting");
+      await exited(s, runner.name);
+      let apply: Told | null = null;
+      for (let i = 0; i < 6 && !apply; i++) {
+        apply = await w.pass();
+        expect(next.state).toBe("waiting");
+        expect(atGitHub(s, first).capacity).toBe(0);
+      }
+      // Nothing was given to a host that starts nothing, so the row has nothing "assigned and waiting for a slot".
+      expect((await view(s, first)).place).toMatchObject({ waiting: 0, line: null });
+      expect((await view(s, first)).jobs).toMatchObject({ waiting: 0 });
+      expect(apply).toMatchObject({ command: "update", action: "apply", updateId });
+      expect(w.startedWhileHeld).toEqual([]);
+
+      // The drain ends: the capacity returns, and the job is given and started on its first assignment.
+      await w.switched(updateId);
+      for (let i = 0; i < 12 && (next.state as string) !== "running"; i++) await w.pass();
+      expect(next.state as string).toBe("running");
+      expect(next.requeues).toBe(0);
+      expect(atGitHub(s, first).capacity).toBeGreaterThanOrEqual(1);
+      expect(w.startedWhileHeld).toEqual([]);
+      expect(s.h.github.actions.violations).toEqual([]);
+    }, 120_000);
+  }
 });
 
 describe("a kind that is held on its host (SIMULATED)", () => {

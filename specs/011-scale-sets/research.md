@@ -803,3 +803,47 @@ Kept because it is built and tested, and because an operator for whom an assignm
 9. Integration tests of shared slots over two hosts — #264
 10. Scale sets for the macOS guest kind and the sandboxed kind — #280
 11. A two-step drain for an update of a host that scale sets use — #281
+
+## R29 What the first run of Running Man itself on a scale set found (2027-01-01)
+
+REPORTED by the operator, not verified by us: [evidence/live-run-2027-01-01.md](./evidence/live-run-2027-01-01.md). One organization, one scale set for Linux ARM64, one slot, the default rule, server and workers 0.13.0 and then 0.13.1. Nothing above is rewritten; this entry says what the run found, what was read in the code for each finding, and what holds from here. None of the answers has been run against GitHub.
+
+### R29.1 A job assigned to a draining host (#298): the number no longer counts a runner on a host that starts nothing
+
+**Found in the code, not inferred:** `capacityToReport` returned the scale set's live runners whenever it was not being served, and `capacityToSend` never went below them (R25.3, FR-021: "never less than its live runners"). So through a drain with one job running the poll carried 1. GitHub gives a scale set its next queued job in the instant one of its jobs ends (R26.3), before the host has reported the runner's end and before any message has been read: at that instant the 1 was still standing at GitHub. Nothing that happens here afterwards can take that assignment back. The guide had named this case and accepted it ("the same can happen once more when a job ends on a draining host"); the run showed what it costs: a job assigned for the rest of the drain, and GitHub's take-back if the drain outlasts five minutes.
+
+**What holds now.** The runners in the number are those on a host where another runner of the kind could be started at this instant (`runnersToCount`, `startsRunnersNow`: the host's last capacity step found it able, and nothing has closed it since — the same reading `roomNow` gives for free slots). A host that is draining for an update, held, drained, stopped, out of contact or not yet checked after a start contributes neither free slots nor its runners. The lower number goes out when the host stops starting runners, so it is already at GitHub when the runner ends. Starts, the claim and the account's maximum still count every live runner. FR-021 is amended. This is way (c) of decision 12 in one narrow case: not to make a turn, but because the slot cannot be used.
+
+**ASSUMED, not measured, and a change of course:** that GitHub ends no job that is already assigned or running when the number it is sent is below them. R23.3 kept the number at the live runners precisely because "what telling GitHub a number below the running jobs does is unmeasured and there is no reason to find out in production". There is no other way to keep the next job from a host that starts nothing: while the job runs GitHub counts one assigned, and it gives the next the moment that count falls below the number it holds, so the number must be lower before the job ends. The run of 2027-01-01 is the reason to find out; until S-21 has been seen, a drain under a running scale-set job is the place to watch. The number's stated purpose is what may be assigned (R9); the stand-in plays an assigned job with no runner both ways (`capacityLoweredUnderAssigned`) and a running one as unaffected. Live check S-21.
+
+**Left as it was:** a scale set that is held, paused or being removed still reports its live runners, so a job can still be assigned to it in the instant one of its jobs ends (R29.5, item 1). A job given in the instant *before* a drain begins still waits through it (#281).
+
+### R29.2 A false, lasting "GitHub took it back" (#299)
+
+**Found in the code:** a `JobCompleted` with `canceled` and no runner named makes the job row `taken_back` (contracts §5), for a take-back and for a run its user cancelled alike; the row's sentence counted every such row with no end but `closeAsGone` after 24 hours, and only while a loop ran. The run that was cancelled as its runner started produced exactly that message (a runner had been launched, and the job had not begun on it).
+
+**The messages cannot tell the two apart**, as far as any report goes: both are `JobCompleted(canceled)` with no runner (evidence, the runs of 2026-12-30). What the messages carried on 2027-01-01 was not recorded. So what Running Man knows decides: **a job for which a host had already started a runner was not waiting for a slot**, whichever of the two it was. The state stays `taken_back` — a job that is given again must still be known as the same job (contracts §9, test 5) — and the event written with it says `waited: runner` or `slot`.
+
+**The rule for what is shown.** Take-backs of a job that is assigned now: until it runs. A job taken back and not given again: only with `waited: slot`, and until the first of — the next job of the scale set that starts; 24 hours; the operator's **Seen** (`POST /api/scale-sets/{id}/acknowledge`). Worked out from the job rows and two kinds of event; nothing stored was changed and no column added. Events written before this carry no `waited` and count as `slot`: they lapse by the same rule.
+
+### R29.3 "Running" forty seconds late, and a finding about a job that had its runner (#300)
+
+**Found in the code:** the row's "running" and "waiting" were counts of job rows, and a row becomes `running` only with `JobStarted`; the finding "given … with no runner started" and its event counted rows in state `assigned` older than the notice time, and never looked at a runner. Its clock was right: it counts from when the server recorded the assignment. The report's "for 1 min, six seconds after the runner was busy" fits the job of S-10, which had waited 54 seconds for its host: 60 seconds after its assignment it had a busy runner and no `JobStarted` yet. Which job the operator saw it on was not reported.
+
+**What holds now.** A runner counts as started for a waiting job when a host has taken its launch and no job record names it (contracts §7). A busy one makes a job "running, as its runner reports" until `JobStarted` names it. The finding is made only for jobs beyond those runners. A launch no host takes is still a finding, and so is a job that an idle runner has stood beside for longer than the notice time.
+
+**Not known:** why `JobStarted` came about 40 seconds late. A poll that is open when a message arises was expected to bring it at once (L-05 reports the hold for an *empty* poll). One thing to look at in the next run: whether the poll open at that moment had been ended early here to send a new number, and whether GitHub then delivers to the ended request first.
+
+### R29.4 The row's "More" (#301)
+
+The text was written for `one_at_a_time` when that was the default and not changed with R28. It is now one paragraph for each rule, chosen by the rule the server reports with the scale set (`sharing.rule`).
+
+### R29.5 Deferred from this round
+
+Issue texts are in the pull request that carried this entry; none is filed from the code.
+
+1. A scale set that is held, paused or being removed still reports its live runners.
+2. Live check S-21, and the checks of 2027-01-01 that one organization could not show.
+3. Why `JobStarted` arrives late.
+4. A job that waits only because its scale set's one slot is busy turns the strip amber after two minutes: the owner's to decide.
+
