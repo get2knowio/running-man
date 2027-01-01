@@ -251,6 +251,17 @@ that and makes its own full check within seconds; if that passes, the kind opens
 is served. Three launches in a row that fail for another reason — a sandbox that cannot be made, a
 download that fails — hold it the same way (`launches_failing`), and are lifted the same way.
 
+**One automatic re-check.** So that a fault that has passed does not leave jobs waiting for you,
+the worker makes **one** full check of such a hold by itself: five minutes or more after the hold
+began (counted in the Mac's running time, not while it sleeps), and only while the kind is turned on
+and its maximum is above 0. This covers a hold that began with a sandbox that failed its validation,
+with `launches_failing`, or with a test sandbox that could not be removed. If it passes, the kind
+opens and the queued job is served. If it does not, the kind stays held and **nothing more is tried
+by itself** for that hold — not at ten minutes, not ever: run `running-man-worker check` once the
+cause is put right. The log says it once ("this is the one automatic full check of the hold"), and
+the dashboard's line adds "One automatic re-check of a hold was made, <time>; no other is made for
+that hold." A hold that comes later, after this one was lifted, has one of its own.
+
 **When the full check runs.** The full check is the one with stand-in sandboxes, made and removed.
 It measures everything above in a stand-in and, where your maximum for the kind is above 1, also
 whether one sandbox can send data to another — between *two* stand-ins, because measuring it needs
@@ -266,6 +277,8 @@ full check is made:
 - when the version of `sbx` changes, the template or the runner you recorded changes, or the
   maximum crosses between 1 and 2;
 - when anything the worker reads of the tool changes, for the better or the worse.
+
+- once for a hold, five minutes or more after it began, as said above ("One automatic re-check").
 
 It is **not** made by the clock — not every five minutes, and never while the maximum is 0 and
 nothing can start. What the worker reads without making anything stays on its timers: the tool's

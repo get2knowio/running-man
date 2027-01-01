@@ -45,7 +45,7 @@ describe('an engine kind on a host (013)', () => {
   })
 
   it('says that each sandbox is tested before its runner, how many passed and failed, the last failure, and when the last full check was — never how old a test may be', () => {
-    show(mac(docker(), engine({ engine: engineView({ separation: { host: 'not_reached', lan: 'not_measured', peer: 'not_applicable' }, validation: { passed: 7, failed: 1, lastFailure: { code: 'host_path_mounted', at: 1_800_000_100_000 } } }) })))
+    show(mac(docker(), engine({ engine: engineView({ separation: { host: 'not_reached', lan: 'not_measured', peer: 'not_applicable' }, validation: { passed: 7, failed: 1, lastFailure: { code: 'host_path_mounted', at: 1_800_000_100_000 }, recheckAt: null } }) })))
     const measured = within(engineRow()).getByLabelText('What studio measured of Linux ARM64 engine runner (Docker Sandboxes)')
     const each = within(measured).getByText('Each sandbox, before its runner').nextElementSibling as HTMLElement
     expect(each).toHaveTextContent('tested: 7 passed, 1 failed since the worker started.')
@@ -60,6 +60,15 @@ describe('an engine kind on a host (013)', () => {
     // None failed: nothing is said of a failure.
     show(mac(docker(), engine()))
     expect(within(engineRow()).getByText('Each sandbox, before its runner').nextElementSibling).toHaveTextContent(/^tested: 0 passed, 0 failed since the worker started\.$/)
+  })
+
+  it('says that the one automatic re-check of a hold was made, and that no other is made for that hold; says nothing of it where none was', () => {
+    show(mac(docker(), engine({ engine: engineView({ validation: { passed: 2, failed: 1, lastFailure: { code: 'host_path_mounted', at: 1_800_000_100_000 }, recheckAt: 1_800_000_400_000 } }) })))
+    const each = within(engineRow()).getByText('Each sandbox, before its runner').nextElementSibling as HTMLElement
+    expect(each).toHaveTextContent(/One automatic re-check of a hold was made, .+; no other is made for that hold\.$/)
+    cleanup()
+    show(mac(docker(), engine({ engine: engineView({ validation: { passed: 2, failed: 1, lastFailure: { code: 'host_path_mounted', at: 1_800_000_100_000 }, recheckAt: null } }) })))
+    expect(within(engineRow()).getByText('Each sandbox, before its runner').nextElementSibling).not.toHaveTextContent(/automatic/)
   })
 
   it('a host whose worker is 0.14.1 or older is said to test stand-ins on a timer instead, and is shown as it reported', () => {

@@ -61,6 +61,7 @@ Stored as sent, in one JSON column: a key added here changes no stored data. All
 | `validates` | `each`, or absent | the worker measures every instance before it is given a runner (FR-017a) and makes its full check when something changes, not on a timer. Absent: a worker of 0.14.1 or before, which the server asks for a check every five minutes |
 | `validated_ok`, `validated_failed` | counts | instances that passed and failed that validation since the worker process started |
 | `validated_last`, `validated_last_at` | a hold code; a time in milliseconds | the last that failed, or absent |
+| `recheck_at` | a time in milliseconds | when the one automatic full check of a hold was last made by this worker process, or absent |
 | `hold` | a code of the list below, or absent | |
 | `hold_detail` | the **name** of one fixed sentence (`shared/separation.ts` `HOLD_NOTES`), or absent | never free text: no path of the host and nothing a tool printed reaches the server; a name the server does not know is shown as nothing |
 

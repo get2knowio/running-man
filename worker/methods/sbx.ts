@@ -67,6 +67,15 @@ export const STATIC_EVERY_MS = 60_000;
  * five minutes. Nothing is made for it. (There is no interval for the full check: it has none.)
  */
 export const FULL_READ_EVERY_MS = 5 * 60_000;
+/**
+ * The one automatic full check of a hold (the owner's decision of 2027-01-01: "Yes to all"): a hold that began
+ * with a sandbox that failed its validation, with launches that failed in a row, or with a test sandbox that was
+ * left, is looked at again ONCE by a full check, no sooner than this long after it began, and only while the
+ * kind's maximum is above 0. Not a timer: one check for one hold. If it does not pass, the hold stays until a
+ * check is run by hand, the kind is turned on again, the worker starts again, or something read of the tool changes.
+ */
+export const RECHECK_AFTER_MS = 5 * 60_000;
+const AUTO_RECHECK = "the one automatic re-check of this hold, five minutes after it began";
 /** A test sandbox or its folder older than this was cut short, and is removed. Younger, it may be a check's that somebody is running by hand. */
 const PROBE_STALE_MS = 5 * 60_000;
 /** The same for the sandbox a template is made in, which downloads the runner first. */
@@ -138,6 +147,15 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
   let validationHold: Held | null = null;
   /** Sandboxes validated since this worker started, and the last that failed. */
   const validated: { ok: number; failed: number; last: { code: string; at: number } | null } = { ok: 0, failed: 0, last: null };
+  /**
+   * The hold that is waiting for, or has had, its one automatic full check: when it began (on the clock that only
+   * goes forward), and whether a full check — that one, or any other — has been made since. Null: no such hold.
+   */
+  let episode: { began: number; tried: boolean } | null = null;
+  /** When the last automatic re-check was made, for the report. */
+  let recheckedAt: number | null = null;
+  const forward = () => context.monotonic?.() ?? context.now();
+  const holdBegan = () => void (episode ??= { began: forward(), tried: false });
   let knownElf: { sha: string; elf: string } | null = null;
   let failures = 0;
   /** Sandboxes this process is making now: their folders are not leftovers. */
@@ -207,6 +225,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       measured.validated_last = validated.last.code;
       measured.validated_last_at = String(validated.last.at);
     }
+    if (recheckedAt !== null) measured.recheck_at = String(recheckedAt);
     // Whatever is still missing holds as well: the same rule the server applies to what it is sent.
     const missing = () => {
       const rule = holdOf({ ...orderedMeasured(measured) }, "arm64");
@@ -322,7 +341,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       if ("problem" in set) {
         const unreadable = held("engine_tool_missing", "config_unreadable", set.problem);
         sayHold(unreadable);
-        return [{ ...base, evidence: { kind: "engine", hold: unreadable.code, hold_detail: unreadable.note! } }];
+        return [{ ...base, evidence: orderedMeasured({ kind: "engine", validates: VALIDATES_EACH, hold: unreadable.code, hold_detail: unreadable.note! }) }];
       }
       const fixed = await readForReport(set);
       await noteAsked(set);
@@ -342,6 +361,8 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       if (set === null || "problem" in set || root === null || lastStatic === null || lastStatic.path !== set.sbxPath) return false;
       if (staticHold(lastStatic.result) !== null) return false;
       await noteAsked(set);
+      // The one automatic re-check of a hold: once, five minutes or more after it began, while something may be started at all.
+      if (owed === null && episode !== null && !episode.tried && forward() - episode.began >= RECHECK_AFTER_MS && ((await context.offeringMax?.(LINUX_ARM64_SBX)) ?? 0) > 0) owed = AUTO_RECHECK;
       return owed !== null || usable(keyOf(set, lastStatic.result.tool, await hasNeighbour())) === null;
     },
 
@@ -351,7 +372,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const set = await config();
       if (set === null || "problem" in set) {
         const hold = set === null ? held("engine_tool_missing", "not_enabled") : held("engine_tool_missing", "config_unreadable", set.problem);
-        const measured: Measured = { kind: "engine", hold: hold.code, hold_detail: hold.note! };
+        const measured: Measured = { kind: "engine", validates: VALIDATES_EACH, hold: hold.code, hold_detail: hold.note! };
         const measuredFacts = await facts(imageRef, null, measured, errors);
         return { offering: key, facts: measuredFacts, verdict: evaluateEngineKind("arm64", measuredFacts), lines: [], hold };
       }
@@ -368,11 +389,19 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       // nothing read from the tool already holds the offering: no sandbox is made while, say, the owner's SSH
       // agent would be forwarded into it. A check the server asks for when none is owed makes nothing.
       const why = options.probeAlways ? "asked for by hand" : found === null ? "none was made yet of these settings, this version of the tool and this maximum" : owed;
+      let made = false;
       if (purpose === "check" && staticHold(fixed) === null && root !== null && why !== null) {
+        made = true;
         const stamp = context.now();
         context.log(`Engine runners (sbx-sandbox): a full check, with ${neighbour ? "two stand-in sandboxes" : "one stand-in sandbox"} (${why}).`);
         // Whatever comes of it, it was tried: nothing is owed until the next change, so nothing repeats by itself.
         owed = null;
+        if (why === AUTO_RECHECK) {
+          // One for one hold: whatever comes of it, this hold is not looked at again by itself.
+          if (episode !== null) episode.tried = true;
+          recheckedAt = stamp;
+          context.log("Engine runners (sbx-sandbox): this is the one automatic full check of the hold. If it does not pass, the kind stays held, and nothing more is tried by itself: run `running-man-worker check` on this host once the cause is put right.");
+        }
         // A test sandbox of an earlier check that is still there may still be allowed a port of this host
         // (the control's rule goes with its sandbox). It is removed first, and seen to be gone, or nothing
         // is measured and the offering is held until it is.
@@ -383,6 +412,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         if (still === null || still.length > 0) {
           const left = held("separation_not_measured", still === null ? "cannot_read_sandboxes" : "test_sandbox_left", still?.map((sandbox) => sandbox.name).join(", ") ?? null);
           found = lastProbe = { at: stamp, measured: {}, hold: left, key: probeKey };
+          holdBegan();
           const now = await measuredNow(set, fixed, found);
           const leftFacts = await facts(imageRef, set, now.measured, errors);
           return { offering: key, facts: leftFacts, verdict: evaluateEngineKind("arm64", leftFacts), lines, hold: now.hold };
@@ -410,12 +440,16 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
           // and replaced by this check's own, where it found something.
           validationHold = null;
           if (result.hold === null) failures = 0;
+          // Held, with a test sandbox still there: the hold that has one full check of its own, later, to remove it and measure.
+          if (result.hold !== null && result.left) holdBegan();
         } finally {
           making.delete(`probe-${stamp}-a`);
           making.delete(`probe-${stamp}-b`);
         }
       }
       const { measured, hold } = await measuredNow(set, fixed, found);
+      // A full check after which nothing holds ends the hold it was made for: the next hold is a new one, with its own re-check.
+      if (made && hold === null) episode = null;
       const measuredFacts = await facts(imageRef, set, measured, errors);
       return { offering: key, facts: measuredFacts, verdict: evaluateEngineKind("arm64", measuredFacts), lines, hold };
     },
@@ -485,6 +519,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       making.add(runner.id);
       const fail = (why: string, seen?: string) => {
         failures += 1;
+        if (failures >= FAILURES_HOLD) holdBegan();
         context.log(`${runner.name}: ${why}${seen ? ` (${seen})` : ""}`);
         return why;
       };
@@ -494,6 +529,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         validated.failed += 1;
         validated.last = { code: hold.code, at: context.now() };
         validationHold = hold;
+        holdBegan();
         const failed = lines.filter((line) => !line.ok).map((line) => `${line.what}: ${line.observed}`);
         context.log(`${runner.name}: its sandbox did not pass validation (${hold.code}), so it is given no runner and is removed. Nothing was asked of GitHub for it.${failed.length > 0 ? ` Found: ${failed.join("; ").slice(0, 600)}` : ""}`);
         sayHold(hold);
@@ -562,6 +598,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       const session = await sbx.exec(name, "launcher", { stdin: `${jitConfig}\n`, timeoutMs: null });
       if (session.exitCode === 125 || session.exitCode === 127) {
         failures += 1;
+        if (failures >= FAILURES_HOLD) holdBegan();
         // The exit status and these words, and nothing the tool printed: it was given the configuration, and
         // may have repeated any part of it. No cut or search of its text is trusted to take all of it out.
         const why = `the runner could not be started in its sandbox (exit ${session.exitCode})`;

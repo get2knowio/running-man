@@ -110,10 +110,12 @@ function validationWords(validation: EngineView['validation']): string {
   if (validation === null) {
     return 'not tested one by one: this host’s worker is 0.14.1 or older. It tests stand-in sandboxes every five minutes instead, and starts no job on a test older than fifteen. Update the worker.'
   }
-  const { passed, failed, lastFailure } = validation
+  const { passed, failed, lastFailure, recheckAt } = validation
   const counted = `${passed} passed, ${failed} failed since the worker started`
-  if (lastFailure === null) return `tested: ${counted}.`
-  return `tested: ${counted}. The last that failed${lastFailure.at !== null ? `, ${formatTime(lastFailure.at)}` : ''} (${lastFailure.code}), was removed and given no runner; nothing was asked of GitHub for it.`
+  // The one full check the worker makes by itself for a hold: said with its time, so nobody waits for a second.
+  const rechecked = recheckAt != null ? ` One automatic re-check of a hold was made, ${formatTime(recheckAt)}; no other is made for that hold.` : ''
+  if (lastFailure === null) return `tested: ${counted}.${rechecked}`
+  return `tested: ${counted}. The last that failed${lastFailure.at !== null ? `, ${formatTime(lastFailure.at)}` : ''} (${lastFailure.code}), was removed and given no runner; nothing was asked of GitHub for it.${rechecked}`
 }
 
 /**

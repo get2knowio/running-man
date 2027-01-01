@@ -8,7 +8,7 @@ import { join } from "path";
 import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
 import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
-import { FULL_READ_EVERY_MS, STATIC_EVERY_MS } from "../../worker/methods/sbx";
+import { FULL_READ_EVERY_MS, RECHECK_AFTER_MS, STATIC_EVERY_MS } from "../../worker/methods/sbx";
 import { INNER_ADDRESS_SOURCES, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
 import { VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "../../worker/methods/sbx-probe";
 import { HOLD_NOTES } from "../../shared/separation";
@@ -338,6 +338,11 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(text).not.toContain("less than fifteen minutes");
     expect(text).toContain("## Every sandbox is validated before it is given a runner");
     expect(text).toContain("It is **not** made by the clock");
+    // The one automatic re-check of a hold (the owner's "Yes to all", 2027-01-01): once, at five minutes, above a maximum of 0.
+    expect(RECHECK_AFTER_MS).toBe(5 * 60_000);
+    expect(text).toContain("the worker makes **one** full check of such a hold by itself: five minutes or more after the hold");
+    expect(text).toContain("**nothing more is tried by itself** for that hold");
+    expect(read("specs/013-engine-runners/spec.md")).toContain('"Do you want that retry?" — of "one automatic full check per hold, no sooner than five minutes after it, and only while the kind\'s maximum is above 0". → A (**Owner**): "Yes to all".');
     expect([STATIC_EVERY_MS, FULL_READ_EVERY_MS]).toEqual([60_000, 5 * 60_000]);
     expect(text).toContain("about every 60 seconds");
     expect(text).toContain("about every 5 minutes");

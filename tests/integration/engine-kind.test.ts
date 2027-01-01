@@ -523,9 +523,13 @@ describe("a host that offers the engine kind", () => {
   test("what a host says of its validations is read strictly, and only from a host that says it tests each sandbox", () => {
     expect(engineView(MEASURED, null).validation).toBeNull();
     expect(engineView({ ...MEASURED, validated_ok: "4", validated_failed: "1" }, null).validation).toBeNull();
-    expect(engineView({ ...EACH, validated_ok: "12", validated_failed: "3", validated_last: "separation_failed", validated_last_at: "1700000000123" }, null).validation).toEqual({ passed: 12, failed: 3, lastFailure: { code: "separation_failed", at: 1_700_000_000_123 } });
+    expect(engineView({ ...EACH, validated_ok: "12", validated_failed: "3", validated_last: "separation_failed", validated_last_at: "1700000000123" }, null).validation).toEqual({ recheckAt: null, passed: 12, failed: 3, lastFailure: { code: "separation_failed", at: 1_700_000_000_123 } });
     // Words of a host's own never reach the dashboard through it: a code is lower-case letters, a count is digits.
-    expect(engineView({ ...EACH, validated_ok: "many", validated_failed: "-1", validated_last: "rm -rf / <script>", validated_last_at: "yesterday" }, null).validation).toEqual({ passed: 0, failed: 0, lastFailure: null });
+    expect(engineView({ ...EACH, validated_ok: "many", validated_failed: "-1", validated_last: "rm -rf / <script>", validated_last_at: "yesterday" }, null).validation).toEqual({ recheckAt: null, passed: 0, failed: 0, lastFailure: null });
+    // The one automatic re-check of a hold: when it was made, or nothing.
+    expect(engineView({ ...EACH, recheck_at: "1700000300000" }, null).validation?.recheckAt).toBe(1_700_000_300_000);
+    expect(engineView({ ...EACH, recheck_at: "soon" }, null).validation?.recheckAt).toBeNull();
+    expect(engineView({ ...MEASURED, recheck_at: "1700000300000" }, null).validation).toBeNull();
     expect(engineView({ ...EACH, validates: "sometimes" }, null).validation).toBeNull();
     // The new keys are among what a report may carry, in the order they are sent, within the limit of keys.
     for (const key of ["validates", "validated_ok", "validated_failed", "validated_last", "validated_last_at"] as const) expect(MEASURED_KEYS).toContain(key);

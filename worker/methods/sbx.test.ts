@@ -9,9 +9,9 @@ import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from "os";
 import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
-import { HOLD_NOTES, holdOf, judgeProbe } from "../../shared/separation";
+import { engineView, HOLD_NOTES, holdOf, judgeProbe, validatesEach } from "../../shared/separation";
 import { engineHoldText } from "../../shared/reasons";
-import { allowList, allowProblem, BUILD_GROUPS, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, OBSERVED_STORAGE, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
+import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, OBSERVED_STORAGE, parseBlockedLog, readBlocked, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
 import { PLATFORMS } from "../platform";
@@ -19,7 +19,7 @@ import { DEFAULT_RUNNER_LIMITS } from "../../shared/resources";
 import { FAKE_LAN, FakeSbxMac, REPORTED_POLICY } from "../testing-sbx";
 import { methodsOf, METHODS, sbxSandbox, dockerContainer } from "./index";
 import { listen, MAX_CONNECTIONS, type Listen, type ProbeListener } from "./probe-listener";
-import { createSbxMethod, FULL_READ_EVERY_MS, LAUNCHER, markOf, sandboxName, STATIC_EVERY_MS, type SbxMeasurement, type SbxOptions } from "./sbx";
+import { createSbxMethod, FULL_READ_EVERY_MS, LAUNCHER, markOf, RECHECK_AFTER_MS, sandboxName, STATIC_EVERY_MS, type SbxMeasurement, type SbxOptions } from "./sbx";
 import { parseSandboxes, staticCheck, storedCount, toolProblem } from "./sbx-check";
 import { answer, clip, createSbx, createArgs, execArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, isAllowName, makeArgs, parseAllowed, PYTHON_LISTENER, pythonLine, removeRule, ruleRemoval, startArgs, takeRuleAway, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, SHORT_CURL_SECONDS, type SbxScope } from "./sbx-env";
 import { assertWorkspace, FolderRefused, makeRoot, makeWorkspace, removeWorkspace } from "./sbx-folder";
@@ -627,21 +627,50 @@ describe("held: an offering whose gates were not measured true serves no job", (
     expect((await launchMeasure()).verdict.pass).toBe(false);
   });
 
-  test("three launches in a row that fail hold it, until a full check passes again — which time alone never brings", async () => {
-    const { mac, method, check, advance, byHand, log } = await setUp();
+  test("three launches in a row that fail hold it, until a full check passes again — the one automatic re-check of the hold, five minutes on, or one asked for", async () => {
+    const { mac, method, check, advance, byHand, log, standIns } = await setUp();
     const measurement = await check();
     mac.createFails = "the daemon refused";
     // What is answered goes to the server: fixed words. What the tool said stays in this machine's log.
     for (const id of ["rnr_a", "rnr_b", "rnr_c"]) expect((await start(method, measurement, id)).unready).toBe("the sandbox could not be made");
     expect(log.join("\n")).toContain("the daemon refused");
     expect((await method.offerings({} as never))![0]!.evidence).toMatchObject({ hold: "launches_failing" });
-    mac.createFails = null;
-    // Changed with the timer's end (#189): six minutes later a check the server asks for makes nothing and lifts nothing.
-    advance(6 * 60_000);
+    // Changed with the timer's end (#189): a check the server asks for makes nothing and lifts nothing, whenever it comes …
+    advance(RECHECK_AFTER_MS - 1);
+    expect(await method.due!()).toBe(false);
     expect((await check()).hold).toMatchObject({ code: "launches_failing" });
+    // … and (the owner's decision of 2027-01-01) five minutes after the hold began the worker makes ONE full check
+    // of it by itself. The tool still refuses: the hold stays, and nothing more is tried by itself.
+    const before = standIns();
+    advance(1);
+    expect(await method.due!()).toBe(true);
+    expect((await check()).hold).not.toBeNull();
+    // It was tried — the tool was asked to make the stand-in, and refused — and no sandbox came of it.
+    expect(standIns()).toBe(before + 1);
+    expect(mac.names()).toEqual([]);
+    expect(log.filter((line) => line.includes("the one automatic full check of the hold")).length).toBe(1);
+    for (let minute = 0; minute < 60; minute++) {
+      advance(60_000);
+      expect(await method.due!()).toBe(false);
+    }
+    expect(standIns()).toBe(before + 1);
+    mac.createFails = null;
+    expect((await check()).hold).not.toBeNull();
+    expect(standIns()).toBe(before + 1);
     await byHand();
     expect((await check()).hold).toBeNull();
     expect((await method.offerings({} as never))![0]!.evidence!.hold).toBeUndefined();
+    // A new hold, after that one was lifted, has a re-check of its own — and this one passes, and lifts it.
+    mac.createFails = "the daemon refused";
+    const again = await check();
+    for (const id of ["rnr_d", "rnr_e", "rnr_f"]) expect((await start(method, again, id)).unready).toBe("the sandbox could not be made");
+    mac.createFails = null;
+    expect((await method.offerings({} as never))![0]!.evidence).toMatchObject({ hold: "launches_failing" });
+    advance(RECHECK_AFTER_MS);
+    expect(await method.due!()).toBe(true);
+    expect((await check()).hold).toBeNull();
+    expect(log.filter((line) => line.includes("the one automatic full check of the hold")).length).toBe(2);
+    expect(await method.due!()).toBe(false);
   });
 });
 
@@ -2321,14 +2350,23 @@ describe("every sandbox is validated before it is given a runner", () => {
       expect(next.hold).toMatchObject({ code });
       expect(await method.ready!({ runner: { id: "rnr_two", name: "rm-two" }, hostId: HOST, measurement: next, placement: "p", stopped: new AbortController().signal, deadline: 0 })).toBe(`held: ${code}`);
       expect(mac.sbxArgs().some((args) => args[0] === "create" || args[0] === "run")).toBe(false);
-      // Time lifts nothing, and a check the server asks for makes nothing: no timer makes sandboxes.
-      for (let minute = 0; minute < 90; minute++) {
+      // A check the server asks for makes nothing, and no timer makes sandboxes. ONE full check is made by the
+      // worker itself for this hold, five minutes after it began (the owner's decision of 2027-01-01); the cause
+      // is still there, so it holds — with the full check's own reason — and nothing more is tried, however long.
+      const rechecks: number[] = [];
+      for (let minute = 1; minute <= 90; minute++) {
         advance(60_000);
         await method.offerings({} as never);
-        if (minute % 5 === 0) expect((await check()).hold).toMatchObject({ code });
-        expect(await method.due!()).toBe(false);
+        if (await method.due!()) {
+          rechecks.push(minute);
+          expect((await check()).hold).not.toBeNull();
+        } else if (minute % 5 === 0) expect((await check()).hold).not.toBeNull();
+        else if (minute < 5) expect((await launchMeasure()).hold).toMatchObject({ code });
       }
-      expect(mac.sbxArgs().some((args) => args[0] === "create" || args[0] === "run")).toBe(false);
+      expect(rechecks).toEqual([5]);
+      expect(standIns()).toBe(2);
+      expect(log.filter((line) => line.includes("the one automatic full check of the hold")).length).toBe(1);
+      expect((await method.offerings({} as never))![0]!.evidence!.recheck_at).toMatch(/^\d{13}$/);
       // A full check, asked for on the host: while the cause is there it finds its own reason to hold …
       await byHand();
       expect(await method.due!()).toBe(true);
@@ -2362,6 +2400,170 @@ describe("every sandbox is validated before it is given a runner", () => {
     expect((await method.offerings({} as never))![0]!.evidence).toMatchObject({ validated_ok: "0", validated_failed: "0" });
     expect((await method.offerings({} as never))![0]!.evidence!.hold).toBeUndefined();
     expect(mac.sbxCalls.some((call) => call.options.stdin?.includes(SECRET))).toBe(false);
+  });
+});
+
+describe("the one automatic full check of a hold (the owner's decision of 2027-01-01)", () => {
+  const AUTO = "the one automatic full check of the hold";
+  const autos = (log: string[]) => log.filter((line) => line.includes(AUTO)).length;
+  /** A hold that began with a job's sandbox that failed its validation, after the start's full check passed. */
+  const heldByValidation = async (max: number) => {
+    const made = await setUp({}, () => {}, max);
+    const measurement = await made.check();
+    expect(measurement.hold).toBeNull();
+    made.mac.extraMounts.push("/Users/owner");
+    expect((await start(made.method, measurement)).unready).toContain("did not pass validation");
+    expect(await made.method.remove(RUNNER)).toEqual({ removed: true });
+    return made;
+  };
+
+  test("not before five minutes; at five, once; it passes, the hold is lifted and the next sandbox gets its runner; the time is reported", async () => {
+    const { mac, method, check, advance, log, standIns } = await heldByValidation(2);
+    mac.extraMounts.length = 0;
+    const before = standIns();
+    // Asked every five seconds, as the loop asks: nothing is owed, and a check the server asks for makes nothing.
+    for (let passed = 5_000; passed < RECHECK_AFTER_MS; passed += 5_000) {
+      advance(5_000);
+      expect(await method.due!()).toBe(false);
+    }
+    expect((await check()).hold).toMatchObject({ code: "host_path_mounted" });
+    expect(standIns()).toBe(before);
+    expect((await method.offerings({} as never))![0]!.evidence!.recheck_at).toBeUndefined();
+    advance(5_000);
+    expect(await method.due!()).toBe(true);
+    const lifted = await check();
+    expect(lifted.hold).toBeNull();
+    expect(standIns()).toBe(before + 2);
+    expect(autos(log)).toBe(1);
+    expect(log.some((line) => line.includes("a full check, with two stand-in sandboxes (the one automatic re-check of this hold, five minutes after it began)"))).toBe(true);
+    const evidence = (await method.offerings({} as never))![0]!.evidence!;
+    expect(evidence.hold).toBeUndefined();
+    expect(evidence.recheck_at).toMatch(/^\d{13}$/);
+    expect(engineView(evidence, null).validation).toMatchObject({ failed: 1, recheckAt: Number(evidence.recheck_at) });
+    // The job that waited is served: its sandbox passes, and is given its runner.
+    expect((await start(method, lifted, "rnr_next")).unready).toBeNull();
+    // Nothing else is made by itself afterwards.
+    for (let minute = 0; minute < 60; minute++) {
+      advance(60_000);
+      expect(await method.due!()).toBe(false);
+    }
+    expect(standIns()).toBe(before + 2);
+  });
+
+  test("it fails: the hold stays, and no second one is made for that hold in six hours; a new hold, after a lift, gets one of its own", async () => {
+    const { mac, method, check, advance, log, standIns, byHand } = await heldByValidation(2);
+    const before = standIns();
+    advance(RECHECK_AFTER_MS);
+    expect(await method.due!()).toBe(true);
+    expect((await check()).hold).not.toBeNull();
+    expect(standIns()).toBe(before + 2);
+    for (let second = 0; second < 6 * 3600; second += 5) {
+      advance(5_000);
+      expect(await method.due!()).toBe(false);
+      if (second % 300 === 0) expect((await check()).hold).not.toBeNull();
+    }
+    expect(standIns()).toBe(before + 2);
+    expect(autos(log)).toBe(1);
+    // Put right, and lifted by a check run by hand.
+    mac.extraMounts.length = 0;
+    await byHand();
+    const lifted = await check();
+    expect(lifted.hold).toBeNull();
+    expect(standIns()).toBe(before + 4);
+    // A new hold: its five minutes count from its own beginning, and it has its own one re-check.
+    mac.innerEngine = "missing";
+    expect((await start(method, lifted, "rnr_b")).unready).toContain("(inner_engine_missing)");
+    expect(await method.remove("rnr_b")).toEqual({ removed: true });
+    mac.innerEngine = "ok";
+    advance(RECHECK_AFTER_MS - 1);
+    expect(await method.due!()).toBe(false);
+    advance(1);
+    expect(await method.due!()).toBe(true);
+    expect((await check()).hold).toBeNull();
+    expect(autos(log)).toBe(2);
+    expect(standIns()).toBe(before + 6);
+    expect(await method.due!()).toBe(false);
+  });
+
+  test("never while the kind's maximum is 0, however long; once it is above 0 again, then, and once", async () => {
+    const { mac, method, check, advance, log, standIns, setMax } = await heldByValidation(1);
+    mac.extraMounts.length = 0;
+    const before = standIns();
+    setMax(0);
+    for (let minute = 0; minute < 120; minute++) {
+      advance(60_000);
+      expect(await method.due!()).toBe(false);
+      if (minute % 5 === 0) expect((await check()).hold).toMatchObject({ code: "host_path_mounted" });
+    }
+    expect(standIns()).toBe(before);
+    expect(autos(log)).toBe(0);
+    setMax(1);
+    expect(await method.due!()).toBe(true);
+    expect((await check()).hold).toBeNull();
+    expect(standIns()).toBe(before + 1);
+    expect(autos(log)).toBe(1);
+  });
+
+  test("a check run by hand meanwhile: one that passes ends the hold, and no automatic one follows; one that fails leaves the automatic one to come", async () => {
+    const passes = await heldByValidation(2);
+    passes.mac.extraMounts.length = 0;
+    passes.advance(60_000);
+    await passes.byHand();
+    expect((await passes.check()).hold).toBeNull();
+    for (let minute = 0; minute < 30; minute++) {
+      passes.advance(60_000);
+      expect(await passes.method.due!()).toBe(false);
+    }
+    expect(autos(passes.log)).toBe(0);
+
+    const fails = await heldByValidation(2);
+    fails.advance(60_000);
+    await fails.byHand();
+    expect((await fails.check()).hold).not.toBeNull();
+    fails.mac.extraMounts.length = 0;
+    fails.advance(RECHECK_AFTER_MS - 60_000 - 1);
+    expect(await fails.method.due!()).toBe(false);
+    fails.advance(1);
+    expect(await fails.method.due!()).toBe(true);
+    expect((await fails.check()).hold).toBeNull();
+    expect(autos(fails.log)).toBe(1);
+  });
+
+  test("a test sandbox that was left: five minutes on, one full check by itself, which removes it first and then measures", async () => {
+    const { mac, method, check, advance, log } = await setUp({}, (m) => ((m.ruleStays = true), (m.rmFails = true)));
+    expect((await check()).hold).toMatchObject({ code: "separation_not_measured" });
+    expect(mac.names()).toHaveLength(2);
+    mac.ruleStays = false;
+    mac.rmFails = false;
+    advance(RECHECK_AFTER_MS - 1);
+    expect(await method.due!()).toBe(false);
+    advance(1);
+    expect(await method.due!()).toBe(true);
+    expect((await check()).hold).toBeNull();
+    expect(mac.names()).toEqual([]);
+    expect(autos(log)).toBe(1);
+    expect(await method.due!()).toBe(false);
+  });
+
+  test("a worker that cannot read its settings, or has the kind turned off, still says that it tests each sandbox: nobody asks it for checks by the clock", async () => {
+    const { method, check, home } = await setUp();
+    writeFileSync(engineConfigPath(home), "{ not json");
+    const unreadable = (await method.offerings({} as never))![0]!.evidence!;
+    expect(unreadable).toMatchObject({ kind: "engine", validates: "each", hold: "engine_tool_missing", hold_detail: "config_unreadable" });
+    expect(validatesEach(unreadable)).toBe(true);
+    expect((await check()).facts.measured).toMatchObject({ validates: "each", hold: "engine_tool_missing", hold_detail: "config_unreadable" });
+    rmSync(engineConfigPath(home), { force: true });
+    expect(await method.offerings({} as never)).toEqual([]);
+    expect((await check()).facts.measured).toMatchObject({ validates: "each", hold: "engine_tool_missing", hold_detail: "not_enabled" });
+  });
+
+  test("not while the kind is turned off", async () => {
+    const off = await heldByValidation(2);
+    off.mac.extraMounts.length = 0;
+    rmSync(engineConfigPath(off.home), { force: true });
+    off.advance(RECHECK_AFTER_MS * 3);
+    expect(await off.method.due!()).toBe(false);
+    expect(autos(off.log)).toBe(0);
   });
 });
 

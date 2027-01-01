@@ -101,7 +101,7 @@ export const engineView = (overrides: Partial<EngineView> = {}): EngineView => (
   machine: { cpus: 2, memoryMb: 4096 },
   survivesWorker: null,
   measuredAt: 1_800_000_000_000,
-  validation: { passed: 0, failed: 0, lastFailure: null },
+  validation: { passed: 0, failed: 0, lastFailure: null, recheckAt: null },
   hold: null,
   ...overrides,
 })

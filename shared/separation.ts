@@ -169,6 +169,7 @@ export const MEASURED_KEYS = [
   "validated_failed",
   "validated_last",
   "validated_last_at",
+  "recheck_at",
   "sep.observed",
 ] as const;
 export type MeasuredKey = (typeof MEASURED_KEYS)[number];
@@ -356,7 +357,7 @@ export interface EngineView {
    * failed since its worker started, and the last that failed — the code of what was found, and when. Null: a
    * worker of 0.14.1 or before, which tests stand-in sandboxes every five minutes instead.
    */
-  validation: { passed: number; failed: number; lastFailure: { code: string; at: number | null } | null } | null;
+  validation: { passed: number; failed: number; lastFailure: { code: string; at: number | null } | null; recheckAt: number | null } | null;
   hold: { code: string; sentence: string; fix: string; detail: string | null } | null;
 }
 
@@ -408,6 +409,7 @@ export function engineView(measured: Record<string, string>, hold: EngineView["h
           passed: count(measured.validated_ok) ?? 0,
           failed: count(measured.validated_failed) ?? 0,
           lastFailure: measured.validated_last !== undefined && /^[a-z_]{1,60}$/.test(measured.validated_last) ? { code: measured.validated_last, at: stamp(measured.validated_last_at) } : null,
+          recheckAt: stamp(measured.recheck_at),
         }
       : null,
     hold,

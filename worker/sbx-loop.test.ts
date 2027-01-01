@@ -20,7 +20,7 @@ import { cli, pairingToken, withCode } from "./harness";
 import { journalPath } from "./journal";
 import { DUE_EVERY_MS, ENGINE_EVERY_MS } from "./loop";
 import { EXIT, main } from "./main";
-import { LAUNCHER, markOf, sandboxName } from "./methods/sbx";
+import { LAUNCHER, markOf, RECHECK_AFTER_MS, sandboxName } from "./methods/sbx";
 import { until as untilWithin } from "./testing";
 import { VERSION } from "../shared/version";
 import { makeWorkspace } from "./methods/sbx-folder";
@@ -162,7 +162,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     expect([...mac.sandboxes.get(name())!.rules].some((rule) => rule.startsWith("localhost"))).toBe(false);
     expect(mac.sbxArgs().filter((args) => args[0] === "create")).toHaveLength(2);
     await w.report();
-    expect((await w.engineOffering()).engine!.validation).toEqual({ passed: 1, failed: 0, lastFailure: null });
+    expect((await w.engineOffering()).engine!.validation).toEqual({ passed: 1, failed: 0, lastFailure: null, recheckAt: null });
 
     // The runner ends when its job is over. The session's 0 is reported as what it is; the sandbox and its folder go.
     mac.endSession(name());
@@ -282,6 +282,47 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     expect(w.claims.asked).toBeGreaterThan(0);
     await w.report();
     expect((await w.engineOffering()).engine!.validation).toMatchObject({ passed: 1, failed: 1, lastFailure: { code: "host_path_mounted" } });
+    await w.finish();
+  });
+
+  test("the one automatic re-check of a hold: five minutes on the worker makes one full check by itself; it passes, the hold lifts, the waiting job is served, and the dashboard says when it was made", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(() => w.gate() === null);
+    const creates = () => mac.sbxArgs().filter((args) => args[0] === "create").length;
+    mac.extraMounts.push("/Users/owner");
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.c.output().includes("did not pass validation")));
+    await until(() => mac.names().length === 0);
+    await until(async () => (await w.tick(), w.gate() === "offering_held"));
+    expect(creates()).toBe(2);
+    expect((await w.engineOffering()).engine!.validation).toMatchObject({ failed: 1, recheckAt: null });
+    // The cause goes away, and nobody runs anything on the host. Short of five minutes nothing is made …
+    mac.extraMounts.length = 0;
+    const AUTO = "the one automatic full check of the hold";
+    await w.report();
+    expect(creates()).toBe(2);
+    expect(w.c.output()).not.toContain(AUTO);
+    // … and once five minutes of this machine's own running time have passed since the hold began, one is.
+    mac.elapse(RECHECK_AFTER_MS + DUE_EVERY_MS + 1);
+    await until(() => w.c.output().includes(AUTO));
+    await until(() => creates() === 3);
+    mac.holdSessions = true;
+    await until(async () => (await w.tick(), w.gate() === null));
+    await until(async () => (h.clock.advance(5_000), await w.tick(), mac.sessions.size === 1));
+    expect(w.claims.asked).toBeGreaterThan(0);
+    await w.report();
+    const after = (await w.engineOffering()).engine!;
+    expect(after.hold).toBeNull();
+    expect(after.validation).toMatchObject({ passed: 1, failed: 1 });
+    expect(after.validation!.recheckAt).toBeGreaterThan(0);
+    // Said once, and made once: more time brings no other.
+    mac.elapse(RECHECK_AFTER_MS * 2);
+    await w.report();
+    expect(w.c.output().split(AUTO).length - 1).toBe(1);
+    expect(mac.sbxArgs().filter((args) => args[0] === "create" && /-probe-/.test(args[4] ?? "")).length).toBe(2);
     await w.finish();
   });
 

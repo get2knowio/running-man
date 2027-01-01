@@ -68,6 +68,8 @@ export interface ProbeResult {
   measured: Measured;
   hold: Held | null;
   lines: CheckLine[];
+  /** True where a test sandbox of this check could not be seen to be gone afterwards. */
+  left: boolean;
 }
 
 const nonce = () => randomBytes(16).toString("hex");
@@ -527,6 +529,7 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
   const lines: CheckLine[] = [];
   const measured: Measured = {};
   let hold: Held | null = null;
+  let anyLeft = false;
   const holdWith = (found: Held | null) => void (hold ??= found);
   const take = (found: Found) => {
     Object.assign(measured, found.measured);
@@ -602,6 +605,7 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
       const seenGone = left !== null && !left.some((sandbox) => sandbox.name === names[side]);
       if (seenGone) await removeWorkspace(deps.root, ids[side]);
       else {
+        anyLeft = true;
         lines.push({ what: `test sandbox ${side.toUpperCase()} removed`, ok: false, observed: "it could not be seen to be gone; the next sweep tries again" });
         // A rule goes with its sandbox (reported). A sandbox that is still there, with a rule that was not seen
         // to go, may still be allowed a port of this host: the offering is held until that sandbox is gone.
@@ -609,5 +613,5 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
       }
     }
   }
-  return { measured, hold, lines };
+  return { measured, hold, lines, left: anyLeft };
 }
