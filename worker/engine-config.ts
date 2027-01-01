@@ -30,6 +30,7 @@ export const LICENCE_CONSTRAINT = "Docker's terms accepted for now; not for comm
 export const engineConfigPath = (home: string) => join(directory(home), "engine-sbx.json");
 export const engineRoot = (home: string) => join(directory(home), "engine-sbx");
 export const blockedPath = (home: string) => join(directory(home), "engine-sbx-blocked.json");
+export const checkAskedPath = (home: string) => join(directory(home), "engine-sbx-asked.json");
 
 export type Wildcards = "none" | "actions";
 
@@ -117,6 +118,17 @@ export async function readSbxConfig(home: string): Promise<StoredConfig> {
 }
 
 export const writeSbxConfig = (home: string, config: SbxConfig) => writePrivate(home, engineConfigPath(home), config);
+
+/**
+ * That a full check was asked for on this machine, and when: written by `running-man-worker check` once its own
+ * check is over, and read by the running worker, which then makes a full check of its own — the one thing that
+ * lifts a hold. Only a time: nothing a check by hand found is taken over from a file. Null when none was asked.
+ */
+export async function readCheckAsked(home: string): Promise<number | null> {
+  const stored = await readJson<{ at?: unknown }>(checkAskedPath(home)).catch(() => null);
+  return typeof stored?.at === "number" && Number.isFinite(stored.at) ? stored.at : null;
+}
+export const noteCheckAsked = (home: string, at: number) => writePrivate(home, checkAskedPath(home), { at });
 
 // ── The allow list (contracts/sbx-method.md §9) ─────────────────────────────────────────────
 

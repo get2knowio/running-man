@@ -13,15 +13,24 @@
  *   - nothing is concluded from an exit code, and nothing about separation from a connection that opened.
  *
  * The facts this is built on were reported from one Mac, by hand, and not observed by this project; several
- * were not measured at all. So every gate is measured here, at each check, and an offering whose gates were
- * not all measured true serves no job.
+ * were not measured at all. So every gate is measured here, and an offering whose gates were not all measured
+ * true serves no job.
+ *
+ * WHEN what is measured (the owner's decision of 2027-01-01, issue #189):
+ *   - every job's own sandbox, after it is made and before it is given its runner (`ready`, sbx-validate.ts):
+ *     one that fails is removed, was handed nothing, and holds the kind on this host;
+ *   - a full check, with stand-in sandboxes made for it: when the kind is turned on, at `running-man-worker
+ *     check`, when the worker starts, and when the settings, the tool's version or what is read of the tool
+ *     changes — and never on a timer. It is what lifts a hold;
+ *   - what is read of the tool without making anything (its program, version, daemon, settings, stored
+ *     credentials, rules, the template): on a timer, and at every launch.
  */
 import { createHash } from "crypto";
 import { networkInterfaces } from "os";
 import { LINUX_ARM64_SBX, parseOffering, SBX_METHOD } from "../../shared/offerings";
 import { RUNNER_ID_PATTERN } from "../../shared/labels";
 import { engineHoldText } from "../../shared/reasons";
-import { HOLD_NOTES, holdOf, orderedMeasured, type Measured } from "../../shared/separation";
+import { HOLD_NOTES, holdOf, orderedMeasured, VALIDATES_EACH, type Measured } from "../../shared/separation";
 import type { CommandResult } from "../exec";
 import { evaluateEngineKind, parseFacts, type Facts } from "../../shared/verification";
 import { createDocker, HOME_WRITABLE_MARK } from "../docker";
@@ -32,6 +41,7 @@ import {
   noteBlocked,
   parseBlockedLog,
   readBlocked,
+  readCheckAsked,
   readSbxConfig,
   type SbxConfig,
 } from "../engine-config";
@@ -40,21 +50,23 @@ import { listen as realListen, type Listen } from "./probe-listener";
 import { held, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
 import { answer, createSbx, said, SCRIPTS, tokens, type Sbx } from "./sbx-env";
 import { listWorkspaces, removeWorkspace } from "./sbx-folder";
-import { DOWNLOAD_RULES, elfOf, makeSandbox, probe, sharedMounts } from "./sbx-probe";
+import { DOWNLOAD_RULES, elfOf, makeSandbox, probe } from "./sbx-probe";
+import { validateBefore, validateOutgoing, type ValidateDeps } from "./sbx-validate";
 
 /** The same bytes for every job; it holds no secret (worker/methods/sbx-env.ts `SCRIPTS.launcher`). */
 export const LAUNCHER = SCRIPTS.launcher.script;
 
-/** A probe is not made more often than this by the server's asking. `running-man-worker check` always makes one. */
-export const PROBE_EVERY_MS = 5 * 60_000;
 /**
- * The oldest a probe may be for a job to be started on what it found: fifteen minutes. The server asks for a
- * check of this kind every five, so three in a row must have been missed before a host is held for this — and
- * then it is: what a test found last week says nothing about the installation as it is now.
+ * What is read without making a sandbox — the tool's program and version, the policy, the two SSH-agent
+ * settings, the stored credentials — is read again this often for a report; at a launch, always.
  */
-export const PROBE_MAX_AGE_MS = 15 * 60_000;
-/** What is read without making a sandbox is read again this often for a report; at a launch, always. */
-const STATIC_EVERY_MS = 60_000;
+export const STATIC_EVERY_MS = 60_000;
+/**
+ * The rest of what is read without making anything — the daemon, the tool's own diagnosis, the sign-in, the
+ * template's id and digest — is read again this often: as often as it was while a check was asked for every
+ * five minutes. Nothing is made for it. (There is no interval for the full check: it has none.)
+ */
+export const FULL_READ_EVERY_MS = 5 * 60_000;
 /** A test sandbox or its folder older than this was cut short, and is removed. Younger, it may be a check's that somebody is running by hand. */
 const PROBE_STALE_MS = 5 * 60_000;
 /** The same for the sandbox a template is made in, which downloads the runner first. */
@@ -87,19 +99,22 @@ export interface SbxOptions {
   uid?: number;
   /** Where a name leads now, for `engine allow`: every address, or null when it cannot be looked up. */
   lookup?: (name: string) => Promise<string[] | null>;
-  /** Always make a probe at a check: `running-man-worker check`, which is asked for by a person. */
+  /** Always make a full check at a check: `running-man-worker check`, which is asked for by a person. */
   probeAlways?: boolean;
 }
 
+/** The last full check: the one with stand-in sandboxes. It has no age limit — every job's own sandbox is measured when it is made. */
 interface Probed {
-  /** By the wall clock: what is shown as the time of the test. */
+  /** By the wall clock: what is shown as the time of the check. */
   at: number;
-  /** By a clock that only goes forward: what its age is counted from. Setting the wall clock back cannot make a test young again. */
-  mono: number;
   measured: Measured;
   hold: Held | null;
+  /** The settings, the tool's version and whether a neighbour was tested: a check of others says nothing of these. */
   key: string;
 }
+
+/** What `staticCheck` found, as a text that is the same while nothing read of the tool has changed: each line and whether it passed. */
+const printOf = (result: StaticCheck): string => JSON.stringify([result.tool, result.egress, result.lines.map((line) => [line.what, line.ok])]);
 
 export function createSbxMethod(context: MethodContext, options: SbxOptions = {}): LaunchMethod {
   const home = context.home;
@@ -107,10 +122,22 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
   const prefix = `rm-${mark}-`;
   const root = home === undefined ? null : engineRoot(home);
   const onMac = context.platform.name === "darwin" && context.processArch === "arm64";
-  const mono = context.monotonic ?? (() => performance.now());
 
-  let lastStatic: { at: number; result: StaticCheck; path: string } | null = null;
+  /** What was last read of the tool, in either scope; and the last reading of everything (`full`). */
+  let lastStatic: { at: number; result: StaticCheck; path: string; scope: "full" | "light" } | null = null;
+  let lastFull: { at: number; result: StaticCheck; path: string } | null = null;
+  /** What each scope last read, as a text: another text the next time is a change, and a full check is owed. */
+  const prints: { full?: string; light?: string } = {};
   let lastProbe: Probed | null = null;
+  /** Why a full check is owed although one was made of these settings; null when none is. Never set by a clock. */
+  let owed: string | null = null;
+  /** The check asked for by hand, and the turning on, that were last seen: `undefined` until first looked at. */
+  let seenAsked: number | null | undefined;
+  let seenEnabledAt: number | undefined;
+  /** What the last sandbox that failed its validation was found to be: holds the kind until a full check has been made. */
+  let validationHold: Held | null = null;
+  /** Sandboxes validated since this worker started, and the last that failed. */
+  const validated: { ok: number; failed: number; last: { code: string; at: number } | null } = { ok: 0, failed: 0, last: null };
   let knownElf: { sha: string; elf: string } | null = null;
   let failures = 0;
   /** Sandboxes this process is making now: their folders are not leftovers. */
@@ -126,18 +153,42 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     return stored.state === "unreadable" ? { problem: stored.problem } : stored.config;
   };
   const tool = (set: SbxConfig): Sbx => createSbx(context.runner, { path: set.sbxPath, mark, root, template: set.template, ending: context.signal, log: context.log });
-  const keyOf = (set: SbxConfig) => JSON.stringify([set.sbxPath, set.template, set.templateRunner, set.templateImage, set.runner, set.folder, set.cpus, set.memoryMb]);
-  /** The last probe of these settings, if it is young enough to start a job on — by a clock that only goes forward. */
-  const usable = (set: SbxConfig): Probed | "too_old" | null => {
-    if (lastProbe === null || lastProbe.key !== keyOf(set)) return null;
-    const age = mono() - lastProbe.mono;
-    return age >= 0 && age < PROBE_MAX_AGE_MS ? lastProbe : "too_old";
-  };
+  /**
+   * Whether two sandboxes of this host may run at once: only then is there a neighbour to test. Read from the
+   * owner's maximum for this kind, which is 0 until one is set.
+   */
+  const hasNeighbour = async (): Promise<boolean> => ((await context.offeringMax?.(LINUX_ARM64_SBX)) ?? 0) > 1;
+  const keyOf = (set: SbxConfig, toolVersion: string | null, neighbour: boolean) =>
+    JSON.stringify([set.sbxPath, set.template, set.templateRunner, set.templateImage, set.runner, set.folder, set.cpus, set.memoryMb, toolVersion, neighbour]);
+  /** The last full check, if it was of these settings, this version of the tool, and with a neighbour where there is one. However old. */
+  const usable = (key: string): Probed | null => (lastProbe !== null && lastProbe.key === key ? lastProbe : null);
+
+  /**
+   * What holds the kind of all that is read without making anything. A reading of part (`light`) that passes
+   * does not lift what the last reading of everything found in a line the part does not read — a stopped
+   * daemon, a template that is another image: that stands until everything is read again.
+   */
+  function staticHold(fixed: StaticCheck): Held | null {
+    if (fixed.hold !== null) return fixed.hold;
+    const full = lastFull?.result;
+    if (full === undefined || full === fixed || full.hold === null) return null;
+    const failed = full.lines.find((line) => !line.ok);
+    return failed !== undefined && fixed.lines.some((line) => line.what === failed.what) ? null : full.hold;
+  }
+
+  /** A check asked for by hand, or the kind turned on again, since this was last looked at: a full check is owed. */
+  async function noteAsked(set: SbxConfig): Promise<void> {
+    const asked = home === undefined ? null : await readCheckAsked(home);
+    if (seenAsked !== undefined && asked !== seenAsked) owed ??= "a check was run by hand on this host";
+    seenAsked = asked;
+    if (seenEnabledAt !== undefined && set.enabledAt !== seenEnabledAt) owed ??= "the kind was turned on again";
+    seenEnabledAt = set.enabledAt;
+  }
 
   /** Everything known of the offering now, as the server is told it. */
-  async function measuredNow(set: SbxConfig, fixed: StaticCheck, probed: Probed | "too_old" | null): Promise<{ measured: Measured; hold: Held | null }> {
-    const found = probed === "too_old" ? null : probed;
-    const measured: Measured = { kind: "engine", ...(found?.measured ?? {}) };
+  async function measuredNow(set: SbxConfig, fixed: StaticCheck, found: Probed | null): Promise<{ measured: Measured; hold: Held | null }> {
+    // Said with every report: this worker tests each sandbox before it is given a runner, and makes no full check on a timer.
+    const measured: Measured = { kind: "engine", validates: VALIDATES_EACH, ...(found?.measured ?? {}) };
     if (fixed.tool) measured.tool = fixed.tool;
     measured.cpus = String(set.cpus);
     measured.memory_mb = String(set.memoryMb);
@@ -150,16 +201,25 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     // Nothing here has seen a job outlive a restart of the worker on this machine.
     measured.survives_worker = "not_measured";
     if (found) measured.probed_at = String(found.at);
+    measured.validated_ok = String(validated.ok);
+    measured.validated_failed = String(validated.failed);
+    if (validated.last) {
+      measured.validated_last = validated.last.code;
+      measured.validated_last_at = String(validated.last.at);
+    }
     // Whatever is still missing holds as well: the same rule the server applies to what it is sent.
     const missing = () => {
       const rule = holdOf({ ...orderedMeasured(measured) }, "arm64");
       return rule === null ? null : { ...rule, note: null, local: null };
     };
+    // In this order: what is read of the tool now; what the last sandbox made for a job was found to be; what
+    // the last full check found. A full check that was made since that sandbox failed has taken its hold away.
     const hold: Held | null =
-      fixed.hold ??
+      staticHold(fixed) ??
+      validationHold ??
       found?.hold ??
       (failures >= FAILURES_HOLD ? held("launches_failing", "launches_failing", `${failures} launches in a row failed`) : null) ??
-      (found ? null : held("separation_not_measured", probed === "too_old" ? "probe_too_old" : "no_probe_yet")) ??
+      (found ? null : held("separation_not_measured", "no_probe_yet")) ??
       missing();
     if (hold) {
       measured.hold = hold.code;
@@ -171,8 +231,20 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
 
   async function readStatic(set: SbxConfig, scope: "full" | "light"): Promise<StaticCheck> {
     const result = await staticCheck(tool(set), set, scope, context.env);
-    lastStatic = { at: context.now(), result, path: set.sbxPath };
+    lastStatic = { at: context.now(), result, path: set.sbxPath, scope };
+    if (scope === "full") lastFull = { at: lastStatic.at, result, path: set.sbxPath };
+    // Anything read of the tool that is not what it was — for the better or the worse — and a full check is owed.
+    const print = printOf(result);
+    if (prints[scope] !== undefined && prints[scope] !== print) owed ??= "what is read of the tool changed";
+    prints[scope] = print;
     return result;
+  }
+  /** What a report reads: everything when that is due (or was never read, or is of another path), else the part, and that not more often than its own interval. */
+  async function readForReport(set: SbxConfig): Promise<StaticCheck> {
+    const at = context.now();
+    const within = (last: { at: number; path: string } | null, ms: number) => last !== null && last.path === set.sbxPath && at >= last.at && at - last.at < ms;
+    if (!within(lastFull, FULL_READ_EVERY_MS)) return readStatic(set, "full");
+    return within(lastStatic, STATIC_EVERY_MS) ? lastStatic!.result : readStatic(set, "light");
   }
 
   const sayHold = (hold: Held | null) => {
@@ -237,6 +309,8 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
 
   const method: LaunchMethod = {
     method: SBX_METHOD,
+    /** A hold that a full check lifted, or one a sandbox's validation made, is said at the very next report. */
+    reportsAfterCheck: true,
 
     runs: (offering) => onMac && offering.os === "linux" && offering.arch === "arm64" && offering.method === SBX_METHOD,
 
@@ -250,11 +324,25 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         sayHold(unreadable);
         return [{ ...base, evidence: { kind: "engine", hold: unreadable.code, hold_detail: unreadable.note! } }];
       }
-      const fresh = lastStatic !== null && lastStatic.path === set.sbxPath && context.now() - lastStatic.at < STATIC_EVERY_MS && context.now() >= lastStatic.at;
-      const fixed = fresh ? lastStatic!.result : await readStatic(set, "light");
-      const { measured, hold } = await measuredNow(set, fixed, usable(set));
+      const fixed = await readForReport(set);
+      await noteAsked(set);
+      const { measured, hold } = await measuredNow(set, fixed, usable(keyOf(set, fixed.tool, await hasNeighbour())));
       sayHold(hold);
       return [{ ...base, evidence: orderedMeasured(measured) }];
+    },
+
+    /**
+     * Whether a full check is owed now, unasked: none was made yet of these settings, or something changed since
+     * the last one (`owed`). Only while nothing read of the tool holds the kind — no sandbox is made while, say,
+     * the owner's SSH agent would be forwarded into it; when that is put right, what is read changes, and the
+     * check is owed then. Once a full check has been tried nothing is owed until the next change: there is no timer in this.
+     */
+    async due() {
+      const set = await config();
+      if (set === null || "problem" in set || root === null || lastStatic === null || lastStatic.path !== set.sbxPath) return false;
+      if (staticHold(lastStatic.result) !== null) return false;
+      await noteAsked(set);
+      return owed !== null || usable(keyOf(set, lastStatic.result.tool, await hasNeighbour())) === null;
     },
 
     async measure({ offering, imageRef, purpose }): Promise<SbxMeasurement> {
@@ -271,12 +359,20 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
       // Read from the tool now, at a check and at every launch: nothing of it is carried over from an earlier look.
       const fixed = await readStatic(set, purpose === "check" ? "full" : "light");
       lines.push(...fixed.lines);
-      let found = usable(set);
-      // A probe is made at a check only, and only when nothing read from the tool already holds the offering:
-      // no sandbox is made while, say, the owner's SSH agent would be forwarded into it.
-      const due = found === null || found === "too_old" || mono() - found.mono >= PROBE_EVERY_MS;
-      if (purpose === "check" && fixed.hold === null && root !== null && (options.probeAlways || due)) {
+      await noteAsked(set);
+      const neighbour = await hasNeighbour();
+      const probeKey = keyOf(set, fixed.tool, neighbour);
+      let found = usable(probeKey);
+      // The full check, with stand-in sandboxes. Made at a check only; only when one is owed — asked for by hand,
+      // none yet of these settings, or something changed — and never because time has passed; and only when
+      // nothing read from the tool already holds the offering: no sandbox is made while, say, the owner's SSH
+      // agent would be forwarded into it. A check the server asks for when none is owed makes nothing.
+      const why = options.probeAlways ? "asked for by hand" : found === null ? "none was made yet of these settings, this version of the tool and this maximum" : owed;
+      if (purpose === "check" && staticHold(fixed) === null && root !== null && why !== null) {
         const stamp = context.now();
+        context.log(`Engine runners (sbx-sandbox): a full check, with ${neighbour ? "two stand-in sandboxes" : "one stand-in sandbox"} (${why}).`);
+        // Whatever comes of it, it was tried: nothing is owed until the next change, so nothing repeats by itself.
+        owed = null;
         // A test sandbox of an earlier check that is still there may still be allowed a port of this host
         // (the control's rule goes with its sandbox). It is removed first, and seen to be gone, or nothing
         // is measured and the offering is held until it is.
@@ -286,7 +382,7 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         const still = before === null ? null : before.length === 0 ? [] : stale(await ours(set));
         if (still === null || still.length > 0) {
           const left = held("separation_not_measured", still === null ? "cannot_read_sandboxes" : "test_sandbox_left", still?.map((sandbox) => sandbox.name).join(", ") ?? null);
-          found = lastProbe = { at: stamp, mono: mono(), measured: {}, hold: left, key: keyOf(set) };
+          found = lastProbe = { at: stamp, measured: {}, hold: left, key: probeKey };
           const now = await measuredNow(set, fixed, found);
           const leftFacts = await facts(imageRef, set, now.measured, errors);
           return { offering: key, facts: leftFacts, verdict: evaluateEngineKind("arm64", leftFacts), lines, hold: now.hold };
@@ -304,10 +400,15 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
             uid: options.uid,
             pause: sleep,
             knownElf: knownElf !== null && knownElf.sha === (set.runner?.sha256 ?? set.template ?? "") ? knownElf.elf : null,
+            neighbour,
           });
           lines.push(...result.lines);
-          if (result.measured.runner_elf) knownElf = { sha: set.runner?.sha256 ?? set.template ?? "", elf: result.measured.runner_elf };
-          found = lastProbe = { at: stamp, mono: mono(), measured: result.measured, hold: result.hold, key: keyOf(set) };
+          // Only a reading that is as required is kept for the next check: one that is not is read anew every time.
+          knownElf = result.measured.runner_elf === "b7 00" ? { sha: set.runner?.sha256 ?? set.template ?? "", elf: result.measured.runner_elf } : null;
+          found = lastProbe = { at: stamp, measured: result.measured, hold: result.hold, key: probeKey };
+          // A full check that was made is what speaks now: the hold of a sandbox that failed before it is lifted —
+          // and replaced by this check's own, where it found something.
+          validationHold = null;
           if (result.hold === null) failures = 0;
         } finally {
           making.delete(`probe-${stamp}-a`);
@@ -368,9 +469,12 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
     },
 
     /**
-     * Before the claim: the folder, the sandbox, the runner in it, and only then its allow list. Nothing is
-     * registered for a sandbox that cannot be made. What it answers is sent to the server, so it is fixed words;
-     * what a tool printed goes to this machine's log.
+     * Before the claim: the sandbox, then what THAT sandbox is — every finding that can hold the kind, measured
+     * in it (sbx-validate.ts) — then the runner in it, its allow list, and that the list limits what it can reach.
+     * Only a sandbox that passed all of it is claimed for. One that did not is removed by the run loop (this
+     * returns why), was handed nothing, cost no registration at GitHub — the job stays queued there — and holds
+     * the kind on this host with the finding's own code until a full check has been made. What this answers is
+     * sent to the server, so it is fixed words; what a tool printed goes to this machine's log.
      */
     async ready({ runner, measurement, stopped }) {
       const set = await config();
@@ -384,22 +488,36 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         context.log(`${runner.name}: ${why}${seen ? ` (${seen})` : ""}`);
         return why;
       };
+      const STOPPED = "stopped before it was ready";
+      /** A finding that holds: counted, said once with what was seen, and the kind is held until a full check. */
+      const refuse = (hold: Held, lines: CheckLine[]): string => {
+        validated.failed += 1;
+        validated.last = { code: hold.code, at: context.now() };
+        validationHold = hold;
+        const failed = lines.filter((line) => !line.ok).map((line) => `${line.what}: ${line.observed}`);
+        context.log(`${runner.name}: its sandbox did not pass validation (${hold.code}), so it is given no runner and is removed. Nothing was asked of GitHub for it.${failed.length > 0 ? ` Found: ${failed.join("; ").slice(0, 600)}` : ""}`);
+        sayHold(hold);
+        return `its sandbox did not pass validation before it was given a runner (${hold.code}); it is removed, and this kind is held on the host until a full check passes`;
+      };
       const allow = async (names: readonly string[]): Promise<string | null> => {
         for (const allowed of names) {
-          if (stopped.aborted) return "stopped before it was ready";
+          if (stopped.aborted) return STOPPED;
           const rule = await sbx.run(["policy", "allow", "network", "--sandbox", name, allowed]);
           if (rule.exitCode !== 0) return fail("a name of the allow list could not be allowed for the sandbox", `${allowed}: ${said(rule)}`);
         }
         return null;
       };
+      // Ended with the launch, and with the worker: a question cut off by either is no finding.
+      const ended = AbortSignal.any([stopped, context.signal]);
+      const deps: ValidateDeps = { sbx, config: set, listen: options.listen ?? realListen, lanAddress: options.lanAddress ?? lanAddress, hostEngineId, stopped: ended };
       try {
         const made = await makeSandbox({ sbx, config: set, root, uid: options.uid }, name, runner.id);
         if ("failed" in made) return fail("the sandbox could not be made", made.failed);
-        // What is shared into THIS sandbox, read where the job will run: nothing of the host's but what is
-        // meant. Not taken from the check's test sandboxes, and not from how the sandbox was asked for.
-        const shared = sharedMounts(await sbx.exec(name, "mounts"), made.ws);
-        if (shared === null) return fail("what is shared into the sandbox could not be read");
-        if (shared.shared.length > 0 || shared.resolvWritable) return fail("something of the host's is shared into the sandbox that must not be", shared.shared.slice(0, 3).join(", "));
+        // THIS sandbox, where the job will run, before anything is allowed to it or fetched into it: not taken
+        // from a stand-in of some check, and not from how the sandbox was asked for.
+        const before = await validateBefore(deps, name, made.ws);
+        if (before.stopped) return STOPPED;
+        if (before.hold !== null) return refuse(before.hold, before.lines);
         const list = allowList(set);
         if (set.template === null) {
           if (set.runner === null) return fail("no runner version and SHA-256 are recorded");
@@ -408,13 +526,26 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
           const first = await allow(DOWNLOAD_RULES);
           if (first !== null) return first;
           const fetched = await sbx.exec(name, "download", { args: [set.runner.version, set.runner.sha256], timeoutMs: 15 * 60_000, signal: stopped });
+          if (stopped.aborted) return STOPPED;
           if (fetched.exitCode !== 0 || tokens(fetched.stdout).get("download") !== "verified") return fail("the runner could not be downloaded, or its SHA-256 was not the one recorded", said(fetched));
         }
         // The program that will run, read where it will run: never taken from the name of an image or a template.
-        const read = await sbx.exec(name, "elf");
+        const read = await sbx.exec(name, "elf", { signal: ended });
+        if (ended.aborted) return STOPPED;
         const elf = elfOf(read.stdout, read.exitCode);
-        if (elf !== "b7 00") return fail("the runner program in the sandbox was not found, or is not ARM64", elf ?? said(read));
-        return await allow(list.filter((allowed) => set.template !== null || !DOWNLOAD_RULES.includes(allowed)));
+        const program: CheckLine = { what: "the runner program is ARM64", ok: elf === "b7 00", observed: elf ?? "not found" };
+        // What an earlier check read of the runner program is not carried into the next full check: it reads it anew.
+        if (elf !== "b7 00") knownElf = null;
+        if (elf === null) return refuse(held("template_missing", "runner_not_found", said(read)), [program]);
+        if (elf !== "b7 00") return refuse(held("separation_not_measured", null, `the runner program's machine code is ${elf}, not ARM64's`), [program]);
+        const rest = await allow(list.filter((allowed) => set.template !== null || !DOWNLOAD_RULES.includes(allowed)));
+        if (rest !== null) return rest;
+        // With its whole list in place: a name on it answers, and a name on no list does not.
+        const outgoing = await validateOutgoing(deps, name);
+        if (outgoing.stopped) return STOPPED;
+        if (outgoing.hold !== null) return refuse(outgoing.hold, outgoing.lines);
+        validated.ok += 1;
+        return null;
       } finally {
         making.delete(runner.id);
       }

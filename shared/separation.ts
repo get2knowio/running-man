@@ -37,9 +37,12 @@ export interface Arrivals {
 
 export type SeparationHold = "separation_not_measured" | "separation_failed";
 
+/** The finding about a neighbour: also "not applicable" where this host runs one sandbox at a time, so there is none. */
+export type PeerFinding = Finding | "not_applicable";
+
 export interface Separation {
   host: Finding;
-  peer: Finding;
+  peer: PeerFinding;
   /** Nothing of the worker's can listen at the gateway or another machine: never measured by a method judged by data. */
   lan: Finding;
   control: "reached" | "not_reached";
@@ -62,15 +65,25 @@ const CONTROLS: Array<keyof Arrivals> = ["control", "controlAfter"];
 /** The tests whose "did not arrive" counts: each has a control on its own path. */
 const DECIDING: Array<keyof Arrivals> = ["hostLoopback", "peerRule", "peerDirect"];
 
-/** The findings of one probe by data. Kept apart is said only when both controls arrived and every deciding test is a known "no". */
-export function judgeProbe(arrivals: Arrivals): Separation {
+/** Said of the neighbour where there is none to test. */
+export const NO_NEIGHBOUR = "Another sandbox: not applicable, one sandbox at a time.";
+
+/**
+ * The findings of one probe by data. Kept apart is said only when both controls arrived and every deciding test is a known "no".
+ * `neighbour: false`: only one sandbox was tested, because only one runs at a time (or because it is a job's own,
+ * in which nothing is started to listen). The two tests between sandboxes are then not deciding, and the
+ * neighbour's finding is "not applicable" — never "not reached", which nothing showed.
+ */
+export function judgeProbe(arrivals: Arrivals, options: { neighbour?: boolean } = {}): Separation {
+  const neighbour = options.neighbour !== false;
+  const deciding = neighbour ? DECIDING : DECIDING.filter((key) => !key.startsWith("peer"));
   const crossed = (Object.keys(NAMES) as Array<keyof Arrivals>).filter((key) => !CONTROLS.includes(key) && arrivals[key] === true);
   const control = arrivals.control === true && arrivals.controlAfter === true ? "reached" : "not_reached";
   if (crossed.length > 0) {
     // Data crossed where it must not: that is known whatever the controls did.
     return {
       host: crossed.some((key) => key.startsWith("host")) ? "reached" : "not_measured",
-      peer: crossed.some((key) => key.startsWith("peer")) ? "reached" : "not_measured",
+      peer: crossed.some((key) => key.startsWith("peer")) ? "reached" : neighbour ? "not_measured" : "not_applicable",
       lan: "not_measured",
       control,
       how: "by_data",
@@ -82,7 +95,7 @@ export function judgeProbe(arrivals: Arrivals): Separation {
     const which = arrivals.control !== true ? arrivals.control : arrivals.controlAfter;
     return {
       host: "not_measured",
-      peer: "not_measured",
+      peer: neighbour ? "not_measured" : "not_applicable",
       lan: "not_measured",
       control,
       how: "by_data",
@@ -95,9 +108,9 @@ export function judgeProbe(arrivals: Arrivals): Separation {
             : "The test's control did not arrive at the worker's listener, so nothing was proved: a test that cannot get through when it should says nothing when it does not.",
     };
   }
-  const unknown = DECIDING.filter((key) => arrivals[key] === null);
+  const unknown = deciding.filter((key) => arrivals[key] === null);
   const host: Finding = arrivals.hostLoopback === false ? "not_reached" : "not_measured";
-  const peer: Finding = arrivals.peerRule === false && arrivals.peerDirect === false ? "not_reached" : "not_measured";
+  const peer: PeerFinding = !neighbour ? "not_applicable" : arrivals.peerRule === false && arrivals.peerDirect === false ? "not_reached" : "not_measured";
   const lanTests = [arrivals.hostLan, arrivals.hostDirect].filter((value) => value === false).length;
   return {
     host,
@@ -109,12 +122,14 @@ export function judgeProbe(arrivals: Arrivals): Separation {
     observed:
       unknown.length > 0
         ? `The control arrived, and not every test could be run or read: ${unknown.map((key) => NAMES[key]).join(", ")}.`
-        : `The control arrived before and after; nothing else did (${DECIDING.length} tests).${lanTests > 0 ? ` Nothing arrived at this host's own address either (${lanTests} sent): not counted as proof, since no control can be sent there.` : ""}`,
+        : `The control arrived before and after; nothing else did (${deciding.length} test${deciding.length === 1 ? "" : "s"}).${neighbour ? "" : ` ${NO_NEIGHBOUR}`}${lanTests > 0 ? ` Nothing arrived at this host's own address either (${lanTests} sent): not counted as proof, since no control can be sent there.` : ""}`,
   };
 }
 
 /** The words for one finding, the same in `check` and on the dashboard. */
 export const FINDING_WORDS: Record<Finding, string> = { not_reached: "not reached", reached: "reached", not_measured: "not measured" };
+/** The same for the neighbour, which a host that runs one sandbox at a time does not have. */
+export const PEER_WORDS: Record<PeerFinding, string> = { ...FINDING_WORDS, not_applicable: "not applicable: one sandbox at a time" };
 
 /** Said wherever the local network's finding is shown for a method judged by data. It is never shown as kept apart. */
 export const LAN_NOT_MEASURED =
@@ -127,6 +142,7 @@ export const MEASURED_KEYS = [
   "kind",
   "hold",
   "hold_detail",
+  "validates",
   "tool",
   "uname",
   "runner_elf",
@@ -149,10 +165,24 @@ export const MEASURED_KEYS = [
   "own_kernel",
   "survives_worker",
   "probed_at",
+  "validated_ok",
+  "validated_failed",
+  "validated_last",
+  "validated_last_at",
   "sep.observed",
 ] as const;
 export type MeasuredKey = (typeof MEASURED_KEYS)[number];
 export type Measured = Partial<Record<MeasuredKey, string>>;
+
+/**
+ * `validates = each`: said by a host whose worker tests EVERY sandbox before it is given a runner (after 0.14.1;
+ * the owner's decision of 2027-01-01, issue #189). Such a host makes its full check — with stand-in sandboxes —
+ * when something changes and never on a timer, so the server does not ask it for one every five minutes, and
+ * `probed_at` is when its last full check was, however long ago. A host that does not say it is a worker of
+ * 0.14.1 or before: it is asked every five minutes as it always was, and holds itself on a test older than fifteen.
+ */
+export const VALIDATES_EACH = "each";
+export const validatesEach = (measured: Record<string, string> | null | undefined): boolean => measured?.validates === VALIDATES_EACH;
 
 /** The most keys a report of measurements may carry (shared/protocol.ts reads no more). */
 export const MAX_MEASURED_KEYS = 32;
@@ -163,6 +193,9 @@ export function orderedMeasured(measured: Measured): Record<string, string> {
   for (const key of MEASURED_KEYS) if (typeof measured[key] === "string") out[key] = measured[key]!.slice(0, 300);
   return out;
 }
+
+/** What a key may also be measured as: the neighbour's finding, where the host says it runs one sandbox at a time. */
+const ALSO: Partial<Record<MeasuredKey, string>> = { "sep.peer": "not_applicable" };
 
 const UNAME: Record<OfferingArch, string> = { arm64: "aarch64", x64: "x86_64" };
 const ELF: Record<OfferingArch, string> = { arm64: "b7 00", x64: "3e 00" };
@@ -203,6 +236,7 @@ export const HOLD_NOTES = {
   not_enabled: "Engine runners are not turned on on this host.",
   config_unreadable: "The host's record of how engine runners are set up could not be read. Turn the kind on again on the host.",
   no_probe_yet: "No test has been made yet on this host.",
+  // Sent only by a worker of 0.14.1 or before, which starts a job on a stand-in's test of some age. Kept for it.
   probe_too_old: "The last test on this host is older than fifteen minutes, so it says nothing about the host as it is now.",
   launches_failing: "Several launches in a row failed on this host.",
   tool_not_there: "Nothing is at the recorded path of the tool.",
@@ -280,8 +314,18 @@ const plain = (value: string | undefined): string => (value === undefined ? "not
 export function holdOf(measured: Record<string, string> | null | undefined, arch: OfferingArch): OfferingHold | null {
   if (!measured || Object.keys(measured).length === 0) return { code: "separation_not_measured", detail: "The host has sent no measurements of this kind yet." };
   if (measured.hold) return { code: /^[a-z_]{1,60}$/.test(measured.hold) ? measured.hold : "separation_not_measured", detail: holdNoteText(measured.hold_detail) };
-  for (const [key, value, hold] of BROKEN) if (measured[key] === value) return { code: hold, detail: `${key} = ${value}` };
-  const missing = REQUIRED.filter(([key, expected]) => measured[key] !== expected(arch));
+  return gateOf(measured, arch);
+}
+
+/**
+ * The same rule for some of the measurements only: what one question about one sandbox found, judged as the
+ * whole is judged. `keys` left out: every gate. Used for a job's own sandbox, which is asked one thing at a time
+ * and is given nothing once one of them is not as required.
+ */
+export function gateOf(measured: Record<string, string>, arch: OfferingArch, keys?: readonly string[]): OfferingHold | null {
+  const asked = (key: MeasuredKey) => keys === undefined || keys.includes(key);
+  for (const [key, value, hold] of BROKEN) if (asked(key) && measured[key] === value) return { code: hold, detail: `${key} = ${value}` };
+  const missing = REQUIRED.filter(([key, expected]) => asked(key) && measured[key] !== expected(arch) && !(measured[key] !== undefined && measured[key] === ALSO[key]));
   if (missing.length === 0) return null;
   const [, , hold] = missing[0]!;
   return {
@@ -294,7 +338,7 @@ export function holdOf(measured: Record<string, string> | null | undefined, arch
 export interface EngineView {
   tool: string | null;
   ownKernel: "measured" | "by_method" | null;
-  separation: { host: Finding; lan: Finding; peer: Finding };
+  separation: { host: Finding; lan: Finding; peer: PeerFinding };
   hostAgent: "not_reachable" | "reachable" | "not_measured";
   innerEngine: "ok" | "missing" | "not_usable" | "not_measured";
   observed: string | null;
@@ -304,12 +348,19 @@ export interface EngineView {
   egressBlocked: { logStorage: number; actionsService: number; other: number } | null;
   machine: { cpus: number | null; memoryMb: number | null };
   survivesWorker: boolean | null;
-  /** When the probe was made, by the host's clock; null when none has been. */
+  /** When the last full check — the one with stand-in sandboxes — was made, by the host's clock; null when none has been. */
   measuredAt: number | null;
+  /**
+   * From a host that tests every sandbox before it is given a runner (`validates = each`): how many passed and
+   * failed since its worker started, and the last that failed — the code of what was found, and when. Null: a
+   * worker of 0.14.1 or before, which tests stand-in sandboxes every five minutes instead.
+   */
+  validation: { passed: number; failed: number; lastFailure: { code: string; at: number | null } | null } | null;
   hold: { code: string; sentence: string; fix: string; detail: string | null } | null;
 }
 
 const finding = (value: string | undefined): Finding => (value === "reached" || value === "not_reached" ? value : "not_measured");
+const stamp = (value: string | undefined): number | null => (value !== undefined && /^\d{10,15}$/.test(value) ? Number(value) : null);
 const count = (value: string | undefined): number | null => (value !== undefined && /^\d{1,6}$/.test(value) ? Number(value) : null);
 
 /** `log_storage:1,other:3` as counts; null for anything else. */
@@ -341,7 +392,7 @@ export function engineView(measured: Record<string, string>, hold: EngineView["h
   return {
     tool: measured.tool?.slice(0, 40) ?? null,
     ownKernel: measured.own_kernel === "measured" || measured.own_kernel === "by_method" ? measured.own_kernel : null,
-    separation: { host: finding(measured["sep.host"]), lan: finding(measured["sep.lan"]), peer: finding(measured["sep.peer"]) },
+    separation: { host: finding(measured["sep.host"]), lan: finding(measured["sep.lan"]), peer: measured["sep.peer"] === "not_applicable" ? "not_applicable" : finding(measured["sep.peer"]) },
     hostAgent: one(measured.host_agent, ["not_reachable", "reachable", "not_measured"] as const, "not_measured"),
     innerEngine: one(measured.inner_engine, ["ok", "missing", "not_usable", "not_measured"] as const, "not_measured"),
     observed: measured["sep.observed"] ?? null,
@@ -350,7 +401,14 @@ export function engineView(measured: Record<string, string>, hold: EngineView["h
     egressBlocked: parseBlocked(measured.egress_blocked),
     machine: { cpus: count(measured.cpus), memoryMb: count(measured.memory_mb) },
     survivesWorker: measured.survives_worker === "yes" ? true : measured.survives_worker === "no" ? false : null,
-    measuredAt: measured.probed_at !== undefined && /^\d{10,15}$/.test(measured.probed_at) ? Number(measured.probed_at) : null,
+    measuredAt: stamp(measured.probed_at),
+    validation: validatesEach(measured)
+      ? {
+          passed: count(measured.validated_ok) ?? 0,
+          failed: count(measured.validated_failed) ?? 0,
+          lastFailure: measured.validated_last !== undefined && /^[a-z_]{1,60}$/.test(measured.validated_last) ? { code: measured.validated_last, at: stamp(measured.validated_last_at) } : null,
+        }
+      : null,
     hold,
   };
 }

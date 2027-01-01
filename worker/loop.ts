@@ -131,6 +131,8 @@ const EXIT_KNOWN_UNITS = 5;
 const REPORT_ATTEMPTS = 4;
 export const ENGINE_EVERY_MS = 30_000;
 export const IMAGE_EVERY_MS = 60_000;
+/** How often a method is asked whether it owes a check of its own (`LaunchMethod.due`): asking makes nothing. */
+export const DUE_EVERY_MS = 5_000;
 /** An outage this long is reconciled after, even if the server does not ask. */
 const OUTAGE_RECONCILE_MS = 60_000;
 /** A change in which launch methods can list what they have is reconciled once it has been seen this many looks running. */
@@ -462,17 +464,21 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return failed ?? (silent && !had ? silent : { removed: true });
   }
 
-  /** What a method made ready for a claim that was then refused, and could not be seen to be removed. */
-  const discarded = new Map<string, LaunchMethod>();
-  async function discard(runnerId: string, method: LaunchMethod, self?: Launch): Promise<void> {
+  /**
+   * What a method made for a runner that was then given none — its claim was refused, or the method itself found
+   * it not fit to be given one — and that could not be seen to be removed. `what` says which, for the log.
+   */
+  const discarded = new Map<string, { method: LaunchMethod; what: string }>();
+  const FOR_REFUSED_CLAIM = "what was made ready for the refused claim";
+  async function discard(runnerId: string, method: LaunchMethod, self?: Launch, what = discarded.get(runnerId)?.what ?? FOR_REFUSED_CLAIM): Promise<void> {
     const result = await removeContainers(runnerId, method).catch((error) => ({ removed: false, detail: message(error) }));
     if (result.removed) {
       if (self) self.released = true;
-      if (discarded.delete(runnerId)) log(`${runnerId}: what was made ready for the refused claim is removed now.`);
+      if (discarded.delete(runnerId)) log(`${runnerId}: ${what} is removed now.`);
       return;
     }
-    if (!discarded.has(runnerId)) log(`${runnerId}: what was made ready for the refused claim could not be seen to be removed${result.detail ? ` (${secrets.scrub(result.detail).slice(-200)})` : ""}. It keeps its place, and its removal is tried again until it is gone.`);
-    discarded.set(runnerId, method);
+    if (!discarded.has(runnerId)) log(`${runnerId}: ${what} could not be seen to be removed${result.detail ? ` (${secrets.scrub(result.detail).slice(-200)})` : ""}. It keeps its place, and its removal is tried again until it is gone.`);
+    discarded.set(runnerId, { method, what });
   }
 
   async function cleanUp(runnerId: string, name?: string, self?: Launch): Promise<void> {
@@ -535,8 +541,12 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         }
         if (self.stopRequested) unready ??= "stopped before it was ready";
         if (unready !== null) {
-          await removeContainers(start.id);
-          self.released = true;
+          // Taken down now, by the method's own rule for seeing that it is gone; its place is free once it is.
+          // One that cannot be seen to be gone keeps its place and is tried again at every turn of the loop: what
+          // a method found not fit to be given a runner must not stay because one removal did not go through.
+          await discard(start.id, method, self, "what was made for a runner it was then not given");
+          // What the method offers may have changed with it (a kind that holds itself on what it found): said at the next report.
+          if (method.reportsAfterCheck) engineMeasuredAt = null;
           return declineLimits(start, `could not be made ready: ${unready}`);
         }
       }
@@ -978,6 +988,20 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     }
   }
 
+  /**
+   * A check a method owes although nobody asked (`LaunchMethod.due`): made as the server's own would be, for the
+   * image and offering of that method's last check. Asked no more often than an image is looked at; the method
+   * answers "no" once its check was tried, so this makes nothing by the clock.
+   */
+  const dueAsked = new Map<LaunchMethod, number>();
+  async function watchDue(): Promise<void> {
+    for (const [method, lastImage] of lastImages) {
+      if (!method.due || checking || signal.aborted || now() - (dueAsked.get(method) ?? -Infinity) < DUE_EVERY_MS) continue;
+      dueAsked.set(method, now());
+      if (await method.due().catch(() => false)) check(lastImage.ref, "requested", lastImage.offering);
+    }
+  }
+
   async function begin(start: StartRunner): Promise<void> {
     // These reach a command line, so only accept the shapes the server generates.
     if (!RUNNER_ID_PATTERN.test(start.id) || !RUNNER_NAME_PATTERN.test(start.name) || !isValidImageRef(start.imageRef)) {
@@ -1193,7 +1217,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     log("Waiting for work. Press Ctrl-C to stop.");
     while (!signal.aborted) {
       if (interrupt.signal.aborted) interrupt = new AbortController();
-      for (const [runnerId, method] of [...discarded]) await discard(runnerId, method);
+      for (const [runnerId, { method }] of [...discarded]) await discard(runnerId, method);
       const reconciling = owed as Owed | null;
       if (reconciling) {
         owed = null;
@@ -1297,6 +1321,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
         default:
           await flush(true);
           await watchImage();
+          await watchDue();
           // The server holds the poll; this only guards against a hot loop.
           await sleep(Math.min(delayMs, 250), AbortSignal.any([signal, interrupt.signal]));
           break;

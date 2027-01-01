@@ -7,7 +7,7 @@ import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from 
 import { evaluateMacos, macosHold, macosHoldText } from "../../shared/macos";
 import { engineHoldText } from "../../shared/reasons";
 import { hasEngineSuffix, hasOwnGates, isEngineKind, isReservedLabel, kindOf, knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
-import { holdOf, type OfferingHold } from "../../shared/separation";
+import { holdOf, validatesEach, type OfferingHold } from "../../shared/separation";
 import { evaluateEngineKind, evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
 import { listActiveHosts, type Host } from "../db/hosts";
@@ -114,8 +114,24 @@ export function engineHold(db: Database, host: Pick<Host, "id" | "deploymentLabe
     const label = [other.deploymentLabel, ...other.extraLabels].find((carried) => isReservedLabel(carried) || (!guest && hasEngineSuffix(carried)));
     if (label !== undefined) return { code: "label_collision", detail: `${other.name} carries ${label}` };
   }
-  return guest ? macosHold(state.reported.measured) : holdOf(state.reported.measured, archOfOffering(state.key));
+  if (guest) return macosHold(state.reported.measured);
+  // "Not applicable" is the neighbour's finding only on a host that runs one sandbox at a time: said beside a
+  // maximum above one, or beside one the host never reported, nothing was measured of a neighbour that may be there.
+  if (state.reported.measured["sep.peer"] === "not_applicable" && (state.reported.offeringMax ?? Infinity) > 1) {
+    return { code: "separation_not_measured", detail: "sep.peer = not_applicable beside a maximum above 1" };
+  }
+  return holdOf(state.reported.measured, archOfOffering(state.key));
 }
+
+/**
+ * Whether the host's worker tests every sandbox of this kind before it is given a runner, and makes its full
+ * check when something changes rather than by the clock (`validates = each`; a worker after 0.14.1). Such a kind
+ * is not asked for a check every five minutes, held or passing: the worker sends one by itself when it has made
+ * one. Said by the host with the kind, or with the check that is being recorded — whichever is at hand. A host
+ * that does not say it is asked as it always was, and holds itself on a test older than fifteen minutes.
+ */
+export const checksItself = (state: Pick<OfferingState, "reported"> | null, measured?: Record<string, string>): boolean =>
+  validatesEach(measured) || validatesEach(state?.reported.measured);
 
 /** A hold in words, as suits the kind it holds: what it is, and the command that puts it right. */
 export const holdTextOf = (offering: string, code: string): { sentence: string; fix: string } =>

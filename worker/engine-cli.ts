@@ -20,8 +20,10 @@ import {
   DEFAULT_MEMORY_MB,
   DEFAULT_RUNNER_VERSION,
   DOWNLOAD_ONLY,
+  checkAskedPath,
   engineConfigPath,
   engineRoot,
+  noteCheckAsked,
   isRunnerVersion,
   isSha256,
   isLocalAddress,
@@ -205,7 +207,7 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
   const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full", io.env);
   for (const line of fixed.lines) io.out(lineOf(line));
   if (fixed.hold) for (const line of holdLines(fixed.hold)) io.out(line);
-  else io.out("Nothing read from the tool holds it. `running-man-worker check` makes the test with two sandboxes; until that has passed, nothing is started.");
+  else io.out("Nothing read from the tool holds it. `running-man-worker check` makes the full check with stand-in sandboxes; until one has passed, nothing is started. After that every sandbox made for a job is tested by itself before it is given its runner.");
   const max = (await readLimit(io.home)).offerings?.[SBX_OFFERING] ?? 0;
   io.out(reserve(config, max));
   io.out("Running Man changes no setting of Docker Sandboxes. Restart the worker for the kind to be offered: `running-man-worker service stop`, then `running-man-worker service start`.");
@@ -444,6 +446,7 @@ async function disable(io: Io): Promise<number> {
     }
   }
   await rm(engineConfigPath(io.home), { force: true });
+  await rm(checkAskedPath(io.home), { force: true });
   io.out("Engine runners are turned off on this host: the kind is no longer offered, and the worker runs no `sbx` command. Nothing of Docker Sandboxes itself was changed.");
   return OK;
 }
@@ -584,12 +587,23 @@ export async function engineCheck(io: Io, platform: Platform, imageRef: string, 
   };
   const method = createSbxMethod(context, { ...options, probeAlways: true });
   const measurement = (await method.measure({ offering: SBX_OFFERING, imageRef, purpose: "check" })) as SbxMeasurement;
+  // Told to the running worker, which is another process: it makes a full check of its own when it sees this, and
+  // that check — not this one — is what lifts a hold there. Only the time is written; nothing found here is taken over.
+  const told = await noteCheckAsked(io.home, context.now()).then(() => true, () => false);
   const stored = await readSbxConfig(io.home);
   const max = (await readLimit(io.home)).offerings?.[SBX_OFFERING] ?? 0;
   const lines = [`Engine runners (${SBX_OFFERING}): ${measurement.hold ? "HELD — no job is given one" : "every gate measured true"}`, `  ${LICENCE_CONSTRAINT}.`];
   for (const line of measurement.lines) lines.push(`  ${lineOf(line)}`);
   if (measurement.hold) for (const line of holdLines(measurement.hold)) lines.push(`  ${line}`);
   const measured = measurement.facts.measured ?? {};
+  lines.push(
+    `  This was the full check, with ${measured["sep.peer"] === "not_applicable" ? "one stand-in sandbox (one sandbox at a time: there is no neighbour to test)" : "stand-in sandboxes"}, made and removed. Every sandbox made for a job is tested again by itself before it is given its runner; one that fails is removed, is given nothing, and holds this kind until a full check passes.`
+  );
+  lines.push(
+    told
+      ? "  The running worker was told of this check: it makes a full check of its own within seconds, and a hold there lifts when that one passes."
+      : "  The running worker could not be told of this check (its state directory could not be written): restart the service to have it make a full check of its own."
+  );
   lines.push(`  This host's own network: not measured (this method answers connections itself; reported once, by hand, in the proof).`);
   const blockedNow = parseBlocked(measured.egress_blocked);
   if (blockedNow && blockedSentence(blockedNow)) lines.push(`  ${blockedSentence(blockedNow)}`);
