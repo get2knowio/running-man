@@ -30,6 +30,8 @@ interface Sandbox {
 
 export type Leak = "lan" | "loopback" | "direct" | "rule" | "peer";
 
+/** A rule's id as the tool prints it (reported: a UUID). */
+const RULE_ID = "00000000-0000-4000-8000-000000000001";
 /** The three rules of a clean installation, as reported (see `policy` below). A new copy each time. */
 export const REPORTED_POLICY = (): Array<Record<string, unknown>> => [
   { name: "default-fs-read-allow-all", policy_id: "local-policy", resource_type: "filesystem:read", decision: "allow", resources: ["**"], actions: ["fs:mount:read"], scope: "global", applies_to: "all", origin: "local", layer: "local", status: "active", editable: false },
@@ -132,6 +134,8 @@ export class FakeSbxMac extends FakeMac {
   innerAddress = PEER_ADDRESS;
   /** A rule is kept although it was removed with `--force`. */
   ruleStays = false;
+  /** A tool that refuses every removal of a rule, in the form this release sends, with these words and exit 1. */
+  rmRefused: string | null = null;
   /** `/etc/resolv.conf` is shared read-write. */
   resolvWritable = false;
   createFails: string | null = null;
@@ -248,7 +252,9 @@ export class FakeSbxMac extends FakeMac {
         if (this.lsFails) return this.fail("cannot reach the daemon");
         if (blank("ls")) return this.ok("");
         if (this.lsEmpty > 0) return (this.lsEmpty--, this.ok("[]"));
-        return this.ok(JSON.stringify([...this.foreign.map((name) => ({ name, status: "running" })), ...[...this.sandboxes].map(([name, sandbox]) => ({ name, status: sandbox.running ? this.statusWord : "stopped" }))]));
+        // An entry's fields as REPORTED 2027-01-01. A sandbox that was made and not started reads "stopped" too.
+        const entry = (name: string, status: string, index: number) => ({ name, id: `sbx-${index}`, agent: "shell", status, last_used_at: "2027-01-01T00:00:00Z", cpus: 2, memory: "4096m", memory_mib: 4096, created_at: "2027-01-01T00:00:00Z", effective_working_dir: "" });
+        return this.ok(JSON.stringify([...this.foreign.map((name, index) => entry(name, "running", index)), ...[...this.sandboxes].map(([name, sandbox], index) => entry(name, sandbox.running ? this.statusWord : "stopped", this.foreign.length + index))]));
       case "settings": {
         if (blank(`settings get ${args[2]}`)) return this.ok("\n");
         // As reported: without `--json` the bare value (an empty line for an unset path); with it, this object.
@@ -282,6 +288,9 @@ export class FakeSbxMac extends FakeMac {
           return this.ok();
         }
         if (second === "rm") {
+          // Reported from the tool's own help (2027-01-01): `-f, --force  Skip confirmation prompts`; and from an
+          // earlier run, that without a terminal the removal needs it. The words of that refusal were not reported.
+          if (!args.includes("--force") && !args.includes("-f")) return this.fail("error: confirmation required, and standard input is not a terminal (use --force)");
           this.templates = this.templates.filter((template) => template.name !== args[2]);
           if (!this.kitStays) this.kits = this.kits.filter((kit) => kit.name !== args[2]);
           return this.ok();
@@ -293,7 +302,8 @@ export class FakeSbxMac extends FakeMac {
         if (!sandbox) return this.fail(`no sandbox named ${args[1]}`);
         // A tool that says it stopped the sandbox and did not.
         if (!this.stopFails) sandbox.running = false;
-        return this.ok();
+        // Reported 2027-01-01: exit 0 and this line; the list then says "stopped".
+        return this.ok(`Stopped sandbox ${args[1]}\n`);
       }
       case "policy":
         if (second === "ls") {
@@ -307,15 +317,28 @@ export class FakeSbxMac extends FakeMac {
           const allowed = this.sandboxes.get(args[4]!)?.rules.has(args[5]!) ?? false;
           // Reported from a Mac, 2027-01-01: "not allowed" is printed AND exits 1. (The earlier "exits 0 either
           // way" was a mistake of the script that read it.) The status beside "allowed" was not said: 0 here.
-          const stdout = JSON.stringify(allowed || this.checkContradicts ? { allowed: true, rule: args[5] } : { allowed: false, deny_kind: "default", reason: "no rule allows it" });
+          // The fields as REPORTED 2027-01-01 (sbx 0.57.0). For "not allowed" only these four were reported.
+          const to = /:\d+$/.test(args[5]!) ? args[5]! : `${args[5]}:443`;
+          const stdout = JSON.stringify(
+            allowed || this.checkContradicts
+              ? { allowed: true, context: `sandbox:${args[4]}`, governance: { active: false }, resource_type: "net:domain", resource_value: to, rule: RULE_ID, target: to, type: "network" }
+              : { allowed: false, context: `sandbox:${args[4]}`, deny_kind: "implicit", reason: "No matching allow rule (default deny)" }
+          );
           return { exitCode: allowed ? this.checkExitAllowed : this.checkExitDenied, stdout, stderr: "" };
         }
         if (second === "rm") {
-          // Without `--force`, and with no terminal, the tool keeps the rule (reported).
-          if (args.includes("--force") && !this.ruleStays) this.sandboxes.get(args[4]!)?.rules.delete(args[5]!);
-          this.ruleOrder.push(`${args[4]} -${args[5]}`);
+          // Reported 2027-01-01 (sbx 0.57.0): the target as a bare word after the sandbox's name is refused, with
+          // exactly these words and exit 1, and the rule stays. It goes after `--resource`.
+          // A line beginning "try:" follows; its words were not reported.
+          if (args[5] !== "--resource" || args[6] === undefined) return this.fail(`error: unexpected argument "${args[5]}": the sandbox name is no longer positional.\n  try: (a suggestion of the tool's; its words were not reported)`);
+          if (this.rmRefused !== null) return this.fail(this.rmRefused);
+          // Without `--force`, and with no terminal, the tool keeps the rule (reported; what it prints then was not).
+          const removes = args.includes("--force") && !this.ruleStays;
+          if (removes) this.sandboxes.get(args[4]!)?.rules.delete(args[6]!);
+          this.ruleOrder.push(`${args[4]} -${args[6]}`);
           this.ruleRemovedIn.add(args[4]!);
-          return this.ok();
+          // Reported for a removal that worked: exit 0 and this line.
+          return this.ok(args.includes("--force") ? `Removed rule from policy local: resources=${args[6]}\n` : "");
         }
         if (second === "allow") {
           const [name, target] = [args[4]!, args[5]!];
@@ -324,7 +347,8 @@ export class FakeSbxMac extends FakeMac {
           if (this.allowFails !== null && target === this.allowFails) return this.fail(`cannot allow ${target}`);
           sandbox.rules.add(target);
           this.ruleOrder.push(`${name} ${target}`);
-          return this.ok();
+          // Reported 2027-01-01: exit 0 and this line.
+          return this.ok(`Added rule ${RULE_ID} to policy local (scope: sandbox:${name}): ${target} [tcp]\n`);
         }
         return this.fail("unknown policy command");
       case "create":
@@ -344,7 +368,9 @@ export class FakeSbxMac extends FakeMac {
         const last = args.at(-1)!;
         // `create` with no path shares no folder (reported); `run` with a path shares that folder.
         this.sandboxes.set(name, { running: verb === "run", rules: new Set(), ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: template !== null && (this.saved.get(template) ?? true), listener: false, job: false, inner: null });
-        if (this.kitAt === "create" && template === null && !this.noKit) {
+        // The tool's cache of the stock kit (reported 2027-01-01): any sandbox made from the stock kit brings it
+        // back, and it is one image however many are made.
+        if (this.kitAt === "create" && template === null && !this.noKit && !this.kits.some((kit) => kit.id.startsWith("sha256:k"))) {
           const count = ++this.imageCount;
           this.kits.push({ name: `sandbox-kit-assembled:${count.toString(16).padStart(16, "0")}`, id: `sha256:k${count}` });
         }
@@ -355,7 +381,8 @@ export class FakeSbxMac extends FakeMac {
         if (this.rmFails) return this.fail("cannot remove the sandbox");
         this.sandboxes.delete(name);
         this.endSession(name);
-        return this.ok();
+        // Reported 2027-01-01: exit 0 and this line; the list is then without it.
+        return this.ok(`Removed sandbox ${name}\n`);
       }
       case "exec":
         return this.exec(args, options);

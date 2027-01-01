@@ -43,7 +43,7 @@ import type { Io } from "./main";
 import type { MethodContext } from "./method";
 import { createSbxMethod, markOf, type SbxMeasurement, type SbxOptions } from "./methods/sbx";
 import { findTemplate, isKit, NOT_RUNNING, parseSandboxes, parseTemplates, shownTemplate, staticCheck, templateForms, type CheckLine, type Held, type ListedTemplate } from "./methods/sbx-check";
-import { createArgs, createSbx, said, startArgs, takeRuleAway, templateName, tokens, toSend } from "./methods/sbx-env";
+import { createArgs, createSbx, PLEASE_SEND, said, startArgs, takeRuleAway, templateName, tokens, toSend } from "./methods/sbx-env";
 import { DOWNLOAD_RULES, elfOf, sharedMounts } from "./methods/sbx-probe";
 import { makeRoot } from "./methods/sbx-folder";
 import type { Platform } from "./platform";
@@ -97,7 +97,7 @@ async function markHere(io: Io): Promise<string | null> {
 }
 
 const holdLines = (hold: OfferingHold): string[] => {
-  const { sentence, fix } = engineHoldText(hold.code);
+  const { sentence, fix } = engineHoldText(hold.code, "note" in hold ? (hold as Held).note : null);
   const observed = [hold.detail, "local" in hold ? (hold as Held).local : null].filter((part) => part).join(" ");
   return [`Held (${hold.code}): ${sentence}`, ...(observed ? [`  Observed: ${observed}`] : []), `  To put it right: ${fix}`];
 };
@@ -174,8 +174,8 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
     template: outdated ? null : (values.template ?? kept?.template ?? null),
     templateRunner: outdated || values.template !== undefined ? null : savedWith,
     templateImage: outdated || values.template !== undefined ? null : (kept?.templateImage ?? null),
-    // What the tool was seen to make at that save stays recorded: `engine sbx template --remove` still knows it.
-    templateKit: kept?.templateKit ?? null,
+    // No image of the tool's own is recorded any more: the worker removes none (an earlier release recorded one).
+    templateKit: null,
     folder: values["empty-folder"] ? "empty" : values["no-folder"] ? "none" : (kept?.folder ?? "none"),
     wildcards: wildcards as Wildcards,
     allow: kept?.allow ?? [],
@@ -234,7 +234,6 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
     const asked = await sbx.run(["template", "ls", "--format", "json"]);
     return asked.exitCode === 0 ? parseTemplates(asked.stdout) : null;
   };
-  const kitName = (entry: ListedTemplate) => `sandbox-kit-assembled:${entry.tag}`;
   const lookedFor = (name: string) => templateForms(name).repositories.map((repository) => `${repository}:${templateForms(name).tag}`).join(" or ");
 
   if (values.remove) {
@@ -243,27 +242,23 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
       io.err("No template saved by this command is recorded on this host. Nothing was changed.");
       return REFUSED;
     }
-    await sbx.run(["template", "rm", own]);
-    // The second image the tool keeps of a saved template (reported). It is removed only if THIS command was seen
-    // to bring it about at the save — it was not listed before, and was after — and only while the tool still
-    // lists it under the id it had then. Somebody else's image, or a leftover of an earlier save, is not the worker's.
-    const kit = config.templateKit;
-    const now = kit === null ? undefined : (await images())?.find((image) => isKit(image) && kitName(image) === kit.name);
-    const ours = kit !== null && now !== undefined && now.id === kit.id;
-    if (ours) await sbx.run(["template", "rm", kit!.name]);
-    const left = await images();
+    // With `--force`: the tool's own help lists it for `template rm` ("Skip confirmation prompts"), and a removal
+    // was reported to need it where there is no terminal (REPORTED 2027-01-01, from the help and an earlier run;
+    // not yet run by the worker). The tool's list is read afterwards, and when the template is still there the
+    // command is printed as it was run, with its status and what it said.
+    const removal = ["template", "rm", own, "--force"];
+    const removed = await sbx.run(removal).catch(() => null);
+    // Only the template this worker saved is removed. A `sandbox-kit-assembled` image is the tool's own (reported
+    // 2027-01-01: its cache of the stock kit a sandbox is made from; one was listed after a run that never saved),
+    // so none is removed, whenever it appeared and whatever an earlier release recorded about one.
+    const left = await images().catch(() => null);
     await writeSbxConfig(io.home, { ...config, template: null, templateRunner: null, templateKit: null, templateImage: null });
     io.out(`${own} is no longer what sandboxes are made from: each downloads and verifies the runner again.`);
     const still = left === null ? null : findTemplate(left, own).length > 0;
-    io.out(still === null ? "Whether the tool still holds the template could not be read: `sbx template ls`." : still ? `The tool still lists ${own}: \`sbx template rm ${own}\`.` : `Removed from the tool: ${own}.`);
-    if (left !== null && !still) {
-      const kits = left.filter(isKit);
-      io.out(
-        ours
-          ? kits.some((image) => kitName(image) === kit!.name) ? `The tool still lists ${kit!.name}: \`sbx template rm ${kit!.name}\`.` : `Removed as well, because this command was seen to make it: ${kit!.name}.`
-          : `The tool keeps a second image of a saved template (\`sandbox-kit-assembled\`). This command did not see itself make one (or it is no longer the same image), so it removed none.${kits.length > 0 ? ` The tool lists ${kits.length} such image(s) now: ${kits.map(shownTemplate).join(", ")}. Remove one yourself only if it is not in use and is not somebody else's: \`sbx template rm <name>\`.` : ""}`
-      );
-    }
+    io.out(still === null ? "Whether the tool still holds the template could not be read: `sbx template ls`." : still ? `The tool still lists ${own}: \`sbx template rm ${own} --force\`.` : `Removed from the tool: ${own}.`);
+    if (still !== false) io.err(`${PLEASE_SEND}: ${toSend(removal, removed)}.`);
+    const kits = left?.filter(isKit) ?? [];
+    if (kits.length > 0) io.out(`The tool lists ${kits.length} \`sandbox-kit-assembled\` image(s): ${kits.map(shownTemplate).join(", ")}. Such an image is the tool's own, not something this worker saved, so this command removes none.`);
     return OK;
   }
 
@@ -309,11 +304,11 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
     }
   };
   /**
-   * After a failure, what the command made is taken away again, and what is left is said as it is. The sandbox
-   * first. Then the image the tool keeps of a sandbox (`sandbox-kit-assembled:<tag>`; reported left behind by a
-   * run that failed before the save, 2027-01-01): by the rule the worker has for such an image — it is removed
-   * only when this command SAW itself make it, which here means that exactly one is listed now that was not
-   * listed before the sandbox was made. Anything else that is new is named, and left.
+   * After a failure, what is left is said as it is. The sandbox first (it is removed before this). Then the
+   * tool's images: the only image the worker removes is a template it saved itself, and a run that failed saved
+   * none. A `sandbox-kit-assembled:<tag>` image that appeared meanwhile (reported 2027-01-01, after a run that
+   * failed before the save) is the tool's own — reported to be its cache of the stock kit a sandbox is made
+   * from — so it is named, and left. Anything else that is new is named, and left as well.
    */
   const tidy = async (): Promise<void> => {
     const listed = await sbx.run(["ls", "--json"]).catch(() => null);
@@ -322,7 +317,7 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
     else if (here.some((sandbox) => sandbox.name === name)) io.err(`The sandbox ${name} is still there: \`sbx rm --force ${name}\`. (The worker's service also removes it once it is thirty minutes old.)`);
     const after = await images().catch(() => null);
     if (after === null) {
-      io.err("Whether the tool kept an image of that sandbox could not be read: look with `sbx template ls`, and remove a `sandbox-kit-assembled` image that was not there before with `sbx template rm <name>`.");
+      io.err("What the tool lists as templates now could not be read: look with `sbx template ls`. This command saved no template, and removes no image it did not save: a `sandbox-kit-assembled` image is the tool's own.");
       return;
     }
     const fresh = after.filter((image) => !listedBefore.has(key(image)));
@@ -330,16 +325,10 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
       if (here !== null && !here.some((sandbox) => sandbox.name === name)) io.err("The sandbox it was made in is removed, and the tool lists the same images as before: nothing is left of this run.");
       return;
     }
-    const kit = fresh.length === 1 && isKit(fresh[0]!) ? fresh[0]! : null;
-    if (kit === null) {
-      io.err(`Listed by the tool now and not before this command: ${fresh.map(shownTemplate).join(", ")}. This command removes such an image only when exactly one appeared and it is a \`sandbox-kit-assembled\` image, so it removed none. If they are what this run left behind, and are not in use: ${fresh.map((image) => `\`sbx template rm ${isKit(image) ? kitName(image) : shownTemplate(image)}\``).join(", ")}.`);
-      return;
-    }
-    const removal = ["template", "rm", kitName(kit)];
-    const removed = await sbx.run(removal).catch(() => null);
-    const again = await images().catch(() => null);
-    if (again !== null && !again.some((image) => key(image) === key(kit))) io.err(`The tool had kept an image of that sandbox, ${kitName(kit)}, which was not listed before this command. This command saw itself make it, and removed it: nothing is left of this run.`);
-    else io.err(`The tool keeps an image of that sandbox, ${kitName(kit)}, which was not listed before this command, and it ${again === null ? "could not be seen to be removed" : "is still listed"}: \`sbx template rm ${kitName(kit)}\`. ${toSend(removal, removed)}.`);
+    const others = fresh.filter((image) => !isKit(image));
+    const kits = fresh.filter(isKit);
+    if (kits.length > 0) io.err(`Listed by the tool now and not before this command: ${kits.map(shownTemplate).join(", ")}. Such an image is the tool's own, made when a sandbox is made, and not something this worker saved: this command removes only a template it saved itself, and it saved none, so it is left in place.`);
+    if (others.length > 0) io.err(`${kits.length > 0 ? "Also listed" : "Listed by the tool"} now and not before this command: ${others.map(shownTemplate).join(", ")}. This command saved no template and removed none. If they are what this run left behind, and are not in use: ${others.map((image) => `\`sbx template rm ${shownTemplate(image)}\``).join(", ")}.`);
   };
   try {
     const shape = { ...config, template: null };
@@ -372,8 +361,8 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
       const { gone, answered, seen } = await takeRuleAway(sbx, name, rule);
       if (!gone) return failed(`The rule for ${rule} could not be seen to be taken away again`, seen, !answered);
     }
-    // The tool saves a stopped sandbox only (reported). The form of `stop`, and the word the list has for a
-    // stopped sandbox, were never reported: what each said is printed when it is not what this release knows.
+    // The tool saves a stopped sandbox only (reported). `stop <name>` and the list's word "stopped" are as
+    // REPORTED 2027-01-01 (by hand; not by this command): what each said is printed when it is not that.
     const stopped = await sbx.run(["stop", name]);
     const after = await sbx.run(["ls", "--json"]);
     const now = after.exitCode === 0 ? parseSandboxes(after.stdout)?.find((sandbox) => sandbox.name === name) : undefined;
@@ -398,14 +387,13 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
       io.err(`\`sbx template save\` exited 0, but ${have === null ? "the tool's templates could not be listed afterwards" : mine.length === 0 ? "the tool's list does not show the template" : "the tool lists it more than once"}. Looked for: ${lookedFor(saved)}.`);
       if (have !== null) io.err(fresh.length > 0 ? `Listed now and not before the save: ${fresh.map(shownTemplate).join(", ")}.` : "Nothing is listed now that was not listed before the save.");
       io.err("No template was recorded: sandboxes go on downloading and verifying the runner, as before.");
-      io.err(have === null || fresh.length === 0 ? "Look with `sbx template ls`; if the save left a template or an image behind, remove it with `sbx template rm <name>`." : `If those are what this save left behind, remove them: ${fresh.map((image) => `\`sbx template rm ${shownTemplate(image)}\``).join(", ")}. Please report what was listed: this release does not know that form.`);
+      const mineNow = fresh.filter((image) => !isKit(image));
+      io.err(have === null || mineNow.length === 0 ? "Look with `sbx template ls`; if the save left a template behind, remove it with `sbx template rm <name>`. A `sandbox-kit-assembled` image is the tool's own: leave it." : `If those are what this save left behind, remove them: ${mineNow.map((image) => `\`sbx template rm ${shownTemplate(image)}\``).join(", ")} (a \`sandbox-kit-assembled\` image is the tool's own: leave it). Please report what was listed: this release does not know that form.`);
       io.err("To report it, send what `sbx template ls --format json` prints now (it holds names and ids of images, no secret).");
       return REFUSED;
     }
-    // The second image, recorded only if this save was seen to bring it about: exactly one, not listed before.
-    const kits = fresh.filter(isKit);
-    const kit = kits.length === 1 ? kits[0]! : null;
-    await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateKit: kit ? { name: kitName(kit), id: kit.id } : null, templateImage: { id: mine[0]!.id, digest: mine[0]!.digest } });
+    // No second image is recorded: a `sandbox-kit-assembled` image is the tool's own, and the worker removes none.
+    await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateKit: null, templateImage: { id: mine[0]!.id, digest: mine[0]!.digest } });
     outcome = "saved";
     io.out(`Saved ${saved}: the Actions runner ${config.runner.version}, verified by SHA-256, on the tool's stock image.`);
     io.out("Sandboxes are made from it from now on, without a pull and without a download by the worker.");

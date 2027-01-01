@@ -158,10 +158,14 @@ export const ENGINE_HOLDS: Record<EngineHoldCode, { sentence: string; fix: strin
   },
 };
 
+const RULES_LEFT = "The test of separation passed, but what it set up could not be seen to be taken away again, so the measurement does not count. No engine runner is started until a test ends cleanly.";
 export const isEngineHoldCode = (code: string): code is EngineHoldCode => Object.hasOwn(ENGINE_HOLDS, code);
 
 /** The sentence and the fix of a hold; a code this release does not know is still said, with what to run. */
-export function engineHoldText(code: string): { sentence: string; fix: string } {
+export function engineHoldText(code: string, note: string | null = null): { sentence: string; fix: string } {
+  // One hold of this code is not "nothing was proved": the test passed and only its clean-up was not seen to
+  // work. The host says so by the note's name; the code, and that it holds, are the same.
+  if (code === "separation_not_measured" && note === "rules_left_after_test") return { sentence: RULES_LEFT, fix: ENGINE_HOLDS.separation_not_measured.fix };
   if (isEngineHoldCode(code)) return ENGINE_HOLDS[code];
   return { sentence: `The host holds this kind of runner (${code.slice(0, 60)}).`, fix: "On the host: `running-man-worker check` says why." };
 }
