@@ -17,7 +17,7 @@
  * changed to say 0.13.0: with 0.12.0 there it gave the three digests this file held before, with 0.13.0 these,
  * and the counts did not change. For 0.13.1 the same was done: 0.13.0 there gave the digests this file held, 0.13.1
  * gave these, and the counts did not change. For 0.14.0 again: 0.13.1 there gave the digests this file held, 0.14.0
- * gave these, and the counts did not change. And for 0.14.1 and 0.14.2, the same way.
+ * gave these, and the counts did not change. And for 0.14.1, 0.14.2 and 0.15.0, the same way.
  */
 import { describe, expect, test } from "bun:test";
 import { listScaleSets } from "../../src/db/scale-sets";
@@ -30,17 +30,17 @@ const MAIN: Record<number, { total: number; rest: Record<string, number>; trace:
   1: {
     total: 693,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, listInstallations: 12, listRunJobs: 18, listRunners: 381, listRuns: 132 },
-    trace: "45bca903ca57280539acfd42932130b435dfd0dbb57cb065c0f6bc08ee3892e0",
+    trace: "0fd6e1d9bdd159ca7750891b739d98a9f51e03c739f87f082c0e4b1de8aa8ef8",
   },
   3: {
     total: 1388,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 272 },
-    trace: "581a41f8997181714228dbccb3aaaa71df8c74ea92a6dea81218bcd18e9719fb",
+    trace: "0b314ff16d6c29947f7677152d7d29668b5ed2322481f09e8e3336d0136f5736",
   },
   10: {
     total: 1437,
     rest: { checkRunnerAccess: 60, deleteRunner: 3, findJobForRunner: 3, findJobsForRunners: 3, generateJitConfig: 3, getApp: 12, getRepo: 63, getRunner: 3, getRunnerGroup: 60, listInstallations: 12, listRepos: 60, listRunJobs: 18, listRunnerGroupRepositories: 60, listRunners: 756, listRuns: 321 },
-    trace: "30e629d0c74b2ff1eb64e3481d92891e5780f54737777455b6ede33ea4c324bc",
+    trace: "41abe8ddcb29449a757204118c23ffa72f081cc42515a8079fefde563a3dfc46",
   },
 };
 

@@ -221,6 +221,12 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.15.0 from 0.14.2: no stored-data change. Update the server, then
+every worker. A host with the sandbox kind on needs the worker update before
+that kind can start a runner; run `check` there afterwards. With scale sets
+on, update a host under a scratch job first. See the deployment guide's
+upgrade note for what changed.
+
 Coming to 0.14.2 from 0.14.1: no stored-data change. It corrects the sandbox
 kind after its second run on a real machine; update the server, then the
 worker of every host that has the kind on, and run `engine sbx template` and
