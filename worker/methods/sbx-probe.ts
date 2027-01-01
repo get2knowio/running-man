@@ -411,7 +411,9 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
     const ruleGone = [await taken("a", l1, "ruleGone"), await taken("b", l3, "ruleGoneB")];
     if (!ruleGone[0]) ruleLeft.add("a");
     if (!ruleGone[1]) ruleLeft.add("b");
-    if (ruleLeft.size > 0) holdWith(held("separation_not_measured", "rule_not_removed", notGone.join(" | ")));
+    // Where every test of separation passed, the hold says so in a sentence of its own: only the clean-up failed.
+    // It holds all the same. What the tool said is in the line below, whole; beside the hold go the counts.
+    if (ruleLeft.size > 0) holdWith(held("separation_not_measured", judged.hold === null ? "rules_left_after_test" : "rule_not_removed", `${counted}. The line "the controls' rules are gone again" says what was seen`));
     lines.push({ what: "the controls' rules are gone again", ok: ruleLeft.size === 0, observed: ruleLeft.size === 0 ? "the tool says the ports are not allowed, and nothing arrived after" : `not seen to be gone. ${notGone.join(" | ")}` });
 
     // ── Outgoing: GitHub answers, a name that is on no list does not ───────────────────────

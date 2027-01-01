@@ -499,7 +499,7 @@ export function evaluateEngineKind(arch: OfferingArch, facts: Facts): Verdict {
     checks.push({ check: "offering", status: "pass", code: null, observed: "every gate measured true, by data", message: OFFERING_CHECK_TITLE });
   } else {
     const code: RefusalCode = error ? "check_incomplete" : "offering_held";
-    const text = error ? `The measurement of this kind of runner could not be completed (${error.message}).` : engineHoldText(hold.code);
+    const text = error ? `The measurement of this kind of runner could not be completed (${error.message}).` : engineHoldText(hold.code, facts.measured?.hold_detail ?? null);
     const message = typeof text === "string" ? text : `${text.sentence} ${text.fix}`;
     const observed = error ? error.message : `hold=${hold.code}${hold.detail ? `: ${hold.detail}` : ""}`;
     checks.push({ check: "offering", status: "fail", code, observed, message });

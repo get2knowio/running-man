@@ -224,6 +224,7 @@ export const HOLD_NOTES = {
   agent_env_override: "SBX_SSH_AGENT_SOCK is set in the worker's own environment. Take it out of the environment the worker's service is started with.",
   secrets_stored: "Credentials are stored in the tool. Whether one of them is for a single sandbox only cannot be told from the tool's list yet, so any of them holds this kind.",
   rule_not_removed: "The rule that let a test sandbox reach one port of this host could not be seen to be taken away again.",
+  rules_left_after_test: "The separation was measured, and every test of it passed. Only the clean-up after the test failed: the rule that let a test sandbox reach one port of this host could not be seen to be taken away again.",
   test_sandbox_left: "A test sandbox of an earlier check is still there and could not be removed. It may still hold a rule for a port of this host.",
   mount_writable: "What the tool shares into a test sandbox for name resolution can be written from inside.",
   template_not_listed: "The recorded template is not among the tool's templates.",
