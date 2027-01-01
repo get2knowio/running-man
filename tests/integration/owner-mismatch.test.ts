@@ -34,9 +34,10 @@ function expectNoOrphans(h: Harness) {
 describe("a first target whose account is not its repository's owner", () => {
   test("there is no migration for it: migration 9 wrote the installation's account, the row stays as written, and it is read as the repository owner's", async () => {
     const h = mismatched();
-    // 0.8.1 added none; the tenth (0.9.0, 012) adds tables of its own and touches no row here.
-    expect(SCHEMA_VERSION).toBe(10);
-    expect(h.db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
+    // 0.8.1 added none; the tenth (0.9.0, 012) and the eleventh (009 increment B) add tables of their own and touch no
+    // row here; the twelfth (011) adds `mode` to the row, as "registration", and nothing that is read below.
+    expect(SCHEMA_VERSION).toBe(12);
+    expect(h.db.query("PRAGMA user_version").get()).toEqual({ user_version: 12 });
     // As released: the account of the installation, beside a repository of somebody else.
     expect(rows(h)).toEqual([{ id: "tgt_1", kind: "repository", account_login: ORG, account_type: "Organization", removed_at: null }]);
     expect(h.db.query("SELECT repo_full_name FROM target_repositories").all()).toEqual([{ repo_full_name: OLD_REPO.fullName }]);

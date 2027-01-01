@@ -1,3 +1,4 @@
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { describe, expect, test } from "bun:test";
 import { claim, launch, poll, ready, record, report, startAndDeliver, startOne, capacityPath, evidencePath } from "../../tests/support";
 
@@ -36,7 +37,7 @@ describe("worker poll and events", () => {
     const { h, token } = await ready();
     startOne(h);
     const first = await poll(h, token);
-    expect(first).toMatchObject({ command: "start", runner: { imageRef: "ghcr.io/actions/actions-runner:latest" } });
+    expect(first).toMatchObject({ command: "start", runner: { imageRef: DEFAULT_RUNNER_IMAGE } });
     expect(await poll(h, token)).toEqual({ command: "none" });
     expect((await record(h, first.runner.id)).runner.state).toBe("verifying");
   });

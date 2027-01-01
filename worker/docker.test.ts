@@ -56,13 +56,16 @@ describe("the runner container", () => {
   const launch = { name: "rm-test-1", runnerId: "rnr_a", hostId: "host_1", imageId: IMAGE, jitConfig: JIT, platform: "linux/arm64" };
   const GIB = 1024 ** 3;
 
-  async function argvOf(slot: number, limits: Partial<typeof DEFAULT_RUNNER_LIMITS> = {}, platform = "linux/arm64") {
+  async function argvOf(slot: number, limits: Partial<RunnerLimits> = {}, platform = "linux/arm64") {
     const mac = new FakeMac();
     // Not awaited: the fake's `docker run` returns when the runner ends.
     void createDocker(mac).runRunner({ ...launch, platform, slot, limits: { ...DEFAULT_RUNNER_LIMITS, ...limits } });
     const [call] = mac.calls;
-    // Whatever is asked for, the launch secret travels in the child environment only.
-    expect(call!.env).toEqual({ [JIT_CONFIG_ENV]: JIT });
+    // Whatever is asked for, the launch secret travels in the child environment only. With a CPU limit, and
+    // hints not turned off, the number of CPUs travels there too, under the one hint name — and nothing else does.
+    const given = { ...DEFAULT_RUNNER_LIMITS, ...limits };
+    const hint: Record<string, string> = given.cpus === null || given.cpuHints === false ? {} : { PYTEST_XDIST_AUTO_NUM_WORKERS: String(given.cpus), PYTHON_CPU_COUNT: String(given.cpus) };
+    expect(call!.env).toEqual({ ...hint, [JIT_CONFIG_ENV]: JIT });
     expect(call!.argv.join(" ")).not.toContain(JIT);
     for (const flag of ["--privileged", "--volume", "--mount", "-v", "--user", "--cap-add"]) expect(call!.argv).not.toContain(flag);
     return call!.argv;
@@ -74,6 +77,8 @@ describe("the runner container", () => {
     "--network", "rm-rnr_a",
   ];
   const tail = ["--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", IMAGE, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner"];
+  /** The same, for a runner with a CPU limit: the hint is named after the launch secret's variable, and nothing else differs. */
+  const hinted = ["--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", "-e", "PYTEST_XDIST_AUTO_NUM_WORKERS", "-e", "PYTHON_CPU_COUNT", IMAGE, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner"];
   const hardened = ["--security-opt", "no-new-privileges", "--cap-drop", "ALL"];
 
   test("by default is hardened, with a process limit and no CPU or memory limit", async () => {
@@ -83,13 +88,13 @@ describe("the runner container", () => {
   test("with limits set is pinned to its slot's CPUs and given memory with no swap on top", async () => {
     const limits = { cpus: 4, memoryBytes: 8 * GIB };
     const resources = (cpuset: string) => ["--cpus", "4", "--cpuset-cpus", cpuset, "--memory", "8589934592", "--memory-swap", "8589934592"];
-    expect(await argvOf(0, limits)).toEqual([...head(0), "--pids-limit", "4096", ...hardened, ...resources("0-3"), ...tail]);
-    expect(await argvOf(1, limits)).toEqual([...head(1), "--pids-limit", "4096", ...hardened, ...resources("4-7"), ...tail]);
-    expect(await argvOf(2, limits)).toEqual([...head(2), "--pids-limit", "4096", ...hardened, ...resources("8-11"), ...tail]);
+    expect(await argvOf(0, limits)).toEqual([...head(0), "--pids-limit", "4096", ...hardened, ...resources("0-3"), ...hinted]);
+    expect(await argvOf(1, limits)).toEqual([...head(1), "--pids-limit", "4096", ...hardened, ...resources("4-7"), ...hinted]);
+    expect(await argvOf(2, limits)).toEqual([...head(2), "--pids-limit", "4096", ...hardened, ...resources("8-11"), ...hinted]);
   });
 
   test("each limit stands by itself", async () => {
-    expect(await argvOf(1, { cpus: 2 })).toEqual([...head(1), "--pids-limit", "4096", ...hardened, "--cpus", "2", "--cpuset-cpus", "2-3", ...tail]);
+    expect(await argvOf(1, { cpus: 2 })).toEqual([...head(1), "--pids-limit", "4096", ...hardened, "--cpus", "2", "--cpuset-cpus", "2-3", ...hinted]);
     expect(await argvOf(0, { memoryBytes: GIB, pidsLimit: 512 })).toEqual([
       ...head(0), "--pids-limit", "512", ...hardened, "--memory", "1073741824", "--memory-swap", "1073741824", ...tail,
     ]);
@@ -98,15 +103,57 @@ describe("the runner container", () => {
   test("with hardening off keeps the process limit and drops only the two confinement flags", async () => {
     expect(await argvOf(0, { hardened: false })).toEqual([...head(0), "--pids-limit", "4096", ...tail]);
     expect(await argvOf(1, { hardened: false, cpus: 4, memoryBytes: 8 * GIB })).toEqual([
-      ...head(1), "--pids-limit", "4096", "--cpus", "4", "--cpuset-cpus", "4-7", "--memory", "8589934592", "--memory-swap", "8589934592", ...tail,
+      ...head(1), "--pids-limit", "4096", "--cpus", "4", "--cpuset-cpus", "4-7", "--memory", "8589934592", "--memory-swap", "8589934592", ...hinted,
     ]);
+  });
+
+  test("without a CPU limit the command and the child's environment are what they were before there were hints, whatever else is set", async () => {
+    // The argument list 0.11.0 built, written out: nothing here is computed by the code under test.
+    const before = (slot: number, middle: string[]) => [
+      "docker", "run", "--rm", "--name", "rm-test-1", "--platform", "linux/arm64",
+      "--label", "running-man.runner=rnr_a", "--label", "running-man.host=host_1", "--label", `running-man.slot=${slot}`,
+      "--network", "rm-rnr_a", ...middle,
+      "--entrypoint", "/bin/sh", "-e", "ACTIONS_RUNNER_INPUT_JITCONFIG", IMAGE, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner",
+    ];
+    const memory = ["--memory", "1073741824", "--memory-swap", "1073741824"];
+    for (const cpuHints of [undefined, true, false]) {
+      const set = cpuHints === undefined ? {} : { cpuHints };
+      expect(await argvOf(0, set)).toEqual(before(0, ["--pids-limit", "4096", ...hardened]));
+      expect(await argvOf(3, { ...set, memoryBytes: GIB, pidsLimit: 512, hardened: false })).toEqual(before(3, ["--pids-limit", "512", ...memory]));
+    }
+  });
+
+  test("with a CPU limit and hints turned off, the command is the one without hints: the limit stays, the variable is not named", async () => {
+    const off = await argvOf(1, { cpus: 4, memoryBytes: 8 * GIB, cpuHints: false });
+    expect(off).toEqual([
+      ...head(1), "--pids-limit", "4096", ...hardened, "--cpus", "4", "--cpuset-cpus", "4-7", "--memory", "8589934592", "--memory-swap", "8589934592", ...tail,
+    ]);
+    expect(off.join(" ")).not.toContain("PYTEST");
+    // Turned on outright is the same as never having said.
+    expect(await argvOf(1, { cpus: 4, cpuHints: true })).toEqual(await argvOf(1, { cpus: 4 }));
+  });
+
+  test("the hint carries the runner's CPUs as a whole number, in the child's environment and never on the command line", async () => {
+    for (const cpus of [1, 2, 16]) {
+      const mac = new FakeMac();
+      void createDocker(mac).runRunner({ ...launch, slot: 0, limits: { ...DEFAULT_RUNNER_LIMITS, cpus } });
+      const { argv, env } = mac.calls[0]!;
+      expect(env).toEqual({ PYTEST_XDIST_AUTO_NUM_WORKERS: String(cpus), PYTHON_CPU_COUNT: String(cpus), [JIT_CONFIG_ENV]: JIT });
+      // Named once, with no `=`: the value is not an argument.
+      expect(argv.filter((argument) => argument.includes("PYTEST_XDIST_AUTO_NUM_WORKERS"))).toEqual(["PYTEST_XDIST_AUTO_NUM_WORKERS"]);
+      expect(argv.filter((argument) => argument.includes("PYTHON_CPU_COUNT"))).toEqual(["PYTHON_CPU_COUNT"]);
+      // The only `name=value` arguments are the three labels.
+      expect(argv.filter((argument) => argument.includes("="))).toEqual(["running-man.runner=rnr_a", "running-man.host=host_1", "running-man.slot=0"]);
+      // After the image nothing changed: the script and the home.
+      expect(argv.slice(argv.indexOf(IMAGE))).toEqual([IMAGE, "-c", RUNNER_LAUNCH_SCRIPT, "/home/runner"]);
+    }
   });
 
   test("on a Linux x64 host is confined and limited in exactly the same way: only the platform named differs", async () => {
     const limits = { cpus: 4, memoryBytes: 8 * GIB };
     const resources = ["--cpus", "4", "--cpuset-cpus", "4-7", "--memory", "8589934592", "--memory-swap", "8589934592"];
     expect(await argvOf(0, {}, "linux/amd64")).toEqual([...head(0, "linux/amd64"), "--pids-limit", "4096", ...hardened, ...tail]);
-    expect(await argvOf(1, limits, "linux/amd64")).toEqual([...head(1, "linux/amd64"), "--pids-limit", "4096", ...hardened, ...resources, ...tail]);
+    expect(await argvOf(1, limits, "linux/amd64")).toEqual([...head(1, "linux/amd64"), "--pids-limit", "4096", ...hardened, ...resources, ...hinted]);
     expect(await argvOf(0, { hardened: false }, "linux/amd64")).toEqual([...head(0, "linux/amd64"), "--pids-limit", "4096", ...tail]);
     // The platform is the one given, and nothing in the argument list names the other.
     expect(await argvOf(1, limits, "linux/amd64")).not.toContain("linux/arm64");
@@ -250,7 +297,13 @@ describe("every engine command the worker can build (008 contracts/worker-cli.md
       expect(argv.join(" ")).not.toContain("SECRET-JIT");
     }
     // The secret reached the one command that needs it, in its environment.
-    expect(mac.calls.filter((call) => call.env).map((call) => call.env)).toEqual([{ ACTIONS_RUNNER_INPUT_JITCONFIG: "SECRET-JIT" }]);
+    // With it, for the runner that has a CPU limit (2 here), the one hint: a fixed name and that number.
+    expect(mac.calls.filter((call) => call.env).map((call) => call.env)).toEqual([{ ACTIONS_RUNNER_INPUT_JITCONFIG: "SECRET-JIT", PYTEST_XDIST_AUTO_NUM_WORKERS: "2", PYTHON_CPU_COUNT: "2" }]);
+    expect(loose.calls.filter((call) => call.env).map((call) => call.env)).toEqual([{ ACTIONS_RUNNER_INPUT_JITCONFIG: "SECRET-JIT" }]);
+    // Every variable named on a command line is the launch secret's or a reviewed hint, and each is named once.
+    const namedVariables = (calls: string[][]) => calls.flatMap((argv) => argv.flatMap((argument, index) => (argument === "-e" ? [argv[index + 1]!] : [])));
+    expect(namedVariables(mac.dockerCalls)).toEqual(["ACTIONS_RUNNER_INPUT_JITCONFIG", "PYTEST_XDIST_AUTO_NUM_WORKERS", "PYTHON_CPU_COUNT"]);
+    expect(namedVariables(loose.dockerCalls)).toEqual(["ACTIONS_RUNNER_INPUT_JITCONFIG"]);
   });
 
   test.each([...ENGINE_PLATFORMS] as string[])("%s: every command that pulls or runs an image names that platform, and no command names another", (platform) => {

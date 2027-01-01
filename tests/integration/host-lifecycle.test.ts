@@ -8,6 +8,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import { drift, DIRECTORY } from "../../scripts/lifecycle-vectors";
+import { evaluateMacos, GUEST_CEILING, holdOfVerdict, MACOS_HOLDS, MACOS_KEYS, MACOS_OFFERING, MACOS_REPORT_KEYS, macosHold } from "../../shared/macos";
+import type { Facts } from "../../shared/verification";
+import { createTartMethod } from "../../worker/methods/tart-vm";
+import { FakeTartMac, IMAGE, fakeConfig, tartContext } from "../../worker/testing-tart";
 import { exitCodeOf, REASONS, sentence, STEPS, type Procedure, type ReasonCode, type StepRecord } from "../../shared/lifecycle";
 import { fitsMeasurement, propose } from "../../shared/proposal";
 import { assetFor } from "../../shared/release";
@@ -17,7 +21,7 @@ import { main } from "../../worker/main";
 import { sha256 } from "../../worker/lifecycle/release";
 import { parseRecords } from "../../worker/lifecycle/report";
 import { FakeLinuxHost, FakeMacHost, lifecycle, programBytes } from "../../worker/lifecycle/testing";
-import { restartRequested } from "../../worker/lifecycle/update";
+import { readUpdate, restartRequested, writeUpdate } from "../../worker/lifecycle/update";
 import { loadState } from "../../worker/state";
 import { createHarness, selectRepo } from "../support";
 
@@ -112,6 +116,98 @@ describe("protocol/host-lifecycle", () => {
   });
 });
 
+/**
+ * The macOS-guest offering (specs/005-macos-jobs, T037): what a Mac reports of it, the facts of a check and of a
+ * claim, and each reason it is declined — as cases any implementation of the worker and of the server is held to.
+ */
+describe("protocol/host-lifecycle: the macOS-guest offering", () => {
+  interface MacosVector {
+    name: string;
+    given: string[];
+    guest: boolean;
+    facts: Facts;
+    expect: { hold: { code: string; detail: string | null } | null; sentence?: string; fix?: string; verdict: { pass: boolean; reasons: Array<{ check: string; code: string }>; held: string | null } };
+  }
+  const cases = read("vectors/macos-offering.json") as MacosVector[];
+  const contract = read("macos.json") as { offering: string; ceiling: number; keys: string[]; reportKeys: string[]; holds: Record<string, { sentence: string; fix: string }>; given: Record<string, string> };
+
+  test("the offering, its ceiling, its keys and the sentence of every hold are the source's", () => {
+    expect(contract.offering).toBe(MACOS_OFFERING);
+    expect(contract.ceiling).toBe(GUEST_CEILING);
+    expect(contract.keys).toEqual([...MACOS_KEYS]);
+    expect(contract.reportKeys).toEqual([...MACOS_REPORT_KEYS]);
+    expect(contract.holds).toEqual(MACOS_HOLDS);
+  });
+
+  test("every case is judged as it says: the hold from the measurements alone, and the verdict on the whole facts", () => {
+    expect(cases.length).toBeGreaterThanOrEqual(30);
+    expect(new Set(cases.map((entry) => entry.name)).size).toBe(cases.length);
+    for (const entry of cases) {
+      const hold = entry.facts.errors.length > 0 ? null : macosHold(entry.facts.measured, entry.guest);
+      expect([entry.name, hold]).toEqual([entry.name, entry.expect.hold]);
+      const verdict = evaluateMacos(entry.facts, { guest: entry.guest });
+      expect<unknown>([entry.name, verdict.pass, verdict.reasons.map((reason) => ({ check: reason.check, code: reason.code })), holdOfVerdict(verdict)]).toEqual([entry.name, entry.expect.verdict.pass, entry.expect.verdict.reasons, entry.expect.verdict.held]);
+      // A case passes only with no hold and no reason; a hold is always said with its sentence and what to do.
+      expect([entry.name, entry.expect.verdict.pass]).toEqual([entry.name, entry.expect.hold === null && entry.expect.verdict.reasons.length === 0]);
+      if (entry.expect.hold) expect([entry.name, entry.expect.sentence, entry.expect.fix]).toEqual([entry.name, contract.holds[entry.expect.hold.code]!.sentence, contract.holds[entry.expect.hold.code]!.fix]);
+      // Only keys the contract knows are measured, and a report carries only a report's.
+      for (const key of Object.keys(entry.facts.measured ?? {})) expect([entry.name, key, contract.keys.includes(key)]).toEqual([entry.name, key, true]);
+      if (!entry.guest) for (const key of Object.keys(entry.facts.measured ?? {})) expect([entry.name, key, contract.reportKeys.includes(key)]).toEqual([entry.name, key, true]);
+    }
+  });
+
+  test("there is a case for each decline: every hold there is, an accepted report and an accepted claim, a machine that is not one, and a check that could not be completed", () => {
+    const declined = new Set(cases.map((entry) => entry.expect.hold?.code).filter((code) => code !== undefined));
+    expect([...declined].sort()).toEqual(Object.keys(MACOS_HOLDS).sort());
+    expect(cases.filter((entry) => entry.expect.verdict.pass).map((entry) => entry.name)).toEqual(["report.offered", "claim.accepted"]);
+    const reasons = new Set(cases.flatMap((entry) => entry.expect.verdict.reasons.map((reason) => reason.code)));
+    for (const code of ["offering_held", "check_incomplete", "host_not_apple_silicon", "worker_translated"]) expect([code, reasons.has(code)]).toEqual([code, true]);
+    // Reached is said outright, whatever else the Mac says of itself.
+    expect(cases.find((entry) => entry.name === "decline.host_reachable_from_guest.whatever-else-is-said")!.facts.measured!.hold).toBe("limit_zero");
+  });
+
+  test("the words the cases are given in are defined, and every word defined is used", () => {
+    expect([...new Set(cases.flatMap((entry) => entry.given))].sort()).toEqual(Object.keys(contract.given).sort());
+  });
+
+  const GIB = 1024 ** 3;
+  /** A Mac as a case gives it, and what the worker's own method then reports of the offering. */
+  async function reported(given: Set<string>) {
+    const mac = new FakeTartMac();
+    mac.physicalBytes = (given.has("memory-low") ? 24 : 64) * GIB;
+    const t = tartContext(mac);
+    await fakeConfig(mac, t.home, { acknowledgedOwnUse: !given.has("not-acknowledged") });
+    t.state.max = given.has("limit:0") ? 0 : 2;
+    if (given.has("tart-gone")) mac.tartVersion = null;
+    if (given.has("softnet-gone")) mac.softnetPresent = false;
+    if (given.has("image-gone")) mac.vms.delete(IMAGE);
+    if (given.has("image-changed")) mac.imageSeed = "changed-after-it-was-pinned";
+    if (given.has("disk-low")) mac.freeBytes = 12 * GIB;
+    if (given.has("mac-reached")) mac.blockedWordArrives = true;
+    if (given.has("control-lost")) mac.controlArrives = false;
+    if (given.has("dns-fails")) mac.dns = "failed";
+    if (given.has("github-unreachable")) mac.github = "not_reached";
+    const method = createTartMethod(t.context, t.options);
+    if (given.has("tested")) await method.measure({ offering: MACOS_OFFERING, imageRef: "", purpose: "check" });
+    const host = await t.context.platform.measureHost(mac, "arm64", []);
+    const offered = await method.offerings({ host, engine: { contextName: null, endpoint: null, dockerHostEnv: null, osType: null, architecture: null, serverVersion: null } });
+    return offered![0]!;
+  }
+
+  test.each(cases.filter((entry) => entry.given.length > 0).map((entry) => [entry.name, entry] as const))("the worker's own report on such a Mac is held as the case says: %s", async (_, entry) => {
+    const offered = await reported(new Set(entry.given));
+    expect(`${offered.os}/${offered.arch}/${offered.method}`).toBe(contract.offering);
+    expect(offered.max).toBeLessThanOrEqual(contract.ceiling);
+    // Only a report's keys, in the contract's order.
+    const keys = Object.keys(offered.evidence);
+    expect(keys).toEqual(contract.reportKeys.filter((key) => keys.includes(key)));
+    expect([entry.name, macosHold(offered.evidence)?.code ?? null]).toEqual([entry.name, entry.expect.hold?.code ?? null]);
+    // And where the case names what the Mac said of itself, the Mac said exactly that.
+    if (entry.facts.measured!.hold) expect(offered.evidence.hold).toBe(entry.facts.measured!.hold);
+    if (entry.facts.measured!.hold_detail) expect(offered.evidence.hold_detail).toBe(entry.facts.measured!.hold_detail);
+  });
+});
+
 const UNIT = "etc/systemd/system/running-man-worker.service";
 const UNIT_BY_HAND = "[Service]\nUser=runningman\nExecStart=/usr/local/bin/running-man-worker run\nRestart=always\n";
 
@@ -167,7 +263,10 @@ describe.each(vectors.map((vector) => [vector.name, vector] as const))("%s", (_,
     }
     const release = given.has("release:tampered") ? l.release(NEXT, { asset: "tampered\n" }) : given.has("release:next") ? l.release(NEXT) : "";
     const command = vector.command.map((word) => word.replace("<next>", NEXT).replace("<release>", release).replace("<sha256 of the next worker>", sha256(Buffer.from(programBytes(NEXT)))));
+    if (given.has("floor:above-next")) l.settings.updateFloor = `${NEXT.split(".")[0]}.${Number(NEXT.split(".")[1]) + 1}.0`;
+    if (given.has("switch-cut-short")) await writeUpdate(l.serviceHome, { id: "local_cut", from: VERSION, to: NEXT, state: "switched", switchedAt: l.machine.clocks.wall(), starts: 0 });
     l.escalations.length = 0;
+    l.requests.length = 0;
 
     const exit = await l.run([...command, "--json"], {
       code: vector.token ? await pairingToken(h) : undefined,
@@ -201,10 +300,14 @@ describe.each(vectors.map((vector) => [vector.name, vector] as const))("%s", (_,
       "current:next": () => link("current") === "next",
       "current:this": () => link("current") === "this",
       "known-good:this": () => link("known-good") === "this",
+      "record:never-switched": async () => {
+        const record = await readUpdate(l.serviceHome);
+        return record?.state === "rolled_back" && record.cause === "never_switched";
+      },
     };
     for (const fact of vector.after) {
-      const counted = /^(hosts|escalations):(\d+)$/.exec(fact);
-      if (counted) expect({ [counted[1]!]: counted[1] === "hosts" ? hosts.length : l.escalations.length }).toEqual({ [counted[1]!]: Number(counted[2]) });
+      const counted = /^(hosts|escalations|requests):(\d+)$/.exec(fact);
+      if (counted) expect({ [counted[1]!]: counted[1] === "hosts" ? hosts.length : counted[1] === "requests" ? l.requests.length : l.escalations.length }).toEqual({ [counted[1]!]: Number(counted[2]) });
       else expect({ [fact]: await facts[fact]!() }).toEqual({ [fact]: true });
     }
   });

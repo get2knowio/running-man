@@ -3,15 +3,23 @@ import { randomBytes } from "crypto";
 import { resolve } from "path";
 import { parseArgs } from "util";
 import { homedir } from "os";
-import { DEFAULT_RUNNER_IMAGE, isValidImageRef } from "../shared/labels";
+import { isValidImageRef } from "../shared/labels";
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import { decodePairingToken, isLoopbackUrl, PAIRING_TOKEN_PREFIX } from "../shared/protocol";
 import { VERSION } from "../shared/version";
 import { isolationNotMeasured, isolationNotice, isolationSentences, type Isolation, type MachineNoun } from "../shared/isolation";
 import {
   capacityNote,
   capacityRefusal,
+  cpuHintEnvironment,
+  cpuHintsText,
   DEFAULT_PIDS_LIMIT,
   describeRunnerLimits,
+  limitAbsence,
+  reservedSum,
+  reservedTable,
+  reservedText,
+  type Reserved,
   isCpuCount,
   isMemoryBytes,
   isPidsLimit,
@@ -19,6 +27,7 @@ import {
   MAX_PIDS_LIMIT,
   MIN_PIDS_LIMIT,
   parseMemory,
+  withCpuHints,
   type EngineCapacity,
   type RunnerLimits,
 } from "../shared/resources";
@@ -34,14 +43,16 @@ import { createJournal } from "./journal";
 import { createKeychain } from "./keychain";
 import { archOf, collectFacts, measureEngine } from "./facts";
 import { measureIsolation } from "./isolation";
-import { limitPath, readLimit, writeLimit } from "./limits";
+import { limitPath, readLimit, writeLimit, type Limit } from "./limits";
 import { ENGINE_USAGE, engineCheck, engineCommand, engineStatus, limitOffering } from "./engine-cli";
 import { readSbxConfig } from "./engine-config";
-import { dockerContainer, methodsOf, sbxSandbox } from "./methods";
-import { CredentialRefused, runLoop } from "./loop";
+import type { OwnerKind } from "./kinds";
+import { dockerContainer, methodsOf, OWNER_KINDS, sbxSandbox } from "./methods";
+import { CredentialRefused, runLoop, type LoopTimer } from "./loop";
 import type { MethodFactory } from "./method";
 import { createSbxMethod, type SbxOptions } from "./methods/sbx";
-import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources } from "./resources";
+import { measureCapacity, measureImageUser, readResources, resourcesPath, writeResources, type StoredResources } from "./resources";
+import { measureReserved } from "./reserved";
 import {
   clearStopped,
   createLogSink,
@@ -73,8 +84,11 @@ import { LIFECYCLE, sentence } from "../shared/lifecycle";
 import { isManagedProgram } from "./lifecycle/layout";
 import { pulledImagesPath, remove } from "./lifecycle/remove";
 import { programRootOf, setup } from "./lifecycle/setup";
-import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, selftest, update, updateLines } from "./lifecycle/update";
-import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf } from "./service-systemd";
+import { createSecrets } from "./secrets";
+import { createRemoteUpdater } from "./lifecycle/remote";
+import { REMOTE_UPDATE } from "../shared/update";
+import { clearRestartRequest, confirmUpdate, EXIT_RESTART, guard, installReport, markRestart, overdue, readUpdate, requestRestart, restartRequested, rollBack, rollbackBelowFloor, selftest, update, updateLines } from "./lifecycle/update";
+import { createSystemdService, isAccountName, SYSTEMD_SERVICE, systemPaths, accountHomeOf, troubleLines, type SystemdService } from "./service-systemd";
 import { readInstall } from "./lifecycle/layout";
 import { heldPath, readJson, writePrivate } from "./state";
 
@@ -96,6 +110,9 @@ export interface Io {
   delayMs?: number;
   clocks?: WakeClocks;
   wakeEveryMs?: number;
+  /** How `run` waits, and what it spreads its retries with: the real timer and `Math.random` where nothing is said. */
+  timer?: LoopTimer;
+  random?: () => number;
   /** The absolute path of this program, for the login service to start. */
   program?: string;
   /** Asks the person at the Mac before something is removed. */
@@ -108,10 +125,14 @@ export interface Io {
   readCode?: (from: "stdin" | "prompt") => Promise<string | null>;
   /** A typed answer to a question that `--yes` does not answer. */
   ask?: (question: string) => Promise<string>;
+  /** The version floor for updates of this worker's release. Left out: the release's own (`UPDATE_FLOOR`); a test states another. */
+  updateFloor?: string | null;
   /** Waiting, in the lifecycle commands; a test does not wait. */
   sleep?: (ms: number) => Promise<unknown>;
   /** The launch methods `run` uses (worker/method.ts). The worker's own where nothing is said; a test adds a stand-in. */
   methods?: readonly MethodFactory[];
+  /** The kinds of runner an owner can turn on by a command of their own (worker/kinds.ts). This build's own where nothing is said; a test names them. */
+  kinds?: readonly OwnerKind[];
   /** For the test by data of engine runners: where a test listens and what it takes for this machine's address. */
   sbx?: SbxOptions;
   /** How the machine's own activity is read (012). Left out: `run` measures and reports none, as a worker before 0.9.0. */
@@ -123,10 +144,31 @@ export const EXIT = { ok: 0, error: 1, refused: 2, checkFailed: 3 } as const;
 /** Commands that read or change the pairing: on a managed Linux host they are the service account's. */
 const AS_THE_ACCOUNT = new Set(["pair", "check", "run", "status", "unpair", "limit", "resources", "hardening", "cleanup", "update", "engine"]);
 
+const kindsOf = (io: Io): readonly OwnerKind[] => io.kinds ?? OWNER_KINDS;
+/** The usage, with the commands of the kinds this build has. */
+const usageOf = (io: Io): string => [USAGE, ...kindsOf(io).map((kind) => kind.usage)].join("\n");
+
+/** A kind's own maximum is never more than the kind may ever have, whatever the file says. */
+function withinCeilings(io: Io, limit: Limit): Limit {
+  if (!limit.offerings) return limit;
+  const offerings = { ...limit.offerings };
+  for (const kind of kindsOf(io)) if (offerings[kind.offering] !== undefined) offerings[kind.offering] = Math.min(offerings[kind.offering]!, kind.ceiling);
+  return { ...limit, offerings };
+}
+
+/** The launch methods of a run: the one every machine has, and each kind its owner turned on. Undefined: the loop's own. */
+async function methodsFor(io: Io, platform: Platform): Promise<readonly MethodFactory[] | undefined> {
+  if (io.methods) return io.methods;
+  const on: MethodFactory[] = [];
+  if (methodsOf(platform.name, io.processArch).includes(sbxSandbox) && (await readSbxConfig(io.home)).state !== "absent") on.push((context) => createSbxMethod(context, io.sbx));
+  for (const kind of kindsOf(io)) if (await kind.enabled(io.home)) on.push(kind.method(io));
+  return on.length ? [dockerContainer, ...on] : undefined;
+}
+
 const USAGE = `Usage:
   running-man-worker setup [--account <name>] [--max <1-8>] [--cpus <n>] [--memory <size>] [--ca-cert <file>] [--json]
   running-man-worker remove [--now] [--yes] [--keep-images] [--json]
-  running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
+  running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--drain] [--json]
   running-man-worker update status|rollback
   running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]
   running-man-worker check [--image <ref>] [--json]
@@ -136,6 +178,7 @@ const USAGE = `Usage:
   running-man-worker limit [<1-8>]
 ${ENGINE_USAGE}
   running-man-worker resources [--cpus <n>] [--memory <size>] [--pids <n>]
+  running-man-worker resources --cpu-hints on|off
   running-man-worker resources --clear
   running-man-worker hardening [on|off]
   running-man-worker service install|uninstall|start|stop|status
@@ -310,11 +353,64 @@ async function activity(io: Io, platform: Platform, asJson: boolean): Promise<nu
   return EXIT.ok;
 }
 
-async function check(io: Io, measured: Measured, imageRef: string, asJson: boolean): Promise<number> {
-  if (!isValidImageRef(imageRef)) {
+/** How long `check` waits for the server to say which image it uses, before it checks the built-in default instead. */
+const ASK_IMAGE_MS = 10_000;
+
+/** The image `check` looks at, and where its name came from. */
+export interface CheckedImage {
+  ref: string;
+  /** `option`: `--image`. `server`: what the server this host is paired with starts runners from. `default`: built into this worker. */
+  source: "option" | "server" | "default";
+  /** With `default`: why it is not the server's. */
+  reason?: string;
+}
+
+/**
+ * Which image to check. `--image` always wins. Otherwise a paired host asks its server (an authenticated request
+ * with no effect), since that is the image its runners are really started from: a custom one, or a newer release's
+ * default. Unpaired, unanswered, or answered by a server that does not say, it is this worker's built-in default.
+ */
+async function imageToCheck(io: Io, given: string | undefined): Promise<CheckedImage> {
+  if (given !== undefined) return { ref: given, source: "option" };
+  const builtIn = (reason: string): CheckedImage => ({ ref: DEFAULT_RUNNER_IMAGE, source: "default", reason });
+  let credential: Awaited<ReturnType<typeof loadCredential>>;
+  try {
+    credential = await loadCredential(io.home, io.runner);
+  } catch {
+    return builtIn("this host's credential cannot be read, so its server was not asked");
+  }
+  if (!credential) return builtIn("this host is not paired");
+  try {
+    const ca = credential.caCertPath ? await Bun.file(credential.caCertPath).text() : undefined;
+    const client = createWorkerClient({ url: credential.url, token: credential.token, ca, allowInsecureLoopback: isLoopbackUrl(credential.url), fetch: io.fetch });
+    const said = (await client.hello(AbortSignal.any([io.signal, AbortSignal.timeout(ASK_IMAGE_MS)]))).runnerImage;
+    if (typeof said === "string" && isValidImageRef(said)) return { ref: said, source: "server" };
+    return builtIn("the server does not say which image it uses (it is older than this worker)");
+  } catch {
+    return builtIn("the server did not answer");
+  }
+}
+
+const checkedImageLine = (image: CheckedImage): string =>
+  image.source === "server"
+    ? `Image: the server's image: ${image.ref}`
+    : image.source === "option"
+      ? `Image: ${image.ref} (given with --image)`
+      : `Image: this worker's built-in default: ${image.ref} (${image.reason}; the server may start runners from another)`;
+
+/** What every kind of runner here reserves together, for `check`, `resources` and `status`. */
+async function reservedHere(io: Io, platform: Platform, stored: StoredResources, capacity: EngineCapacity | null): Promise<Reserved> {
+  const engine = capacity ?? (await measureCapacity(createDocker(io.runner)));
+  return measureReserved({ io, limit: withinCeilings(io, await readLimit(io.home)), stored, engine, kinds: kindsOf(io), readers: io.activityReaders?.(platform.name) ?? null });
+}
+
+async function check(io: Io, measured: Measured, given: string | undefined, asJson: boolean): Promise<number> {
+  if (given !== undefined && !isValidImageRef(given)) {
     io.err("That is not a valid image reference.");
     return EXIT.refused;
   }
+  const checkedImage = await imageToCheck(io, given);
+  const imageRef = checkedImage.ref;
   const platform = await measured();
   const facts = await collectFacts(io.runner, { imageRef, env: io.env, processArch: io.processArch, platform });
   // Checked for the machine's own architecture: the only one it is ever asked to run.
@@ -333,19 +429,36 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
   const stored = await readResources(io.home);
   const fit = stored.problem ? null : await limitsVerdict(io, stored.limits, (await readLimit(io.home)).maxRunners);
   const limitsRefusal = stored.problem ?? fit?.refusal ?? null;
+  // Limits that leave CPU or memory open: a warning where more than one runner may run at once, never a refusal.
+  const absence = stored.problem ? null : limitAbsence(stored.limits, (await readLimit(io.home)).maxRunners);
+  // One sum over every kind of runner here, against the machine's own memory. Said, never refused.
+  const reserved = await reservedHere(io, platform, stored, fit?.capacity ?? null);
+  const reservedWarning = reservedSum(reserved).warning;
   // Where the machine's owner turned engine runners on: measured as well, and said. Nowhere else is anything added.
   const engineRunners = await engineCheck(io, platform, imageRef, io.sbx);
   if (asJson) {
     const offerings = offered === null ? {} : { offerings: offered.map((offering) => offeringKey(offering)) };
     io.out(
       JSON.stringify(
-        { ...facts, ...(isolation ? { isolation } : {}), ...offerings, imageUser, perRunner: stored.problem ? null : stored.limits, limitsRefusal, ...(engineRunners ? { engineRunners: engineRunners.json } : {}) },
+        {
+          ...facts,
+          checkedImage,
+          ...(isolation ? { isolation } : {}),
+          ...offerings,
+          imageUser,
+          perRunner: stored.problem ? null : withCpuHints(stored.limits),
+          limitsRefusal,
+          limitsWarning: absence === null ? null : { code: absence.code, level: absence.level, missing: absence.missing, message: absence.text },
+          reserved: { ...reserved, memoryBytes: reservedSum(reserved).memoryBytes, warning: reservedWarning },
+          ...(engineRunners ? { engineRunners: engineRunners.json } : {}),
+        },
         null,
         2
       )
     );
   } else {
     const marks = { pass: "PASS", fail: "FAIL", skipped: "SKIP" } as const;
+    io.out(checkedImageLine(checkedImage));
     for (const result of verdict.checks) {
       io.out(`${marks[result.status]}  ${checkTitle(result.check, arch, isLinuxHost(facts.host))}: ${result.observed}${result.code ? ` [${result.code}]` : ""}`);
     }
@@ -360,6 +473,10 @@ async function check(io: Io, measured: Measured, imageRef: string, asJson: boole
       } else io.out(`INFO  Image user: ${imageUser} (not root)`);
     }
     io.out(limitsRefusal ? `FAIL  Per-runner limits: ${limitsRefusal}` : `INFO  ${describeRunnerLimits(stored.limits)}`);
+    const hinted = stored.problem ? null : cpuHintsText(withCpuHints(stored.limits));
+    if (hinted) io.out(`INFO  ${hinted}`);
+    if (absence && !limitsRefusal) io.out(`${absence.level === "warning" ? "WARN" : "NOTE"}  Per-runner limits: ${absence.text}`);
+    if (reserved.kinds.length > 1 || reservedWarning) io.out(`${reservedWarning ? "WARN" : "INFO"}  Reserved together: ${reservedWarning ?? reservedText(reserved)}`);
     if (fit?.unasked) io.out(`Note: ${UNASKED}`);
     if (!limitsRefusal && !stored.limits.hardened) io.out(`Note: ${HARDENING_OFF}`);
     if (fit?.note && !limitsRefusal) io.out(`Note: ${fit.note}`);
@@ -430,7 +547,9 @@ async function run(io: Io, platform: Platform): Promise<number> {
     }
     await clearStopped(io.home);
     if (managed) await clearRestartRequest(io.home);
-    const install = await installReport(io, platform).catch(() => undefined);
+    const measured = await installReport(io, platform).catch(() => undefined);
+    // Said only by a worker that can replace itself and runs from the managed layout: then the server may ask (increment B).
+    const install = measured && measured.selfUpdate && managed ? { ...measured, remoteUpdate: REMOTE_UPDATE } : measured;
     const images = new Set<string>((await readJson<{ images: string[] }>(pulledImagesPath(io.home)).catch(() => null))?.images ?? []);
     const ca = state.caCertPath ? await Bun.file(state.caCertPath).text() : undefined;
     // A loopback http:// URL can only have been stored with the pairing flag.
@@ -442,13 +561,18 @@ async function run(io: Io, platform: Platform): Promise<number> {
       fetch: io.fetch,
     });
     // What the machine is doing, sampled beside the loop and sent with each poll (012). Nothing is started or held back for it.
-    const sampler = io.activityReaders ? createActivitySampler({ readers: io.activityReaders(platform.name), now: Date.now }) : undefined;
+    const sampler = io.activityReaders ? createActivitySampler({ readers: io.activityReaders(platform.name), now: Date.now, ...(platform.name === "darwin" ? { machinePath: homedir() } : {}) }) : undefined;
     const takeSample = () => void sampler?.sample().catch(() => {});
     sampling = sampler ? setInterval(takeSample, SAMPLE_EVERY_MS) : undefined;
     takeSample();
+    // One choke point for everything that is logged or sent, by the loop and by an update beside it.
+    const secrets = createSecrets();
+    const remote = install?.remoteUpdate ? createRemoteUpdater({ io, platform, secrets, log: out, send: async (id, event) => void (await client.updateEvent(id, event)) }) : null;
     await runLoop({
       client,
       activity: sampler,
+      secrets,
+      onUpdate: remote ? (command, held) => remote.handle(command, held) : undefined,
       hostId: state.hostId,
       sessionId: randomBytes(16).toString("base64url"),
       journal: await createJournal(io.home, out),
@@ -461,11 +585,14 @@ async function run(io: Io, platform: Platform): Promise<number> {
       delayMs: io.delayMs,
       clocks: io.clocks,
       wakeEveryMs: io.wakeEveryMs,
-      limit: () => readLimit(io.home),
+      timer: io.timer,
+      random: io.random,
+      limit: async () => withinCeilings(io, await readLimit(io.home)),
       resources: () => readResources(io.home),
+      reserved: async (engine) => reservedHere(io, platform, await readResources(io.home), engine ?? { cpus: null, memoryBytes: null }),
       install,
       // A kind its owner turned on is started with; one that was never turned on is not part of the run at all.
-      methods: io.methods ?? (methodsOf(platform.name, io.processArch).includes(sbxSandbox) && (await readSbxConfig(io.home)).state !== "absent" ? [dockerContainer, (context) => createSbxMethod(context, io.sbx)] : undefined),
+      methods: await methodsFor(io, platform),
       home: io.home,
       held: {
         read: async () => (await readJson<Record<string, string[]>>(heldPath(io.home))) ?? undefined,
@@ -484,6 +611,8 @@ async function run(io: Io, platform: Platform): Promise<number> {
         if (ok) {
           const confirmed = await confirmUpdate(io, platform).catch(() => null);
           if (confirmed) out(`Update confirmed: ${confirmed.from} → ${confirmed.to}.`);
+          // What the server has not been told of an update it asked for, and how the last one ended.
+          await remote?.flush().catch(() => {});
         } else if ((await overdue(io)) && (await putBack("no_contact"))) return restart.abort();
         // `update` on this machine switched the program: end with an error, so that the service manager starts the new one.
         // Ending removes the runners this worker holds, so it waits until it holds none: no runner is ended for an update (FR-049).
@@ -568,7 +697,7 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
           io.err("The worker is not in the managed layout, so there is nothing for the service to start. Run `running-man-worker setup`: it installs the service too.");
           return EXIT.refused;
         }
-        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account) });
+        const changed = await unit.install({ account: install.account, home: accountHomeOf(install.account), dockerDirectory: findOnPath("docker", io.env.PATH) });
         io.out(changed.length ? "Installed: the worker starts now and at boot, as its own user." : "The service is installed, enabled and running.");
         return EXIT.ok;
       }
@@ -589,6 +718,7 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
         return EXIT.ok;
       case "status":
         io.out(`Service: ${(await unit.state()).replace("not installed", "not installed (`running-man-worker setup` installs it)")}${unit.installed() ? ((await unit.enabled()) ? ", starts at boot" : ", not enabled at boot") : ""}`);
+        await sayTrouble(io, unit);
         return EXIT.ok;
       case "logs":
         for (const line of await unit.logs(lines)) io.out(line);
@@ -600,6 +730,12 @@ async function systemdService(io: Io, action: string | undefined, lines: number)
   }
   io.err(USAGE);
   return EXIT.refused;
+}
+
+/** A service that gave up, keeps failing or ended with an error: said, with what to run (issue 047). Never an error of its own. */
+async function sayTrouble(io: Io, unit: SystemdService): Promise<void> {
+  const trouble = await unit.trouble().catch(() => null);
+  if (trouble) for (const line of troubleLines(trouble)) io.out(line);
 }
 
 async function service(io: Io, platform: Platform, action: string | undefined, lines: number): Promise<number> {
@@ -660,6 +796,7 @@ async function serviceStatus(io: Io, platform: Platform = PLATFORMS.darwin): Pro
     const unit = createSystemdService({ runner: io.runner, paths: systemPaths(io.root) });
     if (!unit.present()) return io.out("Service: no systemd here (docs/linux-worker.md has the way by hand)");
     io.out(`Service: ${unit.installed() ? `installed, ${await unit.state()}` : "not installed (`running-man-worker setup` installs it)"}`);
+    await sayTrouble(io, unit);
     const stopped = await loadStopped(io.home);
     if (stopped) io.out(`Stopped on ${new Date(stopped.at).toISOString()}: ${stopped.stoppedBecause}`);
     return;
@@ -711,20 +848,48 @@ async function showResources(io: Io): Promise<boolean> {
     return false;
   }
   io.out(describeRunnerLimits(stored.limits));
+  const hints = cpuHintLine(stored.limits);
+  if (hints) io.out(hints);
   if (!stored.limits.hardened) io.out(HARDENING_OFF);
   return true;
 }
 
-async function resources(io: Io, given: { cpus?: string; memory?: string; pids?: string; clear: boolean }): Promise<number> {
-  const setting = given.cpus !== undefined || given.memory !== undefined || given.pids !== undefined;
+/**
+ * What a runner's environment is given because of its CPU limit, as one line; null where there is no CPU
+ * limit to speak of. Names and a number only: nothing of a job.
+ */
+function cpuHintLine(limits: RunnerLimits): string | null {
+  const said = cpuHintsText(withCpuHints(limits));
+  if (said === null) return limits.cpuHints === false ? "CPU hints: off. There is no CPU limit, so there would be nothing to hint at." : null;
+  const given = cpuHintEnvironment(limits);
+  return given.length === 0
+    ? `${said}. Tools that count the system's CPUs see the container engine's, not the runner's. Turn them on with \`running-man-worker resources --cpu-hints on\`.`
+    : `${said}. Each runner's environment is given ${given.map(([name, value]) => `${name}=${value}`).join(" ")}; a job's own \`env:\` wins. Turn them off with \`running-man-worker resources --cpu-hints off\`.`;
+}
+
+async function resources(io: Io, measured: Measured, given: { cpus?: string; memory?: string; pids?: string; cpuHints?: string; clear: boolean }): Promise<number> {
+  const limiting = given.cpus !== undefined || given.memory !== undefined || given.pids !== undefined;
+  const setting = limiting || given.cpuHints !== undefined;
   if (given.clear && setting) {
-    io.err("`--clear` removes the limits; it does not go with `--cpus`, `--memory` or `--pids`. Nothing was changed.");
+    io.err("`--clear` removes the limits; it does not go with `--cpus`, `--memory`, `--pids` or `--cpu-hints`. Nothing was changed.");
+    return EXIT.refused;
+  }
+  if (given.cpuHints !== undefined && given.cpuHints !== "on" && given.cpuHints !== "off") {
+    io.err("`--cpu-hints` is `on` or `off`. Nothing was changed.");
     return EXIT.refused;
   }
   const stored = await readResources(io.home);
   if (!given.clear && !setting) {
     if (!(await showResources(io))) return EXIT.error;
     io.out(`Stored in: ${resourcesPath(io.home)}`);
+    const absence = limitAbsence(stored.limits, (await readLimit(io.home)).maxRunners);
+    if (absence) io.out(`${absence.level === "warning" ? "Warning" : "Note"}: ${absence.text}`);
+    // One table over every kind of runner this machine has, against what the machine has.
+    const reserved = await reservedHere(io, await measured(), stored, null);
+    io.out("");
+    for (const line of reservedTable(reserved)) io.out(line);
+    const over = reservedSum(reserved).warning;
+    if (over) io.out(`Warning: ${over}`);
     return EXIT.ok;
   }
   // A file that cannot be read is replaced, not built on.
@@ -754,14 +919,18 @@ async function resources(io: Io, given: { cpus?: string; memory?: string; pids?:
     }
     next.pidsLimit = pids;
   }
-  const slots = (await readLimit(io.home)).maxRunners;
-  const fit = await limitsVerdict(io, next, slots);
+  // Kept by `--clear`, as hardening is: it is not a limit, and what the owner turned off stays off.
+  if (given.cpuHints !== undefined) next.cpuHints = given.cpuHints === "on";
+  // Turning hints on or off asks nothing more of the engine: only a limit that was changed is measured against it.
+  const fit = limiting || given.clear ? await limitsVerdict(io, next, (await readLimit(io.home)).maxRunners) : { refusal: null, note: null, unasked: false };
   if (fit.refusal) {
     io.err(`${fit.refusal} Nothing was changed.`);
     return EXIT.refused;
   }
   await writeResources(io.home, next);
   io.out(describeRunnerLimits(next));
+  const hints = cpuHintLine(next);
+  if (hints) io.out(hints);
   io.out("It applies to runners started from now on; those already running keep what they were started with.");
   if (fit.unasked) io.err(`Note: ${UNASKED}`);
   if (fit.note) io.err(`Note: ${fit.note}`);
@@ -788,12 +957,23 @@ async function hardening(io: Io, value: string | undefined): Promise<number> {
   return EXIT.ok;
 }
 
-async function localState(io: Io, noun: MachineNoun): Promise<void> {
+async function localState(io: Io, platform: Platform): Promise<void> {
+  const noun = platform.noun;
   io.out(`Local maximum: ${(await readLimit(io.home)).maxRunners}`);
   const engineRunners = await engineStatus(io);
   if (engineRunners) io.out(engineRunners);
+  for (const kind of kindsOf(io)) for (const line of await kind.status(io)) io.out(line);
   const stored = await readResources(io.home);
   io.out(stored.problem ? `Per runner: unknown (${stored.problem})` : describeRunnerLimits(stored.limits));
+  const hints = stored.problem ? null : cpuHintsText(withCpuHints(stored.limits));
+  if (hints) io.out(hints);
+  const absence = stored.problem ? null : limitAbsence(stored.limits, (await readLimit(io.home)).maxRunners);
+  if (absence) io.out(`${absence.level === "warning" ? "Warning" : "Note"}: ${absence.text}`);
+  // Said only where there is more than one kind to add up, or the sum is too much: a host of containers alone reads as it did.
+  const reserved = await reservedHere(io, platform, stored, null);
+  const over = reservedSum(reserved).warning;
+  if (reserved.kinds.length > 1 || over) io.out(`Reserved together: ${reservedText(reserved)}`);
+  if (over) io.out(`Warning: ${over}`);
   const isolation = await loadLastIsolation(io.home);
   io.out(
     isolation
@@ -817,7 +997,7 @@ async function status(io: Io, platform: Platform): Promise<number> {
   const paired = await loadState(io.home);
   if (!paired) {
     io.out("Not paired.");
-    await localState(io, platform.noun);
+    await localState(io, platform);
     await offeringsLine(io, platform);
     await serviceStatus(io, platform);
     for (const line of await updateLines(io, platform)) io.out(line);
@@ -843,7 +1023,7 @@ async function status(io: Io, platform: Platform): Promise<number> {
   const reconciled = await loadLastReconciliation(io.home);
   io.out(reconciled ? `Last reconciliation: ${new Date(reconciled.at).toISOString()} (${reconciled.cause})` : "Last reconciliation: never");
   io.out(`Outcomes waiting to be sent: ${(await createJournal(io.home)).entries().length}`);
-  await localState(io, platform.noun);
+  await localState(io, platform);
   await offeringsLine(io, platform);
   await serviceStatus(io, platform);
   for (const line of await updateLines(io, platform)) io.out(line);
@@ -893,6 +1073,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         memory: { type: "string" },
         pids: { type: "string" },
         clear: { type: "boolean" },
+        "cpu-hints": { type: "string" },
         // The host lifecycle (009).
         account: { type: "string" },
         max: { type: "string" },
@@ -908,6 +1089,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         sha256: { type: "string" },
         from: { type: "string" },
         wait: { type: "boolean" },
+        drain: { type: "boolean" },
         expect: { type: "string" },
         // Engine runners (013).
         "sbx-path": { type: "string" },
@@ -922,10 +1104,17 @@ export async function main(argv: string[], io: Io): Promise<number> {
         "no-lan-probe": { type: "boolean" },
         list: { type: "boolean" },
         offering: { type: "string" },
+        // A kind of runner its owner turns on by a command of its own (worker/kinds.ts).
+        tart: { type: "string" },
+        softnet: { type: "string" },
+        "acknowledge-own-use": { type: "boolean" },
+        "own-session": { type: "string" },
+        probe: { type: "boolean" },
+        "macos-image": { type: "string" },
       },
     });
   } catch (error) {
-    io.err(`${message(error)}\n${USAGE}`);
+    io.err(`${message(error)}\n${usageOf(io)}`);
     return EXIT.refused;
   }
   const { values, positionals } = parsed;
@@ -935,7 +1124,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
   }
   const [command, argument] = positionals;
   if (values.help) {
-    io.out(USAGE);
+    io.out(usageOf(io));
     return EXIT.ok;
   }
   // Before anything is read, measured or sent: the refusal needs nothing, and the word is never used.
@@ -957,6 +1146,15 @@ export async function main(argv: string[], io: Io): Promise<number> {
           return EXIT.refused;
         }
       }
+    }
+    // An option of `check` that belongs to a kind its owner turns on: that kind's own check, and nothing of the worker's.
+    if (command === "check" && values["macos-image"] !== undefined) {
+      if (positionals.length === 1) for (const kind of kindsOf(io)) {
+        const code = (await kind.check?.(io, await measured(), values)) ?? null;
+        if (code !== null) return code;
+      }
+      io.err(`\`check --macos-image\` is for macOS guests, which this build of the worker does not have.\n${usageOf(io)}`);
+      return EXIT.refused;
     }
     switch (command) {
       case "pair": {
@@ -1025,17 +1223,28 @@ export async function main(argv: string[], io: Io): Promise<number> {
           return EXIT.ok;
         }
         if (argument === "rollback") {
+          const below = await rollbackBelowFloor(io, platform);
+          if (below) {
+            io.err(
+              `Not put back: ${below.version} is below ${below.floor}, the lowest version a host may be moved to, set by a release that fixes a vulnerability in the worker. Nothing was changed. If this version does not serve, update forward instead: \`running-man-worker update --to <a version from ${below.floor} on>\`.`
+            );
+            return EXIT.refused;
+          }
           const ended = await rollBack(io, platform, "by_hand");
           if (!ended) {
             io.err("There is no earlier version to go back to.");
             return EXIT.refused;
+          }
+          if (ended.cause === "never_switched") {
+            io.out(`Nothing to put back: the update to ${ended.to} was never switched in, and ${ended.from} runs as before.`);
+            return EXIT.ok;
           }
           await requestRestart(io.home, (io.clocks?.wall ?? Date.now)());
           io.out(`Put back: ${ended.from} runs again once the service has started again, which it does when it holds no runner.`);
           return EXIT.ok;
         }
         if (argument !== undefined) break;
-        return await update(io, platform, { to: values.to, sha256: values.sha256, from: values.from, wait: values.wait ?? false, json: values.json ?? false });
+        return await update(io, platform, { to: values.to, sha256: values.sha256, from: values.from, wait: values.wait ?? false, drain: values.drain ?? false, json: values.json ?? false });
       }
       case "cleanup":
         return await cleanupCommand(io, await measured(), values.yes ?? false);
@@ -1044,7 +1253,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         return await service(io, await measured(), argument, Number.isSafeInteger(lines) && lines > 0 ? lines : 100);
       }
       case "check":
-        return await check(io, measured, values.image ?? DEFAULT_RUNNER_IMAGE, values.json ?? false);
+        return await check(io, measured, values.image, values.json ?? false);
       case "activity":
         return await activity(io, await measured(), values.json ?? false);
       case "run":
@@ -1053,7 +1262,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
         return await status(io, await measured());
       case "limit":
         if (positionals.length > 2) break;
-        if (values.offering !== undefined) return await limitOffering(io, values.offering, argument, values.clear ?? false);
+        if (values.offering !== undefined) return await limitOffering(io, values.offering, argument, values.clear ?? false, kindsOf(io));
         return await limit(io, await measured(), argument);
       case "engine": {
         const code = await engineCommand(io, await measured(), positionals, values);
@@ -1066,10 +1275,16 @@ export async function main(argv: string[], io: Io): Promise<number> {
       // and on Linux: neither command asks the machine or its engine which it is.
       case "resources":
         if (positionals.length > 1) break;
-        return await resources(io, { cpus: values.cpus, memory: values.memory, pids: values.pids, clear: values.clear ?? false });
+        return await resources(io, measured, { cpus: values.cpus, memory: values.memory, pids: values.pids, cpuHints: values["cpu-hints"], clear: values.clear ?? false });
       case "hardening":
         if (positionals.length > 2) break;
         return await hardening(io, argument);
+      default: {
+        // A kind of runner its owner turns on by a command of its own (worker/kinds.ts).
+        const kind = kindsOf(io).find((candidate) => candidate.command === command);
+        const code = kind ? await kind.run(io, await measured(), positionals, values) : null;
+        if (code !== null) return code;
+      }
     }
   } catch (error) {
     // Not macOS and not Linux, or not the operating system this program was built for: it does nothing.
@@ -1077,7 +1292,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.err(error.message);
     return EXIT.refused;
   }
-  io.err(USAGE);
+  io.err(usageOf(io));
   return EXIT.refused;
 }
 

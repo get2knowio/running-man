@@ -631,6 +631,169 @@ const MIGRATIONS: ReadonlyArray<readonly string[]> = [
       disk_source TEXT
     )`,
   ],
+  // 11: updates of a host's worker asked for in the dashboard (009 increment B). Additive: no row is changed, and no
+  // host is held, started or stopped by it.
+  [
+    // What the worker last said of how it is installed. Null: it never said (a worker older than 0.8.0).
+    `ALTER TABLE hosts ADD COLUMN install TEXT`,
+    `ALTER TABLE hosts ADD COLUMN install_at INTEGER`,
+    `CREATE TABLE update_runs (
+      id TEXT PRIMARY KEY,
+      target_version TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('running','done','stopped','cancelled')),
+      stopped_host_id TEXT,
+      requested_by TEXT NOT NULL,
+      requested_at INTEGER NOT NULL,
+      finished_at INTEGER
+    )`,
+    `CREATE UNIQUE INDEX update_runs_one_running ON update_runs (state) WHERE state = 'running'`,
+    // One row per update asked of one host: who asked, for which version, and how it ended. Never deleted.
+    `CREATE TABLE host_updates (
+      id TEXT PRIMARY KEY,
+      host_id TEXT NOT NULL REFERENCES hosts(id),
+      run_id TEXT REFERENCES update_runs(id),
+      position INTEGER,
+      from_version TEXT NOT NULL,
+      target_version TEXT NOT NULL,
+      sha256 TEXT,
+      asset TEXT,
+      downgrade INTEGER NOT NULL DEFAULT 0,
+      hold INTEGER NOT NULL DEFAULT 0,
+      state TEXT NOT NULL CHECK (state IN ('queued','requested','preparing','waiting','applying','not_returned','done','failed','rolled_back','cancelled','skipped')),
+      phase TEXT,
+      cancel_requested_at INTEGER,
+      code TEXT,
+      detail TEXT,
+      requested_by TEXT NOT NULL,
+      requested_at INTEGER NOT NULL,
+      state_at INTEGER NOT NULL,
+      finished_at INTEGER,
+      dismissed_at INTEGER,
+      -- Who started it: an operator in the dashboard, or the host's own update --drain (issue #119).
+      origin TEXT NOT NULL DEFAULT 'dashboard' CHECK (origin IN ('dashboard','host')),
+      -- The drain for the update, kept here and never in the capacity table: when it began, when the host was seen to have what
+      -- it had before (or to want nothing), and who said to go on without waiting for that.
+      drain_at INTEGER,
+      restored_at INTEGER,
+      released_by TEXT,
+      -- The worker process (its session) that was last told to prepare: one that started again since has lost what it
+      -- staged and is told again. And how often the host was told again because it answered that nothing was prepared.
+      session TEXT,
+      prepare_again INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE INDEX host_updates_by_host ON host_updates (host_id, requested_at)`,
+    `CREATE UNIQUE INDEX host_updates_one_in_flight ON host_updates (host_id)
+       WHERE state IN ('requested','preparing','waiting','applying','not_returned')`,
+    // Never two hosts drained for an update at once: one row at a time holds the turn, from the drain until it is restored.
+    `CREATE UNIQUE INDEX host_updates_one_draining ON host_updates ((1)) WHERE drain_at IS NOT NULL AND restored_at IS NULL`,
+  ],
+  // 12: runner scale sets (011, slice B1). New tables and new columns with defaults only: no existing row is rewritten,
+  // every target is served as before (`mode = 'registration'`) and no runner belongs to a scale set.
+  [
+    `ALTER TABLE targets ADD COLUMN mode TEXT NOT NULL DEFAULT 'registration' CHECK (mode IN ('registration','beside','scale_set'))`,
+    `ALTER TABLE targets ADD COLUMN mode_changed_at INTEGER`,
+    `ALTER TABLE targets ADD COLUMN mode_changed_by TEXT`,
+    // An account's optional maximum and pause, for when several accounts share slots (slice B2). Unused until then.
+    `ALTER TABLE github_installations ADD COLUMN max_runners INTEGER CHECK (max_runners IS NULL OR max_runners BETWEEN 1 AND 64)`,
+    `ALTER TABLE github_installations ADD COLUMN paused_at INTEGER`,
+    `ALTER TABLE github_installations ADD COLUMN paused_by TEXT`,
+    // One per place and kind. Never a token, a queue address or a one-job configuration: `session_id` is an identifier.
+    `CREATE TABLE scale_sets (
+      id TEXT PRIMARY KEY,
+      target_id TEXT NOT NULL REFERENCES targets(id),
+      repo_id INTEGER,
+      offering TEXT NOT NULL,
+      name TEXT NOT NULL,
+      github_id INTEGER,
+      runner_group_id INTEGER NOT NULL,
+      written TEXT NOT NULL,
+      session_id TEXT,
+      session_since INTEGER,
+      session_lost_at INTEGER,
+      statistics TEXT,
+      statistics_at INTEGER,
+      last_message_at INTEGER,
+      last_heard_at INTEGER,
+      capacity_reported INTEGER,
+      capacity_reported_at INTEGER,
+      offered_since INTEGER,
+      last_offered_at INTEGER,
+      last_started_at INTEGER,
+      owed_since INTEGER,
+      hold_code TEXT,
+      hold_detail TEXT,
+      hold_since INTEGER,
+      last_error_code TEXT,
+      failures INTEGER NOT NULL DEFAULT 0,
+      next_attempt_at INTEGER,
+      created_at INTEGER NOT NULL,
+      created_by TEXT NOT NULL,
+      remove_requested_at INTEGER,
+      removed_at INTEGER
+    )`,
+    `CREATE UNIQUE INDEX scale_sets_one_per_kind ON scale_sets (target_id, offering) WHERE removed_at IS NULL`,
+    `CREATE UNIQUE INDEX scale_sets_one_per_name ON scale_sets (target_id, name) WHERE removed_at IS NULL`,
+    // One per job GitHub gave to a scale set, by the job id its first messages carried: not the REST job id, and not
+    // the job's identity either (see scale_set_job_ids). `current_job_id` is the id of its latest assignment.
+    `CREATE TABLE scale_set_jobs (
+      scale_set_id TEXT NOT NULL REFERENCES scale_sets(id),
+      message_job_id TEXT NOT NULL,
+      request_id TEXT,
+      arrived TEXT NOT NULL CHECK (arrived IN ('assigned','announced')),
+      state TEXT NOT NULL CHECK (state IN ('announced','assigned','running','completed','taken_back','gone','outside')),
+      repo_id INTEGER,
+      repo_full_name TEXT,
+      run_id TEXT,
+      workflow_ref TEXT,
+      display_name TEXT,
+      event_name TEXT,
+      queued_at INTEGER,
+      assigned_at INTEGER,
+      runner_assigned_at INTEGER,
+      finished_at INTEGER,
+      result TEXT,
+      take_backs INTEGER NOT NULL DEFAULT 0,
+      current_job_id TEXT,
+      assignment_seen_at INTEGER,
+      no_runner_noticed_at INTEGER,
+      runner_id TEXT,
+      github_runner_id INTEGER,
+      github_runner_name TEXT,
+      rest_job_id INTEGER,
+      rest_job_url TEXT,
+      minutes INTEGER,
+      period TEXT,
+      first_seen_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      PRIMARY KEY (scale_set_id, message_job_id)
+    ) WITHOUT ROWID`,
+    `CREATE INDEX scale_set_jobs_by_state ON scale_set_jobs (scale_set_id, state)`,
+    // GitHub gives a job a new id in its messages each time it assigns it again (reported 2026-12-30). Every id a job
+    // has ever been told under, and the row it belongs to: the row keeps the first.
+    `CREATE TABLE scale_set_job_ids (
+      scale_set_id TEXT NOT NULL,
+      alias TEXT NOT NULL,
+      message_job_id TEXT NOT NULL,
+      seq INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (scale_set_id, alias)
+    ) WITHOUT ROWID`,
+    `CREATE INDEX scale_set_jobs_by_period ON scale_set_jobs (period, repo_id)`,
+    `CREATE INDEX scale_set_jobs_by_rest_job ON scale_set_jobs (rest_job_id) WHERE rest_job_id IS NOT NULL`,
+    `CREATE TABLE scale_set_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scale_set_id TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      by TEXT,
+      detail TEXT NOT NULL DEFAULT '{}'
+    )`,
+    `CREATE INDEX scale_set_events_by_set ON scale_set_events (scale_set_id, id)`,
+    // The mark by which the allocation of standing runners, the REST removal of a registration and demand skip a row.
+    `ALTER TABLE runners ADD COLUMN scale_set_id TEXT`,
+    `ALTER TABLE runners ADD COLUMN job_workflow TEXT`,
+    `ALTER TABLE runners ADD COLUMN job_name TEXT`,
+    `CREATE INDEX runners_by_scale_set_active ON runners (scale_set_id) WHERE scale_set_id IS NOT NULL AND state NOT IN ('finished','failed')`,
+  ],
 ];
 
 

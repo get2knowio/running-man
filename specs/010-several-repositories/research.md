@@ -299,7 +299,7 @@ As in 006 and 008: every requirement that can be tested without live systems get
 2. Enterprise-level runner groups.
 3. A user-to-server flow for a personal account's billing figures (already listed by 006).
 4. Narrowing every installation token to the repositories and permissions of the call (1.3) beyond the runner calls.
-5. Webhook-driven observation instead of polling.
+5. Webhook-driven observation instead of polling. — **Owner, 2026-12-31: polling only for now (#168).**
 6. A per-target runner image.
 7. Importing an existing App by pasting its key (for an App created outside Running Man).
 8. Rotating an App's key from the dashboard.

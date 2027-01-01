@@ -10,6 +10,9 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
+/** What the jobs of a list asked for: each said once, above its jobs, in a line that is not an item. */
+const asks = (name = 'Jobs waiting more than two minutes') => [...screen.getByRole('list', { name }).querySelectorAll('li.job-ask')].map((line) => line.textContent)
+
 describe('the list of waiting jobs', () => {
   it('says so when there is none', () => {
     render(<UnservedJobs jobs={[]} title="Jobs waiting more than two minutes" empty="None." />)
@@ -29,14 +32,17 @@ describe('the list of waiting jobs', () => {
       />
     )
     const items = within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem')
-    expect(items[0]).toHaveTextContent('ci · asked for your own runners (self-hosted, linux, ARM64, running-man-mac) · waiting 2 hours 5 minutes')
+    // What it asked for stands once above it, and is not an item of the list.
+    expect(asks()).toEqual(['For your own runners (self-hosted, linux, ARM64, running-man-mac)'])
+    expect(items[0]!.textContent).toBe('ci · waiting 2 hours 5 minutes · open in GitHub')
     const link = within(items[0]!).getByRole('link', { name: 'open in GitHub' })
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noreferrer')
     // A label of a destination that was removed is a label nobody knows: said so, in its own group.
     expect(items).toHaveLength(1)
     const unknown = within(screen.getByRole('list', { name: 'Jobs that asked for a label Running Man does not know' })).getByRole('listitem')
-    expect(unknown).toHaveTextContent('old · asked for a label Running Man does not know (gone) · waiting 2 minutes')
+    expect(asks('Jobs that asked for a label Running Man does not know')).toEqual(['Label not known: gone'])
+    expect(unknown.textContent).toBe('old · waiting 2 minutes')
     expect(within(unknown).queryByRole('link')).toBeNull()
   })
 
@@ -44,10 +50,12 @@ describe('the list of waiting jobs', () => {
     const job = (jobId: number, repository: string) => ({ repository, jobId, labels: ['self-hosted', 'linux', 'X64'], askedFor: 'other', askedForName: null, workflowName: 'x64 tests', since: NOW - 300_000, waitedMs: 300_000, url: null, eligible: [], noHostOffers: true, ask: 'no_host' as const, state: 'queued' as const })
     const { rerender } = render(<UnservedJobs title="Jobs waiting more than two minutes" empty="None." jobs={[job(1, 'octo/private-repo'), job(2, 'acme/api')]} showRepository />)
     const lines = () => within(screen.getByRole('list', { name: 'Jobs waiting more than two minutes' })).getAllByRole('listitem').map((item) => item.textContent)
-    expect(lines()[0]).toMatch(/^octo\/private-repo · x64 tests · asked for something no host offers/)
-    expect(lines()[1]).toMatch(/^acme\/api · x64 tests · asked for something no host offers/)
+    expect(lines()).toEqual(['octo/private-repo · x64 tests · waiting 5 minutes', 'acme/api · x64 tests · waiting 5 minutes'])
+    // Two repositories asked for the same thing: it is said once, above both.
+    expect(asks()).toEqual(['No host offers self-hosted, linux, X64'])
     rerender(<UnservedJobs title="Jobs waiting more than two minutes" empty="None." jobs={[job(1, 'octo/private-repo')]} />)
-    expect(lines()[0]).toMatch(/^x64 tests · asked for something no host offers/)
+    expect(lines()).toEqual(['x64 tests · waiting 5 minutes'])
+    expect(asks()).toEqual(['No host offers self-hosted, linux, X64'])
   })
 })
 
@@ -87,17 +95,34 @@ describe('a long list of waiting jobs is bounded', () => {
       job({ labels: ['self-hosted', 'windows', 'gpu'] }),
     ])
     expect(rows()).toHaveLength(4)
-    expect(rows()[0]).toHaveTextContent('octo/private-repo · win · 3 jobs · asked for something no host offers (Windows, self-hosted) · the oldest waiting 1 hour 5 minutes')
+    expect(rows()[0]!.textContent).toBe('octo/private-repo · win · 3 jobs · the oldest waiting 1 hour 5 minutes · open in GitHub · hide')
+    // Three rows asked for one thing and stand under it; the fourth asked for another.
+    expect(asks()).toEqual(['No host offers Windows, self-hosted', 'No host offers self-hosted, windows, gpu'])
+    expect([...screen.getByRole('list', { name: TITLE }).children].map((line) => (line.matches('.job-ask') ? 'ask' : 'job'))).toEqual(['ask', 'job', 'job', 'job', 'ask', 'job'])
     // The link is the longest-waiting job's.
     expect(within(rows()[0]!).getByRole('link', { name: 'open in GitHub' })).toHaveAttribute('href', 'https://github.com/octo/private-repo/actions/runs/1/job/2')
     expect(rows()[1]).not.toHaveTextContent('jobs ·')
+  })
+
+  it('names which of the workflow\'s jobs wait when they are few, each once, and leaves the count to say it when they are many or not known', () => {
+    show([
+      job({ jobName: 'lint', waitedMs: 600_000 }),
+      job({ jobName: 'unit', waitedMs: 300_000 }),
+      job({ jobName: 'lint', waitedMs: 200_000 }),
+      // Four different names are not spelt out; a job whose name the server does not hold adds none.
+      ...['a', 'b', 'c', 'd'].map((jobName) => job({ workflowName: 'matrix', jobName })),
+      job({ workflowName: 'old' }),
+      job({ workflowName: null, jobName: 'deploy' }),
+    ], false)
+    expect(rows().map((row) => row.textContent!.split(' · the oldest')[0]!.split(' · waiting')[0])).toEqual(['win · lint, unit · 3 jobs', 'matrix · 4 jobs', 'old', 'deploy'])
   })
 
   it('puts the jobs the own runners should be taking first, the longest wait first, then those no host offers', () => {
     show([job({ waitedMs: 9_000_000 }), own({ waitedMs: 200_000, workflowName: 'late' }), job({ workflowName: 'win 2', waitedMs: 400_000 }), own({ waitedMs: 800_000, workflowName: 'early' })], false)
     expect(rows().map((row) => row.textContent!.split(' · ')[0])).toEqual(['early', 'late', 'win', 'win 2'])
     // Why a job the own runners should take is still waiting is said on its row.
-    expect(rows()[0]).toHaveTextContent('Could run on: Build Mac (every runner busy or still starting).')
+    expect(asks()).toEqual(['For your own runners (self-hosted, linux, ARM64) · could run on: Build Mac (every runner busy or still starting).', 'No host offers self-hosted, windows'])
+    for (const row of rows()) expect(row).not.toHaveTextContent(/could run on|no host offers/i)
   })
 
   it('never lists a job that waits for a cloud runner', () => {
@@ -195,7 +220,29 @@ describe('a long list of waiting jobs is bounded', () => {
     expect(window.localStorage.getItem(HIDDEN_KEY)).toBeNull()
     rerender(<UnservedJobs title={TITLE} empty="None." jobs={[job()]} showRepository dismissible />)
     expect(rows()).toHaveLength(1)
-    expect(rows()[0]).toHaveTextContent('win · asked for something no host offers')
+    expect(rows()[0]).toHaveTextContent('octo/private-repo · win · waiting 5 minutes')
+    expect(asks()).toEqual(['No host offers self-hosted, windows'])
+  })
+
+  it('says what was asked for once per ask, however many repositories asked for it, and the heading of a block cut by "N more" stays with its rows', () => {
+    // Six repositories wait for one set of labels, one for another, and one job is for the own runners.
+    show([
+      ...['api', 'web', 'search', 'docs', 'ios', 'cli'].map((name, index) => job({ repository: `acme/${name}`, labels: ['self-hosted', 'linux', 'X64', 'gpu'], workflowName: 'x64 tests', waitedMs: 900_000 - index * 1_000 })),
+      job({ repository: 'acme/gateway', labels: ['self-hosted', 'linux', 'X64'], workflowName: 'release', waitedMs: 950_000 }),
+      own({ repository: 'labs/tools', workflowName: 'lint' }),
+    ])
+    // Own runners first, then each ask in the order of its longest wait; five job rows in all.
+    expect(asks()).toEqual([
+      'For your own runners (self-hosted, linux, ARM64) · could run on: Build Mac (every runner busy or still starting).',
+      'No host offers self-hosted, linux, X64',
+      'No host offers self-hosted, linux, X64, gpu',
+    ])
+    expect(rows().map((row) => row.textContent!.split(' · ')[0])).toEqual(['labs/tools', 'acme/gateway', 'acme/api', 'acme/web', 'acme/search'])
+    expect(screen.getByText(/the job waits in GitHub’s queue/)).toBeInTheDocument()
+    expect(screen.getAllByText(/No host offers/).filter((line) => line.matches('li'))).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: '3 more' }))
+    expect(asks()).toHaveLength(3)
+    expect(rows()).toHaveLength(8)
   })
 
   it('offers no way to hide a job the own runners should be taking, and none where hiding is not offered', () => {

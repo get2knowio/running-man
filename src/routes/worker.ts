@@ -19,11 +19,14 @@ import { recordActivityReport } from "../core/activity";
 import { claimLaunch } from "../core/claim";
 import { leave } from "../core/leave";
 import { readManifest, workerChecksums } from "../core/setup-command";
-import { listUsable, parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
+import { HELLO_SUPPORTS, listUsable, parseLeaveRequest, type HelloResponse } from "../../shared/protocol";
 import { VERSION } from "../../shared/version";
 import { AppError, securityEvent, type Core } from "../core/context";
 import { errorMessage } from "../core/log";
 import { nextCommand } from "../core/dispatch";
+import { applyUpdateEvent, noteWorkerVersion, requestFromHost, serverFloor, statusForHost, updateCommand } from "../core/update";
+import { getInstall, setInstall } from "../db/updates";
+import { LOCAL_UPDATE_ID, parseUpdateEvent, UPDATE_ID } from "../../shared/update";
 import { applyWorkerReport } from "../core/lifecycle";
 import { recordCheck } from "../core/preflight";
 import { beginReconciliation, completeReconciliation, wantCheckOf } from "../core/reconcile";
@@ -266,6 +269,7 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
       before.maxRunners !== after.maxRunners ||
       wasOk !== isOk ||
       JSON.stringify(before.engine?.perRunner) !== JSON.stringify(after.engine?.perRunner) ||
+      JSON.stringify(before.engine?.reserved) !== JSON.stringify(after.engine?.reserved) ||
       JSON.stringify(before.inventory) !== JSON.stringify(after.inventory);
     if (changed) {
       core.bus.publish();
@@ -288,6 +292,13 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
         });
       }
       touchHost(core.db, host.id, core.clock.now(), report.workerVersion);
+      // The target version, reported while its update is switching, is the confirmation if the event was lost.
+      noteWorkerVersion(core, host.id, report.workerVersion);
+    }
+    // How the worker is installed, as it says now (009): what decides whether it can be told to update. One that stops saying is no longer told.
+    if (JSON.stringify(getInstall(core.db, host.id)) !== JSON.stringify(report.install)) {
+      setInstall(core.db, host.id, report.install, core.clock.now());
+      core.bus.publish();
     }
     storeReport(getHost(core.db, host.id)!, report);
     // What the machine measured of itself: recorded, never decided on, and never a reason to wake anyone.
@@ -352,6 +363,9 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
         if (supportsReconcile(paired.workerVersion) && paired.reconcileState === "required") return c.json(resync);
         const command = nextCommand(core, host, report.inventory.runners);
         if (command.command !== "none") return c.json(command);
+        // After everything that removes or starts a runner: an update never takes the place of a stop.
+        const update = updateCommand(core, paired, report.inventory, report.sessionId ?? null);
+        if (update) return c.json(update);
         if (expired || holdMs === 0) break;
         if (!changed) await new Promise<void>((resolve) => (wake = resolve));
       }
@@ -368,7 +382,18 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
   router.get("/hello", authenticated, (c) => {
     const host = getHost(core.db, c.get("host").id)!;
     const checksums = workerChecksums(readManifest(core.config.releaseManifest));
-    const hello: HelloResponse = { serverVersion: VERSION, hostId: host.id, name: host.name, deploymentLabel: host.deploymentLabel, ...(checksums ? { checksums } : {}) };
+    const floor = serverFloor(core);
+    const hello: HelloResponse = {
+      serverVersion: VERSION,
+      hostId: host.id,
+      name: host.name,
+      deploymentLabel: host.deploymentLabel,
+      ...(checksums ? { checksums } : {}),
+      // What a worker may ask of this server, said before it asks: `update --drain` decides on this, not on how a missing route answers.
+      supports: [...HELLO_SUPPORTS],
+      ...(floor ? { updateFloor: floor } : {}),
+      runnerImage: getSettings(core.db).runnerImage,
+    };
     return c.json(hello);
   });
 
@@ -403,6 +428,31 @@ export function createWorkerRouter(core: Core, options: { pollHoldMs?: number } 
   router.post("/checks", authenticated, async (c) => {
     recordCheck(core, getHost(core.db, c.get("host").id)!, await workerBody(c.req.raw));
     return c.body(null, 204);
+  });
+
+  // What a worker says about an update of itself (009 increment B). About its own host only.
+  router.post("/updates/:id/events", authenticated, async (c) => {
+    const id = c.req.param("id");
+    if (!UPDATE_ID.test(id) && !LOCAL_UPDATE_ID.test(id)) throw new AppError(404, "unknown_update", "No such update of this host.");
+    const event = parseUpdateEvent(await workerBody(c.req.raw));
+    if (!event) throw invalid("Unknown or incomplete event.");
+    applyUpdateEvent(core, getHost(core.db, c.get("host").id)!, id, event);
+    return c.json({ ok: true });
+  });
+
+  // `update --drain` on the machine (issue #119): the host asks for the operation an operator starts in the dashboard,
+  // for itself only (the host is the one its credential names; no field names another), for this server's version only,
+  // and only with the checksum of what it has itself verified. Asked again, it is answered with the same update.
+  router.post("/updates", authenticated, async (c) => {
+    const host = getHost(core.db, c.get("host").id)!;
+    const update = requestFromHost(core, host, await workerBody(c.req.raw));
+    return c.json(statusForHost(core, host, update.id), 202);
+  });
+
+  router.get("/updates/:id", authenticated, (c) => {
+    const id = c.req.param("id");
+    if (!UPDATE_ID.test(id)) throw new AppError(404, "unknown_update", "No such update of this host.");
+    return c.json(statusForHost(core, getHost(core.db, c.get("host").id)!, id));
   });
 
   router.post("/runners/:id/events", authenticated, async (c) => {

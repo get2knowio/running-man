@@ -14,45 +14,45 @@ A box is ticked here only for work this project did or saw. **The Mac rows were 
 
 ## Phase 1: Consent and preparation
 
-- [ ] T001 [US1] The owner's yes or no per item C1–C9 of [evidence/proof-sbx-mac.md](./evidence/proof-sbx-mac.md) — *reported done on 2026-12-29 (the run took place); the per-item answers were not passed on*
-- [ ] T002 [US1] Read "What this will install or change" of [evidence/proof-proxmox-lab.md](./evidence/proof-proxmox-lab.md) to the owner; record a yes or no per item N1–N7, H1–H3
-- [ ] T003 [US1] A scratch private repository for the real-job rows — *reported: `<owner-1>/<repo-1>` for the Mac; the lab's still to be named*
+- [ ] T001 [US1] The owner's yes or no per item C1–C9 of [evidence/proof-sbx-mac.md](./evidence/proof-sbx-mac.md) — *reported done on 2026-12-29 (the run took place); the per-item answers were not passed on* — **Reconciled 2026-12-31:** the per-item answers: #155
+- [ ] T002 [US1] Read "What this will install or change" of [evidence/proof-proxmox-lab.md](./evidence/proof-proxmox-lab.md) to the owner; record a yes or no per item N1–N7, H1–H3 — **Reconciled 2026-12-31:** #138
+- [ ] T003 [US1] A scratch private repository for the real-job rows — *reported: `<owner-1>/<repo-1>` for the Mac; the lab's still to be named* — **Reconciled 2026-12-31:** the Mac's: #137; the lab's: #138
 
 ## Phase 2: The Mac — reported by the operator, not verified by us
 
-- [ ] T004 [US1] P-SBX-01 — *reported passed, **conditionally**: "for now", until there are paying customers*
-- [ ] T005 [US1] P-SBX-02 to P-SBX-07 — *reported passed or recorded*
-- [ ] T006 [US1] P-SBX-08 — *reported passed; 08b not needed*
-- [ ] T007 [US1] P-SBX-09, P-SBX-10 — *reported passed, on the second registration and second run*
-- [ ] T008 [US1] P-SBX-11 — *reported passed by data; connecting proves nothing*
-- [ ] T009 [US1] P-SBX-12, P-SBX-13, P-SBX-15 — *reported*
-- [ ] T010 [US1] P-SBX-16: sleep — **blocked**: the owner does not want the Mac put to sleep
-- [ ] T011 [US1] P-SBX-17 and Cleanup — *reported passed*
-- [ ] T012 [US1] P-SBX-14 — **pending**: read on or after 2027-01-05
-- [ ] T012a [US1] The owner's yes or no to C10 (agent forwarding turned off for the installation, the daemon restarted)
-- [ ] T012b [US1] **P-SBX-18 (gate)**: the SSH agent, four cases
-- [ ] T012c [US1] **P-SBX-19 (gate)**: stored credentials and the placeholder
-- [ ] T012d [US1] P-SBX-20, P-SBX-21, P-SBX-22: no folder; wildcards and the blocked-connection log's fields; a saved template
-- [ ] T012e [US1] **P-SBX-23 (gate)**: the probe by data, by hand, exactly as [contracts/launch-method.md](./contracts/launch-method.md) §5.2
-- [ ] T012f [US1] Record T012b–e in the proof file; correct [contracts/sbx-method.md](./contracts/sbx-method.md) at each ◇; scan the evidence
+- [ ] T004 [US1] P-SBX-01 — *reported passed, **conditionally**: "for now", until there are paying customers* — **Reconciled 2026-12-31:** reported by the operator, not verified by us; left unticked until the live run: #137
+- [ ] T005 [US1] P-SBX-02 to P-SBX-07 — *reported passed or recorded* — **Reconciled 2026-12-31:** reported by the operator, not verified by us; left unticked until the live run: #137
+- [ ] T006 [US1] P-SBX-08 — *reported passed; 08b not needed* — **Reconciled 2026-12-31:** reported by the operator, not verified by us; left unticked until the live run: #137
+- [ ] T007 [US1] P-SBX-09, P-SBX-10 — *reported passed, on the second registration and second run* — **Reconciled 2026-12-31:** reported by the operator, not verified by us; left unticked until the live run: #137
+- [ ] T008 [US1] P-SBX-11 — *reported passed by data; connecting proves nothing* — **Reconciled 2026-12-31:** reported by the operator, not verified by us; left unticked until the live run: #137
+- [ ] T009 [US1] P-SBX-12, P-SBX-13, P-SBX-15 — *reported* — **Reconciled 2026-12-31:** reported by the operator, not verified by us; left unticked until the live run: #137
+- [x] T010 [US1] P-SBX-16: sleep — **blocked**: the owner does not want the Mac put to sleep — **Reconciled 2026-12-31:** closed as **not applicable by the owner's choice** — no sleep test will be run; nothing was measured and nothing is claimed (#157)
+- [ ] T011 [US1] P-SBX-17 and Cleanup — *reported passed* — **Reconciled 2026-12-31:** reported by the operator, not verified by us; left unticked until the live run: #137
+- [ ] T012 [US1] P-SBX-14 — **pending**: read on or after 2027-01-05 — **Reconciled 2026-12-31:** #137
+- [ ] T012a [US1] The owner's yes or no to C10 (agent forwarding turned off for the installation, the daemon restarted) — **Reconciled 2026-12-31:** #155
+- [ ] T012b [US1] **P-SBX-18 (gate)**: the SSH agent, four cases — **Reconciled 2026-12-31:** reported by the operator for the rows the proof file records as reported; the live run and the corrections: #137
+- [ ] T012c [US1] **P-SBX-19 (gate)**: stored credentials and the placeholder — **Reconciled 2026-12-31:** reported by the operator for the rows the proof file records as reported; the live run and the corrections: #137
+- [ ] T012d [US1] P-SBX-20, P-SBX-21, P-SBX-22: no folder; wildcards and the blocked-connection log's fields; a saved template — **Reconciled 2026-12-31:** reported by the operator for the rows the proof file records as reported; the live run and the corrections: #137
+- [ ] T012e [US1] **P-SBX-23 (gate)**: the probe by data, by hand, exactly as [contracts/launch-method.md](./contracts/launch-method.md) §5.2 — **Reconciled 2026-12-31:** reported by the operator for the rows the proof file records as reported; the live run and the corrections: #137
+- [ ] T012f [US1] Record T012b–e in the proof file; correct [contracts/sbx-method.md](./contracts/sbx-method.md) at each ◇; scan the evidence — **Reconciled 2026-12-31:** reported by the operator for the rows the proof file records as reported; the live run and the corrections: #137
 
 ## Phase 3: The lab
 
-- [ ] T013 [P] [US1] Part 0 (the owner): network, template, pool, user, roles, token; P-PVE-01, P-PVE-02
-- [ ] T014 [US1] P-PVE-03 to P-PVE-06: reach and trust from the guest; privileges read back; forbidden calls refused
-- [ ] T015 [US1] P-PVE-07 to P-PVE-09, P-PVE-12: clone, start, measure inside, destroy — three times, timed
-- [ ] T016 [US1] P-PVE-10: the channel, with a marker, at three sizes
-- [ ] T017 [US1] P-PVE-13 (the owner, on the node): the marker search — **gate with no fallback**
-- [ ] T018 [US1] P-PVE-11: a real job
-- [ ] T019 [US1] P-PVE-14 (both passes if the owner adds rules), P-PVE-15, P-PVE-16
-- [ ] T020 [US1] Cleanup, both halves; P-PVE-17
+- [ ] T013 [P] [US1] Part 0 (the owner): network, template, pool, user, roles, token; P-PVE-01, P-PVE-02 — **Reconciled 2026-12-31:** the lab proofs: #138
+- [ ] T014 [US1] P-PVE-03 to P-PVE-06: reach and trust from the guest; privileges read back; forbidden calls refused — **Reconciled 2026-12-31:** the lab proofs: #138
+- [ ] T015 [US1] P-PVE-07 to P-PVE-09, P-PVE-12: clone, start, measure inside, destroy — three times, timed — **Reconciled 2026-12-31:** the lab proofs: #138
+- [ ] T016 [US1] P-PVE-10: the channel, with a marker, at three sizes — **Reconciled 2026-12-31:** the lab proofs: #138
+- [ ] T017 [US1] P-PVE-13 (the owner, on the node): the marker search — **gate with no fallback** — **Reconciled 2026-12-31:** the lab proofs: #138
+- [ ] T018 [US1] P-PVE-11: a real job — **Reconciled 2026-12-31:** the lab proofs: #138
+- [ ] T019 [US1] P-PVE-14 (both passes if the owner adds rules), P-PVE-15, P-PVE-16 — **Reconciled 2026-12-31:** the lab proofs: #138
+- [ ] T020 [US1] Cleanup, both halves; P-PVE-17 — **Reconciled 2026-12-31:** the lab proofs: #138
 
 ## Phase 4: Verdict
 
-- [ ] T021 [US1] The lab's Verdict table; `bun scripts/scan-evidence.ts specs/*/evidence` — *the Mac's is filled, as reported*
+- [ ] T021 [US1] The lab's Verdict table; `bun scripts/scan-evidence.ts specs/*/evidence` — *the Mac's is filled, as reported* — **Reconciled 2026-12-31:** the lab's table: #138
 - [X] T022 [US1] research.md, the sbx contract and the spec's Decisions corrected for the Mac report (research.md R11; this revision) — *the lab's half remains*
 - [X] T023 [US1] [contracts/launch-method.md](./contracts/launch-method.md) reconciled with the seam on `claude/macos-jobs` (§1a)
-- [ ] T024 [US1] The owner confirms or changes decisions D1 to D21; record each in the spec's Clarifications in their words
+- [ ] T024 [US1] The owner confirms or changes decisions D1 to D21; record each in the spec's Clarifications in their words — **Reconciled 2026-12-31:** #155
 
 **Checkpoint for B**: T012a–f done with the three gates passed, and the seam merged. Nothing of B's Phase 6 is merged before that; Phase 5 may be written meanwhile.
 
@@ -107,7 +107,7 @@ Files are named against the seam as it is on `claude/macos-jobs` (`worker/method
 - [x] T044 `worker/methods/index.ts`: `sbxSandbox` added to `METHODS`; offered only on `darwin`/`arm64` in B (`runs()` false elsewhere); `offerings()` returns the offering held with `engine_tool_missing` only when `engine-sbx.json` exists — a Mac that never ran `enable` reports nothing
 - [x] T045 `check` and `status` output for the offering (FR-040): ready or held with the fix; versions; every measurement with what was seen; the reservation `max × 4 GiB` and the three-quarters warning; the count of allowed names; the blocked kinds
 - [x] T046 [P] Documents: the guide's chapter — **opening with the standing constraint on Docker's terms and the date of the reading** — then preparation (including turning agent forwarding off and what that costs), labels and `runs-on`, the allow list and "a job that passes with no log", what is not measured, sizes, sleep and sign-in as open; SECURITY.md "Engine runners" with F1–F7; `tests/integration/docs.test.ts` rows for each
-- [ ] T047 [US8] `evidence/acceptance-report-b.md` with every live row pending; then the live run on the Mac ([quickstart.md](./quickstart.md) D), adding: a job across a worker restart; two jobs at once; a job with a host deliberately blocked; forwarding turned on mid-way and the hold seen
+- [ ] T047 [US8] `evidence/acceptance-report-b.md` with every live row pending; then the live run on the Mac ([quickstart.md](./quickstart.md) D), adding: a job across a worker restart; two jobs at once; a job with a host deliberately blocked; forwarding turned on mid-way and the hold seen — **Reconciled 2026-12-31:** the live run: #137
 
 **Order**: T025–T031 in any order, T028–T030 in parallel; then T032, T033 → T034, T035 → T036 → T037 → T038; T039 → T040 → T041; T042–T045 after T037; T046 alongside; T047 last.
 
@@ -117,14 +117,14 @@ Files are named against the seam as it is on `claude/macos-jobs` (`worker/method
 
 ## Phase 7
 
-- [ ] T048 [US2] `worker/methods/proxmox-client.ts`: the thirteen requests of [contracts/proxmox-method.md](./contracts/proxmox-method.md) §3 and no other; a pinned authority or fingerprint with no way to skip verification; bounded bodies; tests against an in-memory node that checks privileges by path as the source read does
-- [ ] T049 [US2] `worker/methods/proxmox.ts`: the sequences of §4; machine first, claim second (S16); the guest process id kept where the seam allows (the machine's own description, not the journal: the seam keeps a method's notes out of it); re-attachment after a worker restart
-- [ ] T050 [US3] Probes through the guest agent; `sep.hypervisor`; `clone`; `egress = not_limited` said in those words
-- [ ] T051 [US4] Ownership: pool, range, name and record together; sweep; a second worker's machines and a foreign member left alone; removal retried with a growing delay
-- [ ] T052 [US5] Holds for Proxmox: unreachable, refused, certificate changed, token too wide (by `GET /access/permissions`, per version), template missing, no free id, inner engine missing
-- [ ] T053 [US7] `engine proxmox enable` and `disable`; the token never echoed, argued, logged or reported; `check` output
-- [ ] T054 [P] Documents: the node preparation, the template script (operator-run), the two scripts' exact content, the privilege table by version, what the token can and cannot do; SECURITY.md
-- [ ] T055 [US8] `evidence/acceptance-report-c.md` with every live row pending; then the live run on the lab
+- [ ] T048 [US2] `worker/methods/proxmox-client.ts`: the thirteen requests of [contracts/proxmox-method.md](./contracts/proxmox-method.md) §3 and no other; a pinned authority or fingerprint with no way to skip verification; bounded bodies; tests against an in-memory node that checks privileges by path as the source read does — **Reconciled 2026-12-31:** not built — the hypervisor method: #149
+- [ ] T049 [US2] `worker/methods/proxmox.ts`: the sequences of §4; machine first, claim second (S16); the guest process id kept where the seam allows (the machine's own description, not the journal: the seam keeps a method's notes out of it); re-attachment after a worker restart — **Reconciled 2026-12-31:** not built — the hypervisor method: #149
+- [ ] T050 [US3] Probes through the guest agent; `sep.hypervisor`; `clone`; `egress = not_limited` said in those words — **Reconciled 2026-12-31:** not built — the hypervisor method: #149
+- [ ] T051 [US4] Ownership: pool, range, name and record together; sweep; a second worker's machines and a foreign member left alone; removal retried with a growing delay — **Reconciled 2026-12-31:** not built — the hypervisor method: #149
+- [ ] T052 [US5] Holds for Proxmox: unreachable, refused, certificate changed, token too wide (by `GET /access/permissions`, per version), template missing, no free id, inner engine missing — **Reconciled 2026-12-31:** not built — the hypervisor method: #149
+- [ ] T053 [US7] `engine proxmox enable` and `disable`; the token never echoed, argued, logged or reported; `check` output — **Reconciled 2026-12-31:** not built — the hypervisor method: #149
+- [ ] T054 [P] Documents: the node preparation, the template script (operator-run), the two scripts' exact content, the privilege table by version, what the token can and cannot do; SECURITY.md — **Reconciled 2026-12-31:** not built — the hypervisor method: #149
+- [ ] T055 [US8] `evidence/acceptance-report-c.md` with every live row pending; then the live run on the lab — **Reconciled 2026-12-31:** not built — the hypervisor method: #149
 
 ---
 
@@ -132,11 +132,11 @@ Files are named against the seam as it is on `claude/macos-jobs` (`worker/method
 
 ## Phase 8
 
-- [ ] T056 [P] `check` shows the template's age and the runner version measured inside, and warns against GitHub's minimum
-- [ ] T057 [P] The redacted pool export carries the engine fields; a scan test
-- [ ] T058 [P] The first job's workflow change, written as guidance for its repository's owner: `runs-on`, and the x64 conditions of the spec
-- [ ] T059 Grep: no inline deferred-work marker in anything this feature added; file the issues below
-- [ ] T060 Move the pointer in `CLAUDE.md` and `.specify/feature.json` when implementation of B starts (not before)
+- [ ] T056 [P] `check` shows the template's age and the runner version measured inside, and warns against GitHub's minimum — **Reconciled 2026-12-31:** not built: #193
+- [ ] T057 [P] The redacted pool export carries the engine fields; a scan test — **Reconciled 2026-12-31:** not built: #242
+- [ ] T058 [P] The first job's workflow change, written as guidance for its repository's owner: `runs-on`, and the x64 conditions of the spec — **Reconciled 2026-12-31:** partly: the guides now say which kind a job that builds container images needs (`docs/operator-guide.md`, `docs/engine-runners.md`; #241); the note for the first job's repository is not written
+- [x] T059 Grep: no inline deferred-work marker in anything this feature added; file the issues below — **Reconciled 2026-12-31:** the issues are filed (numbers below); a guard over `src/`, `shared/`, `worker/`, `frontend/src/` and `scripts/` is `tests/integration/no-inline-deferrals.test.ts`
+- [x] T060 Move the pointer in `CLAUDE.md` and `.specify/feature.json` when implementation of B starts (not before) — **Reconciled 2026-12-31:** built differently: `CLAUDE.md` no longer names one spec as current; `.specify/feature.json` is per-checkout state and not in the repository
 
 ---
 
@@ -144,53 +144,60 @@ Files are named against the seam as it is on `claude/macos-jobs` (`worker/method
 
 From [research.md](./research.md) R9:
 
-1. An outgoing allow list for the Proxmox method.
-2. Extra labels on engine runners.
-3. Linux guests by Tart as a third method for a Mac, if sbx is ruled out.
-4. A throwaway machine by the host's own KVM for bare-metal Linux, if sbx is ruled out.
-5. Image caching between jobs.
-6. Per-job processor and memory by label.
-7. Public repositories on this kind (with issue #26): the items of plan.md "Towards untrusted code".
-8. More than one Proxmox node per host; clusters.
-9. Credential patterns of further hypervisors in the redaction guard.
-10. `sbx-sandbox` on a bare-metal Linux host, x64 or ARM64: the whole proof checklist there first; nothing reported for the Mac carries over.
-11. One sum of what every method reserves, in `resources` (S11 of the launch-method contract).
-12. The sleep case for sbx (P-SBX-16), if the owner later allows the Mac to be put to sleep.
-13. Re-reading Docker's terms before any commercial or multi-tenant use (FR-046): an issue that stays open as the reminder.
+1. An outgoing allow list for the Proxmox method. — #149
+2. Extra labels on engine runners. — #195
+3. Linux guests by Tart as a third method for a Mac, if sbx is ruled out. — #150
+4. A throwaway machine by the host's own KVM for bare-metal Linux, if sbx is ruled out. — #150
+5. Image caching between jobs. — #198
+6. Per-job processor and memory by label. — #199
+7. Public repositories on this kind (with issue #26): the items of plan.md "Towards untrusted code". — #26
+8. More than one Proxmox node per host; clusters. — #149
+9. Credential patterns of further hypervisors in the redaction guard. — #149
+10. `sbx-sandbox` on a bare-metal Linux host, x64 or ARM64: the whole proof checklist there first; nothing reported for the Mac carries over. — #150 — the owner, 2026-12-31: tried first, on one bare-metal Linux host
+11. (Done since: one table in `resources`, the sum in `check` and `status`, and the rows in the host's report — `worker/reserved.ts`.) — #184
+12. The sleep case for sbx (P-SBX-16), if the owner later allows the Mac to be put to sleep. — #157 — not applicable by the owner's choice (2026-12-31): no sleep test will be run
+13. Re-reading Docker's terms before any commercial or multi-tenant use (FR-046): an issue that stays open as the reminder. — #154
 
 From building increment B (2026-12-30):
 
 14. (Done with the second round: `engine sbx template`, T042.)
-15. The Actions runner's version and SHA-256 as constants of a release, so that the operator does not have to give them to `engine sbx enable`; and a warning when the recorded runner is older than GitHub still accepts.
-16. `running-man-worker remove` should remove this host's sandboxes (today the operator runs `engine disable sbx` first, and the guide says so).
-17. A warning in `check` when `max × memory` of engine runners, with what container runners are given, exceeds three quarters of the host's memory (with item 11).
-18. The server's sentences for a runner that ended say "container" for an engine runner too ("The container ended (code …)"); they should name the kind.
-19. The host row's short name for the kind ("engine") and the dashboard's wording, once a second engine method (Proxmox) exists.
-20. `survives_worker`: measure whether a job comes through a restart of the worker (acceptance row B-29), then report it instead of "not measured" and let the worker's self-update rely on it or not.
-21. The SSH-agent test of P-SBX-18: the probe asks every socket in the sandbox with `ssh-add -l` and also judges sockets by their names. Where the sandbox's image has no `ssh-add`, only the names and `SSH_AUTH_SOCK` are judged: once the row has been run, say in the finding which of the two it was, or bring an `ssh-add` along.
-22. The allow list is one report's list (four names, one pattern and one storage name by default); a way to learn of names GitHub adds before a job loses its log.
+15. The Actions runner's version and SHA-256 as constants of a release, so that the operator does not have to give them to `engine sbx enable`; and a warning when the recorded runner is older than GitHub still accepts. — #193
+16. `running-man-worker remove` should remove this host's sandboxes (today the operator runs `engine disable sbx` first, and the guide says so). — #194
+17. (Done since, with item 11: `WARN  Reserved together` in `check` when every kind at its maximum reserves more than three quarters of the host's memory.) — #184
+18. The server's sentences for a runner that ended say "container" for an engine runner too ("The container ended (code …)"); they should name the kind. — #197
+19. The host row's short name for the kind ("engine") and the dashboard's wording, once a second engine method (Proxmox) exists. — #149
+20. `survives_worker`: measure whether a job comes through a restart of the worker (acceptance row B-29), then report it instead of "not measured" and let the worker's self-update rely on it or not. — #190, #176
+21. The SSH-agent test of P-SBX-18: the probe asks every socket in the sandbox with `ssh-add -l` and also judges sockets by their names. Where the sandbox's image has no `ssh-add`, only the names and `SSH_AUTH_SOCK` are judged: once the row has been run, say in the finding which of the two it was, or bring an `ssh-add` along. — #186
+22. The allow list is one report's list (four names, one pattern and one storage name by default); a way to learn of names GitHub adds before a job loses its log. — #192
 
 From the security review of increment B (2026-12-30):
 
-23. A Mac with no container engine of its own cannot show that the engine in a sandbox is another one (the test compares the two engines' ids), so the kind stays held there (`separation_not_measured`). Decide whether "the host has no engine at all" may count as the engine inside being its own, and how that is measured.
-24. A check of the engine kind every five minutes makes and removes two test sandboxes every five minutes on every host that offers it, also while its runners are busy. Measure what that costs on a Mac (acceptance row B-16a) and decide the interval and the fifteen-minute limit with that number.
-25. The server judges the age of a probe by the host's word (`probed_at`, the host's clock). A limit kept by the server's own clock, from when the check arrived.
-26. `sbx exec` is given the command without `--` before it: whether the tool accepts `--` there is not known. If it does, add it to the fixed shapes (acceptance row S-12).
-27. Whether the Actions runner clears `ACTIONS_RUNNER_INPUT_JITCONFIG` from the environment of a job's steps inside the sandbox (acceptance row S-19). If it does not, the launcher must hand the configuration over in a way that does not leave it in the runner's environment.
-28. (Done with the second round: a rule is removed with `--force` and verified.) Still open from it: the exact argument order of `policy rm` and `policy check` with `--sandbox`, of `stop`, `template save` and `template rm`, which no report gives (acceptance rows S-23, S-24).
-29. Stored credentials: tell one for all sandboxes from one for a single sandbox in the tool's list, once its shape with entries has been recorded (acceptance row S-05); until then any stored credential holds the kind.
+23. A Mac with no container engine of its own cannot show that the engine in a sandbox is another one (the test compares the two engines' ids), so the kind stays held there (`separation_not_measured`). Decide whether "the host has no engine at all" may count as the engine inside being its own, and how that is measured. — #164 — decided by the owner, 2026-12-31: a **measured** "the host has no engine" counts as separation. The code still holds the kind there (`separation_not_measured`) until the change is built
+24. A check of the engine kind every five minutes makes and removes two test sandboxes every five minutes on every host that offers it, also while its runners are busy. Measure what that costs on a Mac (acceptance row B-16a) and decide the interval and the fifteen-minute limit with that number. — #189
+25. The server judges the age of a probe by the host's word (`probed_at`, the host's clock). A limit kept by the server's own clock, from when the check arrived. — #197
+26. `sbx exec` is given the command without `--` before it: whether the tool accepts `--` there is not known. If it does, add it to the fixed shapes (acceptance row S-12). — #186
+27. Whether the Actions runner clears `ACTIONS_RUNNER_INPUT_JITCONFIG` from the environment of a job's steps inside the sandbox (acceptance row S-19). If it does not, the launcher must hand the configuration over in a way that does not leave it in the runner's environment. — #187
+28. (Done with the second round: a rule is removed with `--force` and verified.) Still open from it: the exact argument order of `policy rm` and `policy check` with `--sandbox`, of `stop`, `template save` and `template rm`, which no report gives (acceptance rows S-23, S-24). — #186
+29. Stored credentials: tell one for all sandboxes from one for a single sandbox in the tool's list, once its shape with entries has been recorded (acceptance row S-05); until then any stored credential holds the kind. — #186
 30. (Decided by the owner, 2026-12-30: `release-assets.githubusercontent.com` is on the default list, by its exact name.)
-31. Whether `SBX_SSH_AGENT_SOCK` does anything, and whether SSH agent forwarding works at all on this installation (it was never seen working): what removing `SSH_AUTH_SOCK` is worth depends on it (acceptance row S-04).
-32. A job that checks out, uses actions and uploads an artifact with only the default list (acceptance row B-40). The reported job of P-SBX-22 ran with both patterns; the storage pattern is no longer allowed.
-33. **Log storage by exact names.** The default list holds the one account a run recorded as used (`productionresultssa4`); decision D16 of the spec was "the twenty numbered names reported", nineteen of which were allowed in that run without being seen. Check GitHub's published list of storage accounts for self-hosted runners (this session could not reach it) and, if the twenty are on it, put them on the default list as exact names — never the pattern, which matches an account anybody registered. Until then jobs lose logs, artifacts and caches that go to another account, and say so.
-34. How `sbx policy ls --format json` lists a rule of **one sandbox** (acceptance row S-25): only global rules were reported. The worker recognises its own by a scope that is not global and an `applies_to` (or `sandbox`) that is exactly its sandbox's name; if the real tool lists them otherwise, the kind is held whenever one of its own sandboxes has a rule — a second runner could not start while a first runs. Also unseen: the name of the field that holds allow or deny (row S-34; read by value meanwhile).
-35. How `sbx template ls` lists a template saved as `running-man-runner:<x.y.z>` (row S-35), and whether a save makes exactly one `sandbox-kit-assembled` image that `template rm` removes by `sandbox-kit-assembled:<tag>` (row S-26). Until seen, a save that is not found where it is looked for records nothing and says what to remove.
-36. Whether `sbx ls --json` answers `[]` while the daemon restarts (acceptance row S-27); the worker already needs two listings and a failed question before it takes a sandbox for gone.
-37. A deciding test for a route from a sandbox to the host that goes past the tool's proxy: none exists; the probe tries named routes only.
-38. Whether the stock image has `pgrep`, `nc`, `ssh-add`, `timeout` and `find` (acceptance row S-28): without `pgrep` or `nc` the kind is held at the check; without `ssh-add` an agent's socket under an unusual name is not recognised.
-39. (Done: the loop test that failed now and then waited for the engine kind's check to be the last one posted; it waits for that check itself.)
-40. Whether a sandbox made from the template lacks `python3-venv` and `zstd` (acceptance row S-37; the container image is being given both). Measure first; if they are missing, decide whether `engine sbx template` installs them before the save — which would mean one more allowed host during the build, taken away again like the download's.
-41. The mode of the sandbox user's home and of the runner's directory, and the `umask` there (row S-36): the launcher closes both to group and others meanwhile, without knowing whether it has to.
+31. Whether `SBX_SSH_AGENT_SOCK` does anything, and whether SSH agent forwarding works at all on this installation (it was never seen working): what removing `SSH_AUTH_SOCK` is worth depends on it (acceptance row S-04). — #186
+32. A job that checks out, uses actions and uploads an artifact with only the default list (acceptance row B-40). The reported job of P-SBX-22 ran with both patterns; the storage pattern is no longer allowed. — #192
+33. **Log storage by exact names.** The default list holds the one account a run recorded as used (`productionresultssa4`); decision D16 of the spec was "the twenty numbered names reported", nineteen of which were allowed in that run without being seen. Check GitHub's published list of storage accounts for self-hosted runners (this session could not reach it) and, if the twenty are on it, put them on the default list as exact names — never the pattern, which matches an account anybody registered. Until then jobs lose logs, artifacts and caches that go to another account, and say so. — #192
+34. How `sbx policy ls --format json` lists a rule of **one sandbox** (acceptance row S-25): only global rules were reported. The worker recognises its own by a scope that is not global and an `applies_to` (or `sandbox`) that is exactly its sandbox's name; if the real tool lists them otherwise, the kind is held whenever one of its own sandboxes has a rule — a second runner could not start while a first runs. Also unseen: the name of the field that holds allow or deny (row S-34; read by value meanwhile). — #186
+35. How `sbx template ls` lists a template saved as `running-man-runner:<x.y.z>` (row S-35), and whether a save makes exactly one `sandbox-kit-assembled` image that `template rm` removes by `sandbox-kit-assembled:<tag>` (row S-26). Until seen, a save that is not found where it is looked for records nothing and says what to remove. — #186
+36. Whether `sbx ls --json` answers `[]` while the daemon restarts (acceptance row S-27); the worker already needs two listings and a failed question before it takes a sandbox for gone. — #186
+37. A deciding test for a route from a sandbox to the host that goes past the tool's proxy: none exists; the probe tries named routes only. — #191
+38. Whether the stock image has `pgrep`, `nc`, `ssh-add`, `timeout` and `find` (acceptance row S-28): without `pgrep` or `nc` the kind is held at the check; without `ssh-add` an agent's socket under an unusual name is not recognised. — #186
+39. A loop test that failed once in a run and not in sixteen more (`worker/sbx-loop.test.ts`, "while SSH agent forwarding is on…"): find the race. **One cause was found and removed before 0.10.0** (not by the later work on the shapes the tool prints, which leaves this test as it was): the test waited for the engine kind's check to be the *last* one posted, and the server asks for one kind a poll, so the containers' check could be posted right behind it and the wait never ended (seen when it stalled: container, sbx, sbx, container); it now waits for a check of the engine kind made since the setting was turned off. **Looked for again afterwards, and not found in that test**: 400 runs of the test alone and 240 of its file, twelve at once on four cores, and twelve runs with every request of one kind (`poll`, `checks`, `events`) delayed by 20 and by 120 ms before or after the server's answer — every one passed, all of them with that wait already in place. Two neighbouring tests did fail in 48 runs of all of `worker/` under the same load, and were tests reading too early, not the product: "when the tool fails and prints the secret itself…" listed the worker's directory twice while the worker was replacing a file in it (it now reads once the worker has stopped), and `worker/two-offerings.test.ts` read the latest report before the one that names both runners (it now waits for that report). The changed wait may answer #196 — it explains a stall of exactly this test, and the test failed in none of the runs above — but the output of the one failure this item was written for was not kept, so it cannot be said to be the same one. — #196
+
+Added by the owner's decisions of 2026-12-31:
+
+40. An Incus (LXC) kind for Linux hosts — a throwaway instance per job that can build container images — beside the hypervisor method, which stays wanted: #243 and #149. Order: `sbx` on one bare-metal Linux host first (#150).
+
+From the third report and the review of the launcher (no issue yet: each needs one before this list is complete):
+
+41. Whether a sandbox made from the template lacks `python3-venv` and `zstd` (acceptance row S-37; the container image is being given both). Measure first; if they are missing, decide whether `engine sbx template` installs them before the save — which would mean one more allowed host during the build, taken away again like the download's. — issue to be filed
+42. The mode of the sandbox user's home and of the runner's directory, and the `umask` there (row S-36): the launcher closes both to group and others meanwhile, without knowing whether it has to. — issue to be filed
 
 
 ## Dependencies

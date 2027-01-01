@@ -4,7 +4,7 @@ import { jobMinutes, periodBefore, periodOf, PERIODS_KEPT } from "../../shared/s
 
 const MAX_LABELS_KEPT = 20;
 /** GitHub cancels a job that waited a day; a queued row not seen for longer than that is dropped. */
-const QUEUED_FORGOTTEN_MS = 26 * 60 * 60_000;
+export const QUEUED_FORGOTTEN_MS = 26 * 60 * 60_000;
 
 export type JobStatus = "queued" | "in_progress" | "completed";
 
@@ -14,6 +14,8 @@ export interface ListedJob {
   runId: number;
   runAttempt: number;
   workflowName: string | null;
+  /** The job's own name, as the listing gives it. Not stored: the observer keeps it in memory while the job is open. */
+  name?: string | null;
   htmlUrl: string | null;
   labels: string[];
   status: string;
@@ -368,6 +370,11 @@ export function unroutedSince(db: Database, repoId: number, firstSeenSince: numb
 /** Says once whether the switch routed a job. Never changes an answer already given. */
 export function setRouted(db: Database, jobId: number, routed: boolean): void {
   db.run("UPDATE job_observations SET routed = ? WHERE job_id = ? AND routed IS NULL", [routed ? 1 : 0, jobId]);
+}
+
+/** When anything was last written of a repository's jobs: the latest the observer is known to have looked there. Null: nothing is stored. */
+export function lastJobSeenAt(db: Database, repoId: number): number | null {
+  return db.query<{ at: number | null }, [number]>("SELECT MAX(last_seen_at) AS at FROM job_observations WHERE repo_id = ?").get(repoId)?.at ?? null;
 }
 
 /** What the job observer has read of a job, by its id: the workflow it belongs to and its page. Null when no reading has shown it yet. */

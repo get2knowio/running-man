@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { activityView, FROM, tailOf } from '../test/activity'
 import {
-  aggregate, areaPath, assignColours, axisTicks, bandPath, endLabels, gaps, isEmpty, linePath, liveText, lonePath, mergeTail, modeOf, olderThan, readSelection, stackPaths, standsFor, strokePath, tailFrom, tipOf, whenText,
-} from './activityModel'
+  aggregate, areaPath, assignColours, axisTicks, bandPath, endLabels, gaps, isEmpty, linePath, liveText, lonePath, mergeTail, modeOf, olderThan, readSelection, stackPaths, standsFor, strokePath, tailFrom, tipOf, whenText, carried } from './activityModel'
 
 describe('which hosts are shown, and how', () => {
   const ids = ['a', 'b', 'c', 'd', 'e']
@@ -95,6 +94,30 @@ describe('sums and ranges over the hosts shown', () => {
     expect([a.mem.mean[239], a.mem.min[239], a.mem.max[239], a.mem.count[239]]).toEqual([null, null, null, 0])
     // CPU, which every host has at every point, is as it was.
     expect(a.cpu.mean[239]).toBeCloseTo((0.02 * 4 + 0.1 * 16) / 20, 10)
+  })
+  it('the pop-up says of such a host what the range counts it with: its last measurement and how old it is, and "not reported" only where the range does not count it', () => {
+    const view = activityView([
+      { id: 'small', cores: 4, memGiB: 8, cpu: (i) => (i <= 236 ? 0.02 : null), mem: (i) => (i <= 236 ? 0.07 : null) },
+      { id: 'big', cores: 16, memGiB: 32, cpu: (i) => (i <= 238 ? 0.1 : null), mem: (i) => (i <= 238 && i !== 200 ? 0.77 : null) },
+    ])
+    const a = aggregate(view, view.hosts)
+    const row = (i: number, id: string) => tipOf(view, view.hosts, null, {}, i).rows.find((entry) => entry.id === id)!
+    // 238: the range counts both hosts; the small one's newest is two points (30 s) old.
+    expect(a.cpu.count[238]).toBe(2)
+    expect(carried(view, view.hosts, view.hosts[0]!, 'cpu', 238)).toEqual({ v: 0.02, ago: '30 s' })
+    expect(row(238, 'small')).toMatchObject({ words: null, last: 'last reported 2% · 7%, 30 s ago' })
+    expect(row(238, 'big')).toMatchObject({ words: null, last: null, memAgo: null, cpu: '10%', mem: '77%' })
+    // One measurement of one host missing in the middle: that cell alone says it is the last one.
+    expect(row(200, 'big')).toMatchObject({ words: null, last: null, cpu: '10%', memAgo: '77%, 15 s ago' })
+    // 239: nothing has arrived from anybody; the range has nothing, and neither host is given a number.
+    expect(a.cpu.count[239]).toBe(0)
+    expect([row(239, 'small').words, row(239, 'big').words]).toEqual(['not reported', 'not reported'])
+    expect(row(239, 'small').last).toBeNull()
+    // Wherever the pop-up carries a value the range counts that host, and nowhere else.
+    for (let i = 0; i < view.points; i++) {
+      const said = view.hosts.filter((host) => (host.series.cpu[i] ?? null) !== null || carried(view, view.hosts, host, 'cpu', i) !== null).length
+      expect([i, said]).toEqual([i, a.cpu.count[i]!])
+    }
   })
   it('stops counting a host with its last measurement after a minute, at once when it is out of contact, and never across a stretch the server kept no record of', () => {
     const quiet = activityView([
@@ -193,7 +216,7 @@ describe('words', () => {
     expect([one.scope, one.point, one.heading]).toEqual(['a', '5-minute', 'Host'])
     expect(one.waiting).toEqual({ now: '2', most: '2', allHosts: true, atLeast: false })
     const two = tipOf(view, view.hosts.slice(0, 2), ['a', 'b'], { a: 2, b: 0 }, 0)
-    expect(two.rows.map((row) => [row.name, row.colour])).toEqual([['a', '#008f73'], ['b', '#6a4ce2']])
+    expect(two.rows.map((row) => [row.name, row.colour])).toEqual([['a', 'var(--act-l3)'], ['b', 'var(--act-l1)']])
     expect(two.scope).toBe('2 hosts')
   })
   it('one line for a screen reader', () => {

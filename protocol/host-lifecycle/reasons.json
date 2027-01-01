@@ -18,6 +18,13 @@
       "asset"
     ]
   },
+  "below_floor": {
+    "template": "<version> is below <floor>, the lowest version a host may be moved to: a release that fixes a vulnerability in the worker set that floor. Update to <floor> or later.",
+    "placeholders": [
+      "version",
+      "floor"
+    ]
+  },
   "busy": {
     "template": "A runner is busy on this host (<job>). Drain the host first, or wait.",
     "placeholders": [
@@ -79,12 +86,33 @@
     "template": "The new worker could not read the pairing.",
     "placeholders": []
   },
+  "downgrade_refused": {
+    "template": "This host runs <running>, and <version> is older. An older version is installed only when it is asked for as one.",
+    "placeholders": [
+      "running",
+      "version"
+    ]
+  },
   "download_failed": {
     "template": "Could not download <asset>: <message>.",
     "placeholders": [
       "asset",
       "message"
     ]
+  },
+  "drain_refused": {
+    "template": "The server did not take the update: <message> Nothing was changed.",
+    "placeholders": [
+      "message"
+    ]
+  },
+  "drain_unsupported": {
+    "template": "This server is older and cannot drain a host for an update. Nothing was changed. Without `--drain`, `update --wait` switches when the host holds no runner: drain it in the dashboard first and resume it afterwards.",
+    "placeholders": []
+  },
+  "drain_with_from": {
+    "template": "`--drain` and `--from` cannot be used together: with `--drain` the running service fetches the version from the release itself, so the carried files would be verified and thrown away. Nothing was changed. On a host that cannot fetch the release: drain it in the dashboard, run `update --from <directory> --wait`, and resume it afterwards.",
+    "placeholders": []
   },
   "engine_denied": {
     "template": "The account <name> cannot use the container engine: <message>.",

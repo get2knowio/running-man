@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { WORKER_ASSETS } from "../../shared/release";
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { VERSION } from "../../shared/version";
 import { createHarness, pairHost } from "../../tests/support";
 import { readManifest, setupOffer, workerChecksums } from "./setup-command";
@@ -82,7 +83,7 @@ describe("the server's routes", () => {
     const h = createHarness({ env: { RELEASE_MANIFEST: manifestFile() } });
     const { token, hostId } = await pairHost(h);
     const hello = await (await h.app.request("/worker/v1/hello", { headers: { authorization: `Bearer ${token}` } })).json();
-    expect(hello).toEqual({ serverVersion: VERSION, hostId, name: "Build Mac", deploymentLabel: "running-man-mac", checksums: Object.fromEntries(WORKER_ASSETS.map((name) => [name, sha(name)])) });
+    expect(hello).toEqual({ serverVersion: VERSION, hostId, name: "Build Mac", deploymentLabel: "running-man-mac", runnerImage: DEFAULT_RUNNER_IMAGE, checksums: Object.fromEntries(WORKER_ASSETS.map((name) => [name, sha(name)])), supports: ["update_drain"] });
     expect((await h.app.request("/worker/v1/hello")).status).toBe(401);
     expect((await h.app.request("/worker/v1/hello", { headers: { authorization: "Bearer nonsense" } })).status).toBe(401);
     // A server with no manifest states no checksum rather than an invented one.

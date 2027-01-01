@@ -109,6 +109,25 @@ describe('Settings', () => {
     await waitFor(() => expect(apiFetch).toHaveBeenCalledWith('/api/settings', { method: 'PUT', body: JSON.stringify({ runnerImage: 'ghcr.io/octo/runner:2' }) }))
   })
 
+  it('says whether the runner image is the default of this release or one that was named', async () => {
+    await show([{ id: 1, fullName: 'octo/private-repo' }])
+    const form = screen.getByRole('heading', { name: 'Runner' }).closest('form')!
+    // The fixture names an image of its own.
+    expect(form).toHaveTextContent('You named this image, so it stays as it is. The default of this release is ghcr.io/get2knowio/running-man-runner:0.0.0: save that name to go back to it.')
+    expect(form).not.toHaveTextContent('This is the default')
+  })
+
+  it('says of the default image that it changes with the server', async () => {
+    vi.mocked(apiFetch).mockImplementation(async () => [{ id: 1, fullName: 'octo/private-repo' }])
+    const image = 'ghcr.io/get2knowio/running-man-runner:0.0.0'
+    render(<WithState initial={snapshot({ settings: { defaultDeploymentLabel: 'running-man-mac', runnerImage: image, defaultRunnerImage: image } })}><Settings /></WithState>)
+    await screen.findByRole('option', { name: 'octo/private-repo' })
+    const form = screen.getByRole('heading', { name: 'Runner' }).closest('form')!
+    expect(screen.getByLabelText(/Runner image/)).toHaveValue(image)
+    expect(form).toHaveTextContent('This is the default: the runner image of this release. It changes when the server is upgraded, and stays as it is once you name another.')
+    expect(form).not.toHaveTextContent('You named this image')
+  })
+
   it('refuses changes while any host is started, and names them all', async () => {
     vi.mocked(apiFetch).mockImplementation(async () => [{ id: 1, fullName: 'octo/private-repo' }])
     const started = { capacity: capacityView({ enabled: true }) }

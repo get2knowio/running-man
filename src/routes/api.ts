@@ -11,6 +11,7 @@ import { ACTIVITY_WINDOWS, type ActivityWindow } from "../../shared/activity";
 import { retryCleanup, stopRunner } from "../core/start";
 import { setDesired, setHostDraining } from "../core/capacity";
 import { readManifest, setupOffer } from "../core/setup-command";
+import { cancelRun, cancelUpdate, dismissUpdate, goOn, holdForUpdate, planRun, requestUpdate, startRun } from "../core/update";
 import { isLaunchable, offeringState, offeringStates } from "../core/offerings";
 import { buildEvidence, buildPoolEvidence, buildQualificationEvidence } from "../core/evidence";
 import { retryHeartbeat, setHeartbeat } from "../core/heartbeat";
@@ -61,6 +62,8 @@ import { appendCloudEvent } from "../db/cloud-events";
 import { clearReadings, getCloudSettings, listDestinations } from "../db/cloud";
 import { registerCloudRoutes } from "./cloud";
 import { errorHandler } from "./errors";
+import { changeTargetMode, clearScaleSetHold, createScaleSet, modeView, portOf, recreateScaleSet, removeScaleSet } from "../core/scale-sets";
+import { scaleSetJobsView, scaleSetsView, scaleSetView, setAccountLimit } from "../core/scale-set-view";
 
 const isActivityWindow = (value: string): value is ActivityWindow => (ACTIVITY_WINDOWS as readonly string[]).includes(value);
 
@@ -130,6 +133,13 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   }
 
   registerCloudRoutes(api, core);
+
+  // Whether the operator is still signed in, and nothing else: a page asks it before a form is filled in further
+  // (frontend/src/api/check.ts). Signed out, the middleware has answered before this is reached.
+  api.get("/session", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ signedIn: true });
+  });
 
   api.get("/state", async (c) => {
     await core.access.refreshIfStale();
@@ -437,6 +447,62 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
     return c.json({ ...result, snapshot: snapshot(operator) });
   });
 
+  // ── Runner scale sets (011). Experimental. Without `SCALE_SETS` none of these routes exists: the answer is the
+  // same "not found" as for any unknown address.
+  if (core.scaleSetPort) {
+    api.get("/scale-sets", (c) => {
+      portOf(core);
+      return c.json({ experimental: true, scaleSets: scaleSetsView(core) });
+    });
+    api.get("/scale-sets/:id/jobs", (c) => c.json({ jobs: scaleSetJobsView(core, c.req.param("id"), c.req.query("state")) }));
+    api.get("/targets/:id/mode", (c) => c.json(modeView(core, c.req.param("id"))));
+    api.post("/targets/:id/mode", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw);
+      // Without `confirm` nothing changes: the answer says what would.
+      if (body.confirm !== true) return c.json({ ...modeView(core, c.req.param("id")), changed: false });
+      return c.json({ ...changeTargetMode(core, c.req.param("id"), body.mode, operator), changed: true, snapshot: snapshot(operator) });
+    });
+    api.post("/targets/:id/scale-sets", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw);
+      const created = await serialTargets(core, () => createScaleSet(core, c.req.param("id"), body.kind, operator, { confirm: body.confirm === true }));
+      return c.json({ scaleSet: scaleSetView(core, created), snapshot: snapshot(operator) }, 201);
+    });
+    api.delete("/scale-sets/:id", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw).catch(() => ({}) as Record<string, unknown>);
+      removeScaleSet(core, c.req.param("id"), operator, body.force === true || c.req.query("force") === "true");
+      return c.json(snapshot(operator));
+    });
+    api.post("/scale-sets/:id/recreate", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw);
+      if (body.confirm !== true) throw new AppError(409, "confirm_required", "Creating the scale set again deletes the one Running Man created, if GitHub still has it, and creates a new one of the same name. Confirm to continue.");
+      await serialTargets(core, () => recreateScaleSet(core, c.req.param("id"), operator));
+      return c.json(snapshot(operator));
+    });
+    api.post("/scale-sets/:id/clear", (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      clearScaleSetHold(core, c.req.param("id"), operator);
+      return c.json(snapshot(operator));
+    });
+    // An account's maximum of live runners over all hosts, kinds and both ways of serving it: 1 to 64, or null.
+    api.patch("/accounts/:installationId", async (c) => {
+      portOf(core);
+      const operator = c.get("session").userId;
+      const body = await jsonBody(c.req.raw);
+      if (!("maxRunners" in body)) throw new AppError(400, "invalid_request", "maxRunners is a whole number from 1 to 64, or null for none.");
+      const account = setAccountLimit(core, Number(c.req.param("installationId")), body.maxRunners, operator);
+      return c.json({ account, snapshot: snapshot(operator) });
+    });
+  }
+
   // Every installation as GitHub lists it now.
   api.get("/github/installations", async (c) => {
     if (!core.credentials.status().created) throw new AppError(409, "github_not_connected", "Create the GitHub App first.");
@@ -476,6 +542,53 @@ export function createApiRouter(core: Core, auth: OperatorAuth, options: { pingM
   api.post("/heartbeat/retry", async (c) => {
     await retryHeartbeat(core);
     return c.json(snapshot(c.get("session").userId));
+  });
+
+  // Updating a host's worker (009 increment B). Only an operator starts one; the target is always this server's version.
+  api.post("/hosts/:hostId/update", async (c) => {
+    const operator = c.get("session").userId;
+    const update = requestUpdate(core, operator, c.req.param("hostId"), await jsonBody(c.req.raw));
+    return c.json({ updateId: update.id, targetVersion: update.targetVersion, state: update.state, snapshot: snapshot(operator) }, 202);
+  });
+
+  api.post("/hosts/:hostId/update/hold", (c) => {
+    const operator = c.get("session").userId;
+    holdForUpdate(core, operator, c.req.param("hostId"));
+    return c.json(snapshot(operator));
+  });
+
+  api.post("/hosts/:hostId/update/cancel", (c) => {
+    const operator = c.get("session").userId;
+    cancelUpdate(core, operator, c.req.param("hostId"));
+    return c.json(snapshot(operator));
+  });
+
+  api.post("/hosts/:hostId/update/dismiss", (c) => {
+    const operator = c.get("session").userId;
+    dismissUpdate(core, operator, c.req.param("hostId"));
+    return c.json(snapshot(operator));
+  });
+
+  // "Go on": the host is back from its update and has no runner yet; the next host is drained without waiting for one.
+  api.post("/hosts/:hostId/update/go-on", (c) => {
+    const operator = c.get("session").userId;
+    goOn(core, operator, c.req.param("hostId"));
+    return c.json(snapshot(operator));
+  });
+
+  // What "update all" would do, without doing it.
+  api.get("/updates/plan", (c) => c.json(planRun(core)));
+
+  api.post("/updates", async (c) => {
+    const operator = c.get("session").userId;
+    const { run, plan } = startRun(core, operator, await jsonBody(c.req.raw));
+    return c.json({ runId: run.id, order: plan.order.map((entry) => entry.hostId), skipped: plan.skipped, snapshot: snapshot(operator) }, 202);
+  });
+
+  api.post("/updates/:runId/cancel", (c) => {
+    const operator = c.get("session").userId;
+    cancelRun(core, operator, c.req.param("runId"));
+    return c.json(snapshot(operator));
   });
 
   // Issues a single-use command for one new host, whether or not others are paired.

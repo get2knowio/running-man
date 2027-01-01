@@ -37,7 +37,13 @@ export type ReasonCode =
   | "permission_missing"
   | "suspended"
   | "unreachable"
-  | "target_unreachable";
+  | "target_unreachable"
+  // Scale sets (011, experimental).
+  | "scale_sets_off"
+  | "scale_set_removed"
+  | "scale_set_held"
+  | "not_listening"
+  | "no_job_assigned";
 
 /**
  * Why an engine offering is held (013, contracts/launch-method.md §6): the codes the `sbx-sandbox` method can
@@ -216,6 +222,11 @@ export const WHAT_TO_DO: Record<ReasonCode, string> = {
   suspended: "Unsuspend or reinstall the GitHub App on that account in GitHub. Other accounts keep being served.",
   target_unreachable: "Once GitHub answers for that account again, the registration is removed by itself. Until then it is listed as not confirmed removed.",
   unreachable: "Nothing to do here: runners are registered again once GitHub answers for that account.",
+  scale_sets_off: "Set SCALE_SETS=true on the server again, or remove the scale set while it is on.",
+  scale_set_removed: NOTHING,
+  scale_set_held: "On the dashboard, the scale set's line says what differs and what to do about it.",
+  not_listening: "Nothing to do: a runner is started again once the scale set's session is open.",
+  no_job_assigned: NOTHING,
 };
 
 /** Where in GitHub a permission is put right. */

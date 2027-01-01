@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ActivityView } from "../../shared/activity";
-import { waitingJobs, waitingNow } from "../../src/core/activity";
+import { waitingJobs, waitingLastKnown, waitingNow } from "../../src/core/activity";
 import { events } from "../cloud-support";
 import { MIN, restarted } from "../landscape-support";
 import type { Harness } from "../support";
@@ -53,6 +53,19 @@ describe("jobs waiting, as Activity records them", () => {
     const view = await activity(h);
     expect(view.fleet.waiting.at(-1)).toBe(1);
     expect(view.waitingAtLeast).toBe(true);
+    // It is said apart, as last known with when: beside the count, never in it, and never recorded as a point.
+    expect(view.waitingLastKnown!.jobs).toBe(1);
+    expect(view.waitingLastKnown!.asOf).toBeLessThan(h.clock.now() - 10 * MIN);
+    expect(view.waitingLastKnown!.asOf).toBeGreaterThan(h.clock.now() - 20 * MIN);
+  });
+
+  test("while every repository is looked at and was lately, nothing is last known apart from the count", async () => {
+    const { h, hosts } = await base([21, 22]);
+    h.github.queueJob(X64, { repoFullName: "acme/api", workflowName: "x64 tests" });
+    await hosts.pass(3 * MIN);
+    expect(waitingNow(h.core)).toEqual({ jobs: 1, atLeast: false });
+    expect(waitingLastKnown(h.core)).toBeNull();
+    expect(await activity(h)).not.toHaveProperty("waitingLastKnown");
   });
 
   test("a deep queue is counted, not unknown: more open runs than one pass looks at leaves a lower bound", async () => {
@@ -77,6 +90,12 @@ describe("jobs waiting, as Activity records them", () => {
     const { h } = restarted(context);
     expect(waitingNow(h.core)).toBeNull();
     expect((await activity(h)).waitingAtLeast).toBe(false);
+    // What is stored says what was waiting and when it was last written: last known, with its age, and not "now".
+    h.clock.advance(11 * MIN);
+    expect(waitingNow(h.core)).toBeNull();
+    const last = (await activity(h)).waitingLastKnown!;
+    expect(last.jobs).toBe(1);
+    expect(last.asOf).toBeLessThanOrEqual(h.clock.now() - 11 * MIN);
   });
 
   test("only jobs that wait for own runners are counted: one that names a cloud runner waits for none of ours", async () => {

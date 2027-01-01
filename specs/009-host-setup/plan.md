@@ -12,7 +12,7 @@ The steps, their order, their results and every refusal are **one contract** ([c
 
 | | A — one command to add, repair, remove | B — update from the dashboard | C — per-host defaults and the fleet |
 | --- | --- | --- | --- |
-| Release / migration | 0.8.0 / none | 0.9.0 / 10 (pencilled) | 0.10.0 / 11 (pencilled) |
+| Release / migration | 0.8.0 / none | the release after 0.9.0 / **11** (as built; 10 went to feature 012 with 0.9.0) | the one after / 12 (pencilled) |
 | Stories | US1–US5, US10 (A rows) | US6, US7, US10 (B rows) | US8, US9, US10 (C rows) |
 | Requirements | FR-007 to FR-060 | FR-061 to FR-079 | FR-080 to FR-097 |
 | Tasks | Phases 1–8 | Phases 9–12 | Phases 13–16 |
@@ -29,7 +29,7 @@ Everything else of the owner's prompt is unchanged behaviour that must stay true
 
 **Primary Dependencies**: Hono 4, `@octokit/rest` 22, `bun:sqlite`; frontend: react-router 7, Tailwind 4. **No new runtime dependency.** The release workflow gains one action (`actions/attest-build-provenance`) and GitHub's artifact actions to hand the checksum file to the image job.
 
-**Storage**: the SQLite file under `DATA_DIR`. A: no migration. B: migration 10 (pencilled) — two columns on `hosts`, tables `host_updates` and `update_runs`. C: migration 11 (pencilled) — four columns on `hosts`, two on `pairing_codes`, table `host_settings_requests` ([data-model.md](./data-model.md)). On a host: `install.json`, `update.json`, `pulled-images.json`, `remote-settings.json`, and the program kept per version with two links.
+**Storage**: the SQLite file under `DATA_DIR`. A: no migration. B: migration 11 (as built; pencilled as 10, which feature 012 took) — two columns on `hosts`, tables `host_updates` and `update_runs`. C: migration 11 (pencilled) — four columns on `hosts`, two on `pairing_codes`, table `host_settings_requests` ([data-model.md](./data-model.md)). On a host: `install.json`, `update.json`, `pulled-images.json`, `remote-settings.json`, and the program kept per version with two links.
 
 **Testing**: `bun test` (server, shared, worker, integration, and the script run under `sh` against stand-in programs); Vitest + Testing Library (frontend); `bun tsc --noEmit`; oxlint; `bun scripts/scan-evidence.ts specs/*/evidence`; the lifecycle vectors in `protocol/host-lifecycle/` checked for staleness. Dependencies injected (`GitHubPort`, `Clock`, the worker's `CommandRunner`, a `ReleaseSource` for downloads, a `ServiceManager`); no `mock.module`. Nothing needs a real GitHub, release, engine, `systemd` or `launchd`; what does is in [quickstart.md](./quickstart.md) sections B to D.
 
@@ -133,7 +133,7 @@ src/
 │   ├── capacity.ts, dispatch.ts, reconciler.ts   # B  the launch gate reads the update hold; C the effective image
 │   └── snapshot.ts, evidence.ts # A–C per contracts/operator-api.md
 ├── db/
-│   ├── schema.ts                # B  migration 10; C migration 11
+│   ├── schema.ts                # B  migration 11 (as built); C the next
 │   ├── updates.ts               # B  NEW
 │   └── host-settings.ts         # C  NEW
 └── routes/

@@ -51,14 +51,20 @@ Answer (`201`, `Cache-Control: no-store`) — `PairingOffer` gains `setup`; `com
 
 ## Increment B
 
+**As built** on branch `claude/worker-update` (migration 11). Where this section differs from what was pencilled, it says what was built.
+
 ### `POST /api/hosts/:hostId/update`
 
 ```jsonc
 // request
-{ "confirm": true }
+{ "confirm": true,
+  "hold": true,          // optional: "drain, then update" from the start
+  "downgrade": true }    // required, and only accepted, when the host's worker is newer than the server
 // 202
-{ "updateId": "upd_…", "targetVersion": "0.9.0", "state": "requested" }
+{ "updateId": "upd_…", "targetVersion": "0.9.0", "state": "requested", "snapshot": { … } }
 ```
+
+Any other field (`version`, `sha256`, `url`, …) is ignored: the target, its checksum and the place it is fetched from cannot be named by a request.
 
 Refused:
 
@@ -70,27 +76,44 @@ Refused:
 | 409 | `cannot_update` | the host cannot update itself; `message` is the reason and `byHand` the command to run on the machine |
 | 409 | `out_of_contact` | the host is not in contact |
 | 409 | `use_deployment` | a built-in host moves with the server's image |
+| 409 | `downgrade_not_confirmed` | the host's worker is newer than the server and the request has no `downgrade: true` |
+| 409 | `below_floor` | as built (issue 044): the server's version is below a version floor it knows — its own release's, or the one the host's worker reports (`install.updateFloor`). The body carries `floor`; nothing is asked of the host |
+| 409 | `run_in_progress` | an update of all hosts is under way |
+
+`cannot_update` carries `reason`: `worker_too_old` (no install report: older than 0.8.0; `byHand` is the setup line without a code, which keeps the pairing), `not_from_dashboard` (it has the `update` command but does not take the instruction: `byHand` is `running-man-worker update --to <version>`, and `message` says to run it as the account the worker runs as, which such a worker does not state), `layout_not_managed`, `service_not_managed`, `program_not_writable` (`byHand` is the one `chown` line for an administrator, with the account and directory the host's install report states, or `null` with the sentence saying what to do where it states neither; the worker is given no administrator rights), `no_checksum` (this server was not built from a release) and `asset_unknown`.
+
+### `POST /api/hosts/:hostId/update/hold`
+
+"Drain, then update" for an update that is waiting for runners: from then on nothing new starts on the host and its idle runners are withdrawn; a runner with a job finishes. `200` with the snapshot. The capacity the operator set is not changed.
 
 The target is always the server's version. There is no field to name another.
 
 ### `POST /api/hosts/:hostId/update/cancel`
 
-`200` with the snapshot. `409 too_late` once `apply` has been sent.
+`200` with the snapshot. `409 too_late` once `apply` has been sent, with a message that says the host has been told to switch. A cancel while the host is drained for the update restores serving at once (the drain is the update's own; see data-model.md).
+
+### `POST /api/hosts/:hostId/update/go-on` (issue #119)
+
+The host's update has ended and it is still waited for (it has no runner yet), so no other host is drained for an update meanwhile. This ends that wait; nothing about the host changes. `200` with the snapshot; `409 nothing_to_go_on_from` when that host is not being waited for (so a second call changes nothing). Dismissing the outcome does the same.
+
+### What `hosts[].worker.update` gains (issue #119)
+
+`origin` (`dashboard` | `host`), `draining` (`{ since }` while the server drains the host for this update, else `null`), `turn` (`{ hostId, name, restoring }`: staged, and waiting for that host's update to be over), `restoring` (ended; waited for until it has a runner), `contactLost` (`{ since, cancelAt }` while its host is out of contact and it waits), `look` (the phrase for the home page's "needs a look", or `null`: set when it failed, was put back, did not return, lost contact, has drained for 30 minutes, or has been back for 10 minutes without a runner) and `canGoOn`. `updateRun.current` gains `restoring`.
 
 ### `POST /api/hosts/:hostId/update/dismiss`
 
-Clears a shown `failed`, `rolled_back` or `cancelled` outcome from the card. The record stays.
+Clears a shown `done`, `failed`, `rolled_back` or `cancelled` outcome from the card. The record stays. On an update that is `not_returned` it is "stop waiting": the update is recorded as failed (`not_returned`) and the host is no longer held.
 
 ### `POST /api/updates` — update all
 
 ```jsonc
 // request
-{ "confirm": true, "mode": "one_at_a_time" }      // or "all_at_once"
+{ "confirm": true }      // one at a time. "all_at_once" is not built
 // 202
 { "runId": "run_…", "order": ["host_a", "host_c"], "skipped": [ { "hostId": "host_b", "reason": "worker_too_old", "byHand": "…" } ] }
 ```
 
-`409 run_in_progress` while another run has not ended; `409 nothing_to_update` when no host is behind and able.
+`409 run_in_progress` while another run has not ended; `409 nothing_to_update` when no host is behind and able. Every host of a run is held in its turn (drained, then updated): idle hosts first, then by name. The next host begins only when the one before is `done`; a host that fails, is put back or does not come back stops the run and the rest are left on their version. A host that is ahead of the server is never part of a run.
 
 ### `GET /api/updates/plan`
 
@@ -112,11 +135,13 @@ Stops the run: the host being updated is cancelled if it can still be; the rest 
                     "byHand": "<the setup line without a code, for this host's operating system>" },
     "install": { "layout": "managed", "service": "managed" } | null,
     "update": {
-      "id": "upd_…", "targetVersion": "0.9.0", "requestedBy": "<operator>", "requestedAt": 0,
+      "id": "upd_…", "fromVersion": "0.8.0", "targetVersion": "0.9.0", "requestedBy": "<operator>", "requestedAt": 0,
       "state": "requested" | "preparing" | "waiting" | "applying" | "not_returned" | "done" | "failed" | "rolled_back" | "cancelled",
-      "since": 0, "code": null, "message": null,
-      "waitingFor": [ { "runnerName": "rm-…", "jobUrl": "…" } ],
-      "canCancel": true
+      "phase": "fetching" | "verifying" | "installing" | "restarting" | null,
+      "since": 0, "code": null, "message": null, "advice": null,       // advice: what to look at on a host that did not come back
+      "hold": false, "runners": 2,
+      "waitingFor": [ { "runnerName": "rm-…", "jobUrl": "…" } ],     // those of the runners that have a job
+      "returnBy": null, "canCancel": true, "canHold": true, "canDismiss": false, "runId": null
     } | null
   }
 } ],
@@ -125,9 +150,11 @@ Stops the run: the host being updated is cancelled if it can still be; the rest 
                "stoppedBy": { "hostId": "host_a", "message": "…" } } | null
 ```
 
-While a host's update is `waiting`, `applying` or `not_returned`, each of its offerings shows "held for an update" as the reason nothing starts — beside, and never in place of, the operator's own desired state.
+While a host's update holds it (`waiting` with `hold`, `applying`, `not_returned`), each of its offerings shows "held for an update" as the reason nothing starts — beside, and never in place of, the operator's own desired state.
 
 ### Dashboard
+
+*As built:* the row of the Hosts list has the worker's version with a chip (`behind`, `ahead`, `too old`) and, in its attention column, what an update is doing (`fetching`, `waits for 2 runners`, `restarting`, `did not come back`, `update failed`). Opened, the host has a "Worker" section with the button, the confirmation ("Update when idle" / "Drain, then update" when it has runners), the progress, and the outcome. "Update all that are behind" is beside "Pair a runner host"; its dialog shows the plan first. There is no mode to choose: one at a time only.
 
 - **HostCard**: worker version beside the server's; "Update to 0.9.0" / "Change to 0.9.0" with a confirmation that says what will happen and that running jobs finish first; each state with its time; "waiting for <job>" with a link; Cancel; a failed or rolled-back outcome with its cause until dismissed; for a host that cannot update, the reason and the command, with Copy.
 - **UpdateAllDialog**: the plan (order, skipped with reasons), the mode with "one at a time" chosen, the sentence for "all at once" ("the pool may stop serving until the hosts are back"), the confirmation.

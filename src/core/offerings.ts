@@ -4,7 +4,9 @@
  */
 import type { Database } from "bun:sqlite";
 import { allocate, DEFAULT_SLOTS, effectiveCapacity, type OfferingDemand } from "../../shared/capacity";
-import { hasEngineSuffix, isEngineKind, isReservedLabel, knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
+import { evaluateMacos, macosHold, macosHoldText } from "../../shared/macos";
+import { engineHoldText } from "../../shared/reasons";
+import { hasEngineSuffix, hasOwnGates, isEngineKind, isReservedLabel, kindOf, knownOffering, LINUX_ARM64, normalizeArch, type KnownOffering, type OfferingArch } from "../../shared/offerings";
 import { holdOf, type OfferingHold } from "../../shared/separation";
 import { evaluateEngineKind, evaluateNative, type Facts, type Verdict } from "../../shared/verification";
 import { getCapacity, type Capacity } from "../db/capacity";
@@ -56,6 +58,15 @@ export const toDemand = (state: OfferingState): OfferingDemand => ({
   occupied: state.occupied,
 });
 
+/**
+ * A Mac that says a test of its own is due and guests are in its way (`test_pending`, `guests_present`): no test
+ * guest is ever started beside a guest that holds a runner, so the Mac needs them gone before it can test. The
+ * offering then has room for none for now — the runners without a job are withdrawn the usual way (their
+ * registration first), the busy ones finish, none is started — and what the operator asked for is left as it is.
+ */
+export const makesRoomForTest = (state: OfferingState): boolean =>
+  kindOf(state.key) === "guest" && state.reported.measured?.hold === "test_pending" && state.reported.measured.hold_detail === "guests_present";
+
 /** The most each offering of the host may hold now: its share of the host's maximum. */
 export const sharesOf = (host: Pick<Host, "maxRunners">, states: OfferingState[]): Map<string, number> =>
   allocate(hostMaximum(host), states.map(toDemand));
@@ -85,7 +96,7 @@ export const hostArch = (db: Database, host: Pick<Host, "id">): OfferingArch => 
  * machine of the job's own, every gate of which must have been measured true.
  */
 export const judge = (offering: string, facts: Facts): Verdict =>
-  isEngineKind(offering) ? evaluateEngineKind(archOfOffering(offering), facts) : evaluateNative(archOfOffering(offering), facts);
+  kindOf(offering) === "guest" ? evaluateMacos(facts) : isEngineKind(offering) ? evaluateEngineKind(archOfOffering(offering), facts) : evaluateNative(archOfOffering(offering), facts);
 
 /**
  * Why an engine offering of this host may serve no job now, or null (013 FR-018): what the host last measured
@@ -93,16 +104,22 @@ export const judge = (offering: string, facts: Facts): Verdict =>
  * runners would carry for this host is another host's. Null for a container offering, which has no such gates.
  */
 export function engineHold(db: Database, host: Pick<Host, "id" | "deploymentLabel">, state: Pick<OfferingState, "key" | "reported">): OfferingHold | null {
-  if (!isEngineKind(state.key)) return null;
+  if (!hasOwnGates(state.key)) return null;
+  const guest = kindOf(state.key) === "guest";
   // A host paired before these labels were reserved may still carry one. Its ordinary container runners are
   // registered with it, so a job that asks for an engine runner by that label could be given a plain container.
   // While any host does, no engine runner is started anywhere: the label must mean one thing in the whole fleet.
   for (const other of listActiveHosts(db)) {
-    const label = [other.deploymentLabel, ...other.extraLabels].find((carried) => isReservedLabel(carried) || hasEngineSuffix(carried));
+    // (A macOS guest carries its host's labels as a container does: only a label with a meaning of its own collides with it.)
+    const label = [other.deploymentLabel, ...other.extraLabels].find((carried) => isReservedLabel(carried) || (!guest && hasEngineSuffix(carried)));
     if (label !== undefined) return { code: "label_collision", detail: `${other.name} carries ${label}` };
   }
-  return holdOf(state.reported.measured, archOfOffering(state.key));
+  return guest ? macosHold(state.reported.measured) : holdOf(state.reported.measured, archOfOffering(state.key));
 }
+
+/** A hold in words, as suits the kind it holds: what it is, and the command that puts it right. */
+export const holdTextOf = (offering: string, code: string): { sentence: string; fix: string } =>
+  kindOf(offering) === "guest" ? macosHoldText(code) : engineHoldText(code);
 /** How many runners one offering is asked to keep, given its share of the host's maximum. */
 export const effectiveOf = (state: OfferingState, share: number): number =>
   isLaunchable(state) ? effectiveCapacity(state.capacity.enabled, state.capacity.target, share) : 0;

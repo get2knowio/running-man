@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isEngineKind } from '../../../shared/offerings'
+import { endsWithoutStatus, isEngineKind } from '../../../shared/offerings'
 import { useParams } from 'react-router-dom'
 import type { RunnerRecord as Record_ } from '../../../shared/snapshot'
 import { titleOfCheck } from '../../../shared/verification'
@@ -93,13 +93,16 @@ export default function RunnerRecord() {
                   <div><dt>Image id</dt><dd>{runner.imageId ?? 'not measured'}</dd></div>
                   <div><dt>GitHub runner id</dt><dd>{record.githubRunnerId ?? 'none'}</dd></div>
                   <div><dt>Last state change</dt><dd>{formatTime(runner.stateChangedAt)}</dd></div>
-                  <div><dt>Started by</dt><dd>{runner.startCause}</dd></div>
+                  <div><dt>Started by</dt><dd>{runner.startCause === 'job' ? 'a job assigned to its scale set' : runner.startCause}</dd></div>
                   {runner.retireReason && <div><dt>Retiring because</dt><dd>{runner.retireReason.replaceAll('_', ' ')}</dd></div>}
                   <div><dt>Runner outcome</dt><dd>{runner.outcome ? OUTCOMES[runner.outcome] : 'not ended'}</dd></div>
                   {isEngineKind(runner.offering) ? (
                     // An engine runner's method reports what its own session ended with, which is not the runner's exit
                     // status and says nothing of the job (013 FR-049).
                     <div><dt>Launcher ended</dt><dd>{runner.processExitCode === null ? 'not reported' : `with ${runner.processExitCode}`} · not a result: the job’s result is what GitHub says below</dd></div>
+                  ) : endsWithoutStatus(runner.offering) ? (
+                    // A guest shuts itself down when its runner ends: there is no exit status of anything to read (005 FR-030).
+                    <div><dt>Guest ended</dt><dd>with no exit status to read · the job’s result is what GitHub says below</dd></div>
                   ) : (
                     <div><dt>Runner exit code</dt><dd>{runner.processExitCode ?? 'unknown'}</dd></div>
                   )}

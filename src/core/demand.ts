@@ -12,6 +12,7 @@ import { listActiveRunners, type Runner } from "../db/runners";
 import { listRepositories, type Target } from "../db/targets";
 import { ownSetsOf } from "./cloud-switch";
 import type { Core } from "./context";
+import { scaleSetLabelSets } from "./scale-sets";
 
 /** A job that has waited longer than this is not waited for: its record is stale, or nothing here will ever take it. */
 export const WAITING_HORIZON_MS = 6 * 60 * 60_000;
@@ -31,7 +32,15 @@ export interface AskContext {
   destinations: readonly KnownDestination[];
 }
 
-export const askContext = (core: Pick<Core, "db">): AskContext => ({ own: ownSetsOf(core), destinations: listDestinations(core.db) });
+/**
+ * A job that names a scale set of ours asked for our runners, although no host carries that label (011): the job
+ * observer writes it down so, and every count of waiting jobs — the home page, Availability, Activity — reads it so.
+ * With scale sets off, or none created, nothing is added.
+ */
+export const askContext = (core: Pick<Core, "db"> & Partial<Pick<Core, "scaleSetPort">>): AskContext => ({
+  own: [...ownSetsOf(core), ...(core.scaleSetPort ? scaleSetLabelSets({ db: core.db, scaleSetPort: core.scaleSetPort }) : [])],
+  destinations: listDestinations(core.db),
+});
 
 /** Whom a job with these labels waits for. The one classification behind every list and count of waiting jobs. */
 export const askFor = (labels: readonly string[], context: AskContext): Ask =>
@@ -43,7 +52,7 @@ export const askFor = (labels: readonly string[], context: AskContext): Ask =>
  * count behind the "waiting" of a row of the accounts table, of the Availability card and of Activity, so they
  * cannot disagree.
  */
-export const waitingSelfHosted = (core: Pick<Core, "db">, repoId: number, context: AskContext = askContext(core)): number =>
+export const waitingSelfHosted = (core: Pick<Core, "db"> & Partial<Pick<Core, "scaleSetPort">>, repoId: number, context: AskContext = askContext(core)): number =>
   queuedJobs(core.db, repoId).filter((job) => asksForOwn(askFor(job.labels, context))).length;
 
 export interface Waiting {
@@ -58,13 +67,17 @@ export interface Waiting {
 export function waitingFor(core: Core, target: Target, host: Pick<Host, "id" | "deploymentLabel" | "extraLabels">, offering: string, active: Runner[] = listActiveRunners(core.db)): Waiting {
   const now = core.clock.now();
   const labels = labelsOf(offering, host.deploymentLabel, host.extraLabels);
+  // A job that names a scale set is GitHub's to assign to it: no standing runner is moved or started for it (011).
+  const scaleSetNames = new Set(scaleSetLabelSets(core).map(([name]) => name!.toLowerCase()));
+  const forScaleSet = (job: { labels: string[] }) => scaleSetNames.size > 0 && job.labels.some((label) => scaleSetNames.has(label.toLowerCase()));
   const jobs = listRepositories(core.db, target.id)
     .flatMap((repo) => queuedJobs(core.db, repo.repoId))
-    .filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && canServe(labels, job.labels))
+    .filter((job) => now - job.createdAt <= WAITING_HORIZON_MS && canServe(labels, job.labels) && !forScaleSet(job))
     .sort((a, b) => a.createdAt - b.createdAt || a.jobId - b.jobId);
   // Idle runners of the target elsewhere each stand by for one of them, the oldest first.
   const elsewhere = active.filter(
-    (runner) => runner.targetId === target.id && (runner.hostId !== host.id || runner.offering !== offering) && runner.state === "waiting" && runner.retireRequestedAt === null && runner.stopRequestedAt === null
+    // A scale set's runner stands by for its own job and for no other.
+    (runner) => runner.scaleSetId === null && runner.targetId === target.id && (runner.hostId !== host.id || runner.offering !== offering) && runner.state === "waiting" && runner.retireRequestedAt === null && runner.stopRequestedAt === null
   );
   const uncovered = [...jobs];
   for (const runner of elsewhere) {

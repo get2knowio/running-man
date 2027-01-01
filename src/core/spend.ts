@@ -35,7 +35,7 @@ import { connectedRepo, currentState } from "./cloud-switch";
 
 import type { AllRepositoriesSpend } from "../../shared/cloud-view";
 import { ownerOf, sameAccount } from "../db/targets";
-import { countedRepositories, notLookedAt, servedRepositories, type CountedRepository } from "./counted";
+import { countedRepositories, servedRepositories, unwatched as unwatchedNow, type CountedRepository } from "./counted";
 export const READ_USAGE_EVERY_MS = 60 * 60_000;
 /** A source is never asked more often than this, whoever asks. */
 export const READ_USAGE_AT_MOST_EVERY_MS = 60_000;
@@ -148,27 +148,28 @@ function counting(core: Core, period: string, only?: number): Counting {
   // A repository that is no longer served stays for the periods it has figures in.
   const counted = everyone.filter((repo) => repo.served || withJobs.has(repo.repoId) || ownJobs.has(repo.repoId));
 
-  // What belongs in the total and is not in it. With one repository that is being looked at nothing is added here: how
-  // far its figures can be relied on is said beside each of them, as before.
+  // What belongs in the total and is not in it.
   const missing: SpendMissing[] = [];
   const estimated = list.some((part) => part.figure.basis === "estimate");
   // A repository served and not being looked at: whatever runs in it now is not in an estimate, however complete
   // its last look was. Said of one repository too: it is the one case in which its figures stop without a word.
-  const unwatched = current && only === undefined ? notLookedAt(core) : new Map<number, null>();
+  const unwatched = current && only === undefined ? unwatchedNow(core) : new Map<number, null>();
   if (estimated) {
     for (const repo of counted) {
-      const reason = repo.served ? (unwatched.get(repo.repoId) ?? null) : null;
-      if (reason !== null) missing.push({ kind: "not_looked_at", repository: repo.fullName, reason });
+      const gap = repo.served ? (unwatched.get(repo.repoId) ?? null) : null;
+      if (gap !== null) missing.push({ kind: "not_looked_at", repository: repo.fullName, reason: gap.reason, ...(gap.since === null ? {} : { since: gap.since }) });
+    }
+  }
+  // A repository whose jobs have not all been looked at: its part of an estimate may be short. One rule, however many
+  // repositories are served (decided for one repository alone on 2026-12-31; before, it was only said beside the estimate).
+  if (estimated) {
+    for (const repo of counted) {
+      if (!repo.served || (unwatched.get(repo.repoId) ?? null) !== null) continue;
+      if (repo.completeSince === null) missing.push({ kind: "not_observed_yet", repository: repo.fullName });
+      else if (current && repo.behindSince !== null) missing.push({ kind: "observation_behind", repository: repo.fullName, since: repo.behindSince });
     }
   }
   if (counted.length > 1) {
-    if (estimated) {
-      for (const repo of counted) {
-        if (!repo.served || (unwatched.get(repo.repoId) ?? null) !== null) continue;
-        if (repo.completeSince === null) missing.push({ kind: "not_observed_yet", repository: repo.fullName });
-        else if (current && repo.behindSince !== null) missing.push({ kind: "observation_behind", repository: repo.fullName, since: repo.behindSince });
-      }
-    }
     for (const part of list) {
       // GitHub bills an account, and its figures are read for one. Jobs seen in a repository of another account are not
       // in them: nor, when the account they were read for is no longer known, are any.

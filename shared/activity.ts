@@ -32,6 +32,13 @@ export interface ActivitySample {
   /** Space an unprivileged process may still write on the file system that holds the container engine's data, in bytes. */
   diskFreeBytes?: number;
   diskTotalBytes?: number;
+  /**
+   * The same of the machine's own volume, where a kind that runs on the machine itself keeps what it needs: on a
+   * Mac, where the virtual machines of macOS jobs are kept. Optional and additive: a server that does not
+   * know the names does not read them, and a worker that does not send them changes nothing.
+   */
+  machineDiskFreeBytes?: number;
+  machineDiskTotalBytes?: number;
 }
 
 export interface ActivityReport {
@@ -55,6 +62,20 @@ export interface ParsedSample {
   mem: { used: number; totalBytes: number } | null;
   /** Used share of the engine's disk, 0 to 1, with its total. */
   disk: { used: number; totalBytes: number } | null;
+  /** The machine's own volume, in bytes; null or absent when not measured or not sent. */
+  machineDisk?: { freeBytes: number; totalBytes: number } | null;
+}
+
+/** Free space under which a host is marked as low on space, on either volume: ten gibibytes. */
+export const LOW_SPACE_BYTES = 10 * 1024 ** 3;
+
+/** What a host last said of its free space: the engine's volume and the machine's own, each null where not measured. */
+export interface HostSpace {
+  engine: { freeBytes: number; totalBytes: number } | null;
+  machine: { freeBytes: number; totalBytes: number } | null;
+  /** Some measured volume has less than `LOW_SPACE_BYTES` free. Never true of what was not measured. */
+  low: boolean;
+  at: number;
 }
 
 export interface ParsedActivity {
@@ -88,8 +109,10 @@ function parseSample(input: unknown): ParsedSample | null {
   const [free, total] = [bytes(input.diskFreeBytes), bytes(input.diskTotalBytes)];
   const disk = free !== null && total !== null && free <= total ? part(total - free, total) : null;
   // A sample that says nothing is not one.
-  if (cpu === null && mem === null && disk === null) return null;
-  return { agoMs: Math.round(agoMs), cpu, mem, disk };
+  const [ownFree, ownTotal] = [bytes(input.machineDiskFreeBytes), bytes(input.machineDiskTotalBytes)];
+  const machineDisk = ownFree !== null && ownTotal !== null && ownTotal > 0 && ownFree <= ownTotal ? { freeBytes: ownFree, totalBytes: ownTotal } : null;
+  if (cpu === null && mem === null && disk === null && machineDisk === null) return null;
+  return { agoMs: Math.round(agoMs), cpu, mem, disk, ...(machineDisk ? { machineDisk } : {}) };
 }
 
 /**
@@ -168,6 +191,11 @@ export interface ActivityHostView {
     diskTotalBytes: number | null;
     engine: { cpus: number | null; memoryBytes: number | null };
     sources: { cpu: string | null; memory: string | null; disk: string | null };
+    /**
+     * Free space as the host last reported it, held in the server's memory (absent after a restart until the next
+     * report, and for a worker that sends none). `low`: under ten gibibytes free on a volume that was measured.
+     */
+    space?: HostSpace;
   } | null;
   /**
    * `contact`: the share of the point the host was in contact, 0 to 1; null where the server kept no record (it was not running).
@@ -193,6 +221,12 @@ export interface ActivityView {
    * have not all been looked at. Of now only: a stored point keeps its count, and not whether it was one.
    */
   waitingAtLeast: boolean;
+  /**
+   * Jobs that were waiting in the repositories the newest count leaves out, when each was last looked at: one the
+   * job observer has not got round to lately, or whose account does not answer or is suspended. `asOf` is the oldest
+   * of those looks. Never part of the newest count, and never drawn. Absent: there is none.
+   */
+  waitingLastKnown?: { jobs: number; asOf: number };
   /**
    * Sums over the hosts, per point; `slots` counts only the share of each point a host was in contact; `busyPeak` the most runners busy at once over all hosts (the sum of the hosts' own
    * peaks would overstate it: they need not coincide). `waiting` is jobs queued for the operator's own runners in the served

@@ -4,7 +4,7 @@
  * machine's own: `linux/arm64` or `linux/amd64`, and nothing else. No mounts, no --privileged.
  */
 import type { ContainerItem, NetworkItem } from "../shared/protocol";
-import { cpusetFor, MIN_PIDS_LIMIT, parseCpuset, type RunnerLimits } from "../shared/resources";
+import { cpuHintEnvironment, cpusetFor, MIN_PIDS_LIMIT, parseCpuset, type RunnerLimits } from "../shared/resources";
 import { RUNNER_BINARY_PATH } from "../shared/verification";
 import type { CommandResult, CommandRunner } from "./exec";
 
@@ -120,7 +120,7 @@ export function createDocker(runner: CommandRunner) {
     probe: (imageId: string, platform: string) =>
       docker(["run", "--rm", "--platform", named(platform), "--network", "none", ...HEADER_PROBE_CONFINEMENT, "--entrypoint", "/bin/sh", imageId, "-c", PROBE_SCRIPT]),
 
-    /** The one disposable runner. The JIT config travels in the child environment only. */
+    /** The one disposable runner. The JIT config travels in the child environment only; so does the number each CPU hint carries. */
     runRunner: (launch: {
       name: string;
       runnerId: string;
@@ -130,8 +130,9 @@ export function createDocker(runner: CommandRunner) {
       platform: string;
       slot: number;
       limits: RunnerLimits;
-    }) =>
-      docker(
+    }) => {
+      const hints = cpuHintEnvironment(launch.limits);
+      return docker(
         [
           "run",
           "--rm",
@@ -164,13 +165,18 @@ export function createDocker(runner: CommandRunner) {
           "/bin/sh",
           "-e",
           JIT_CONFIG_ENV,
+          // With a CPU limit: how many CPUs that is, for tools that would count the engine's (shared/resources.ts
+          // `CPU_HINT_VARIABLES`). Named here and valued in the child's environment, as every variable is:
+          // no command line of the worker's carries a value for one. A job's own `env:` wins over these.
+          ...hints.flatMap(([name]) => ["-e", name]),
           launch.imageId,
           "-c",
           RUNNER_LAUNCH_SCRIPT,
           RUNNER_HOME_DIR,
         ],
-        { [JIT_CONFIG_ENV]: launch.jitConfig }
-      ),
+        { ...Object.fromEntries(hints), [JIT_CONFIG_ENV]: launch.jitConfig }
+      );
+    },
 
     /** Containers (running or not) of one runner, or of any runner. */
     list: (runnerId?: string) =>

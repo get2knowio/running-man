@@ -2,7 +2,7 @@
 
 This is the reference installation: the Running Man container behind
 [Caddy](https://caddyserver.com/), on any Linux host, `amd64` or `arm64`. It
-needs nothing else. The server never gets access to a container engine.
+needs nothing else. The server never gets access to a container engine or a hypervisor.
 
 ## Prerequisites
 
@@ -99,6 +99,104 @@ The App of an earlier release lacks "Variables: Read and write". Add it in
 GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
+
+### Upgrading to 0.13.1
+
+No stored-data change: 0.13.0 opens a database 0.13.1 has opened. The
+dashboard takes the project's colours, dark by default, with a light theme
+behind the sun button in the header; the choice is kept in the browser.
+Nothing else changes. No worker has to be updated. If no image was ever named
+in **Settings → Runner image**, each host pulls
+`ghcr.io/get2knowio/running-man-runner:0.13.1` at its next check; its contents
+are those of 0.13.0.
+
+### Upgrading to 0.13.0
+
+**Copy the data directory first.** This release has one stored-data change
+(12); 0.12.0 does not open a database 0.13.0 has opened, so going back means
+stopping the server and restoring that copy. Then pull the new image and start
+it. Upgrade the server first; workers can follow whenever, and nothing breaks
+while one waits.
+
+- **Scale sets are experimental and off.** Nothing of them runs unless
+  `SCALE_SETS=true` is set. They were built against a stand-in for GitHub and
+  nothing of them was validated live. See [Scale sets](../scale-sets.md).
+- **Workers.** A worker of 0.12.0 keeps serving and can be updated with
+  **Update** on its card. An updated worker's `check` tests the image your
+  server uses, warns of runners with no CPU or memory limit and sums what the
+  host's kinds reserve; its runners with a CPU limit get `PYTHON_CPU_COUNT`;
+  and a switch that was never made is no longer shown as a roll-back. See
+  [the operator's guide](../operator-guide.md#10-upgrade).
+- **A Linux host keeps its old `systemd` unit** until
+  `sudo running-man-worker service install` or the setup command is run on it
+  again. The new unit stops starting a worker that cannot start (20 starts
+  within 10 minutes) and names its `PATH`. Writing it restarts the service
+  once: do it while the host holds no job. See the
+  [Linux guide](../linux-worker.md#troubleshooting).
+- **The runner image** (`ghcr.io/get2knowio/running-man-runner:0.13.0`) adds
+  `zip`, `wget`, `rsync` and `file`, and lists its packages in
+  `/usr/share/running-man/packages.tsv`. If no image was ever named in
+  **Settings → Runner image**, each host pulls the new image at its next check
+  and starts nothing new until that check passes; an image you named stays.
+  See [the runner image](../runner-image.md).
+- **macOS guests** are still off until you turn the kind on on a Mac, and have
+  not been run on one.
+- **Spend with one repository served.** While that repository's observation is
+  behind, the total now reads "at least" and names the repository, as it
+  already did with several. The figure is the same, and so is what a budget
+  acts on. See [cloud runners](../cloud-runners.md).
+- **Behind a sign-in proxy**, a page with a form makes one request the
+  dashboard did not make before, `GET /api/session`, when a form is typed in
+  and nothing has been answered for fifteen seconds. It is how a lapsed sign-in
+  is said before you save. See [below](#behind-a-sign-in-proxy).
+- **The browser-tab icon** is the project's mark; `/icon-192.png` and
+  `/icon-512.png` are served beside it.
+
+### Upgrading to 0.12.0
+
+**Copy the data directory first.** This release has one stored-data change
+(11); a database it has touched is not opened by an earlier server, so going
+back means stopping the server and restoring that copy. Then pull the new image
+and start it. Upgrade the server first; workers can follow whenever.
+
+- **Updating a worker from the dashboard.** A host that is behind says so, and
+  **Update** on its card drains it for the update, updates it and resumes it;
+  nothing happens until someone presses it. A worker older than 0.12.0 has to be
+  updated once on its machine first (`running-man-worker update --to 0.12.0`,
+  with the host drained by you). See [Hosts](../hosts.md#update-a-hosts-worker-from-the-dashboard).
+- **The runner image** adds `build-essential` and `xz-utils`. If no image was
+  ever named in **Settings → Runner image**, each host pulls the new image at
+  its next check and starts nothing new until that check passes; an image you
+  named stays. See [the runner image](../runner-image.md).
+- **macOS guests** can be offered by a worker of this release on a Mac. Off
+  until you turn the kind on there.
+
+### Upgrading to 0.11.1
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Then update each worker
+(`running-man-worker update --to 0.11.1`): the change is in the worker. A
+runner started with a CPU limit is now told how many CPUs it has through
+`PYTEST_XDIST_AUTO_NUM_WORKERS`, so `pytest -n auto` starts that many workers
+and not one per CPU of the container engine. It is on wherever a host has a CPU
+limit; `running-man-worker resources --cpu-hints off` turns it off on a host.
+Turn it on again before going back to an older worker, which does not know the
+setting. See [Jobs that count CPUs](../mac-worker.md).
+
+### Upgrading to 0.11.0
+
+Pull the new image and start it; there is no migration, and going back is
+starting the earlier version on the same data. Workers need no update.
+**This upgrade changes the image runners are started from.** If no image was
+ever named in **Settings → Runner image**, every host moves from GitHub's
+runner image to Running Man's [runner image](../runner-image.md), which is
+GitHub's plus `python3-venv` and `zstd`; an image you named stays. After the
+server restarts each host is asked to check the new image and pulls it (about
+466 MB for its architecture, much less where it already has GitHub's image of
+the same runner version); it starts nothing new until that check has passed,
+and running jobs finish on the image they started with. To keep GitHub's image
+as it is, name it by version in Settings while drained:
+`ghcr.io/actions/actions-runner:2.339.1`.
 
 ### Upgrading to 0.10.1
 
@@ -318,6 +416,15 @@ only when it is looked at. A page with a dialog open, or with something typed
 into a form and not saved, is never loaded again by itself: the notice says so
 and the button is the operator's to press. After the one reload a signed-out
 tab sends the proxy nothing.
+
+**Pages that ask nothing by themselves.** Settings, Spend and a runner's page
+read once and then wait for the operator. Their open stream says the server is
+there, not that the sign-in still holds. So when a form on any page is typed in
+and no request has been answered for fifteen seconds, the page makes one small
+request (`GET /api/session`), and a lapsed sign-in is said before the form is
+submitted, with what was typed still in it. Nothing is asked on a timer: a page
+left alone asks nothing, and while typing goes on it is at most one request in
+fifteen seconds.
 
 **A server that is not reached is not "signed out".** No answer, or `502`,
 `503` or `504` from a gateway, shows "Not reaching the server — retrying" with

@@ -6,6 +6,7 @@ import HostList from '../components/HostList'
 import { landscapeLede } from '../components/landscapeText'
 import RollupTiles from '../components/RollupTiles'
 import RunnerList from '../components/RunnerList'
+import ScaleSetList from '../components/ScaleSetList'
 import { parseScope, SCOPE_KEY, scopeValue, targetsIn, type Scope } from '../components/scope'
 import ScopeSelect from '../components/ScopeSelect'
 import TargetList from '../components/TargetList'
@@ -70,9 +71,9 @@ export default function Dashboard() {
           {snapshot && (
             <ul className="metric-rail" aria-label="The pool in all">
               <li className="metric"><span className="metric-value">{totals?.runners ?? snapshot.runners.length}</span><span className="metric-label">{(totals?.runners ?? snapshot.runners.length) === 1 ? 'runner' : 'runners'}</span></li>
-              <li className="metric"><span className="metric-value">{totals?.busy ?? snapshot.pool.runners.busy}</span><span className="metric-label">busy</span></li>
-              <li className="metric"><span className="metric-value">{totals?.idle ?? snapshot.pool.runners.idle}</span><span className="metric-label">idle</span></li>
-              {totals && <li className="metric"><span className="metric-value">{totals.waitingAtLeast && <span className="metric-least">at least </span>}{totals.waiting}</span><span className="metric-label">{totals.waiting === 1 ? 'job waiting' : 'jobs waiting'}</span></li>}
+              <li className="metric metric-busy"><span className="metric-value">{totals?.busy ?? snapshot.pool.runners.busy}</span><span className="metric-label">busy</span></li>
+              <li className="metric metric-idle"><span className="metric-value">{totals?.idle ?? snapshot.pool.runners.idle}</span><span className="metric-label">idle</span></li>
+              {totals && <li className="metric metric-wait"><span className="metric-value">{totals.waitingAtLeast && <span className="metric-least">at least </span>}{totals.waiting}</span><span className="metric-label">{totals.waiting === 1 ? 'job waiting' : 'jobs waiting'}</span></li>}
             </ul>
           )}
         </header>
@@ -90,6 +91,8 @@ export default function Dashboard() {
               <HostList {...linking} />
               <TargetList {...linking} />
             </div>
+            {/* Scale sets (011) are a second way jobs reach the same hosts: beneath the two lists, above cost. Nothing while the switch is off. */}
+            <ScaleSetList />
             <RollupTiles />
             {snapshot.recentRunners.length > 0 && (narrow ? (
               // On a phone what has ended is one line until it is asked for.

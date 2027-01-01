@@ -4,12 +4,15 @@
  * specs/008-runner-host-pool/contracts/worker-api.md). Everything 008 adds is optional on the
  * wire, so a 0.5.0 worker keeps working against this server. No I/O.
  */
+import type { UpdateInstruction } from "./update";
 import { parseActivity, type ActivityReport, type ParsedActivity } from "./activity";
 import { isSlotCount } from "./capacity";
 import type { Isolation } from "./isolation";
-import { parseRunnerLimits, type RunnerLimits } from "./resources";
+import { ceilingOf } from "./offerings";
+import { parseReserved, parseRunnerLimits, type Reserved, type RunnerLimits } from "./resources";
 import { MAX_MEASURED_KEYS } from "./separation";
 import { parseFacts, type Facts, type Reason } from "./verification";
+import { compareVersions, MIN_DRAINING_SERVER } from "./version";
 
 export const PAIRING_TOKEN_PREFIX = "rmpair1.";
 export const WORKER_VERSION_HEADER = "X-Running-Man-Worker";
@@ -170,9 +173,22 @@ export interface EngineReport {
    * What the Mac's owner has the engine give each runner, and whether runners are
    * hardened. Shown, never decided on. Left out by a worker before 0.5.1, and by one
    * that cannot read its own setting; a server before 0.5.1 ignores it.
+   * Its `cpuHints` is optional and additive: sent only with a CPU limit, by a worker that has CPU
+   * hints; a server from before them picks the other four fields by name and drops it.
    */
   perRunner?: RunnerLimits;
+  /**
+   * What every kind of runner on the host reserves together, beside what the machine has (shared/resources.ts
+   * `Reserved`). Shown, never decided on. Optional and additive: left out by a worker before it, and a server
+   * before it picks the fields it knows by name and drops this one.
+   */
+  reserved?: Reserved;
 }
+
+const reserved = (input: unknown): { reserved?: Reserved } => {
+  const parsed = parseReserved(input);
+  return parsed ? { reserved: parsed } : {};
+};
 
 /** The optional part of an engine report, as a spread: absent unless it is a valid description. */
 const perRunner = (input: unknown): { perRunner?: RunnerLimits } => {
@@ -208,7 +224,7 @@ export interface PollRequest {
   activity?: ActivityReport;
 }
 
-/** What a worker says about how it is installed, at each contact (009 contracts/worker-api.md). Parsed and not used by this release. */
+/** What a worker says about how it is installed, at each contact (009 contracts/worker-api.md). Stored by the server since increment B. */
 export interface InstallReport {
   /** The program is in the managed layout, or was put somewhere by hand. */
   layout: "managed" | "manual";
@@ -219,7 +235,19 @@ export interface InstallReport {
   selfUpdate: boolean;
   /** Present when it cannot. */
   reason?: "layout_not_managed" | "service_not_managed" | "program_not_writable";
+  /** The version of the `update` instruction this worker acts on when a poll is answered with it (009 increment B). Absent: it acts on none, and is sent none. */
+  remoteUpdate?: number;
+  /** The account the worker runs as, where its install records one (a managed Linux host). Said so that a line shown for this host names it rather than assumes it. */
+  account?: string;
+  /** The directory the program is installed in, for a managed install. */
+  root?: string;
+  /** The version floor for updates this worker's release sets (`UPDATE_FLOOR`): it refuses to be moved below it. Absent: it sets none, or is from before it said so. */
+  updateFloor?: string;
 }
+
+/** An account name and a directory as they may be put into a line an operator copies: nothing a shell would read as more than a word. */
+const ACCOUNT_NAME = /^[a-z_][a-z0-9_-]{0,31}$/;
+const INSTALL_ROOT = /^\/[A-Za-z0-9._\/ -]{1,200}$/;
 
 const INSTALL_REASONS = ["layout_not_managed", "service_not_managed", "program_not_writable"] as const;
 
@@ -232,7 +260,21 @@ export function parseInstallReport(input: unknown): InstallReport | null {
   if (typeof value.selfUpdate !== "boolean") return null;
   const reason = INSTALL_REASONS.find((known) => known === value.reason);
   const asset = typeof value.asset === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value.asset) ? value.asset : undefined;
-  return { layout: value.layout, service: value.service, selfUpdate: value.selfUpdate, ...(asset ? { asset } : {}), ...(reason ? { reason } : {}) };
+  const remoteUpdate = Number.isInteger(value.remoteUpdate) && (value.remoteUpdate as number) >= 1 && (value.remoteUpdate as number) <= 99 ? (value.remoteUpdate as number) : undefined;
+  const account = typeof value.account === "string" && ACCOUNT_NAME.test(value.account) ? value.account : undefined;
+  const root = typeof value.root === "string" && INSTALL_ROOT.test(value.root) && !value.root.split("/").includes("..") ? value.root : undefined;
+  const updateFloor = typeof value.updateFloor === "string" && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value.updateFloor) ? value.updateFloor : undefined;
+  return {
+    layout: value.layout,
+    service: value.service,
+    selfUpdate: value.selfUpdate,
+    ...(asset ? { asset } : {}),
+    ...(reason ? { reason } : {}),
+    ...(remoteUpdate ? { remoteUpdate } : {}),
+    ...(account ? { account } : {}),
+    ...(root ? { root } : {}),
+    ...(updateFloor ? { updateFloor } : {}),
+  };
 }
 
 /** `GET /worker/v1/hello`: an authenticated request with no effect (009). */
@@ -243,6 +285,38 @@ export interface HelloResponse {
   deploymentLabel: string;
   /** Per release asset, the SHA-256 the server's image was built with. Absent where the image carries none. */
   checksums?: Record<string, string>;
+  /**
+   * The image this server starts runners from: the one its operator named, or its release's default. Additive:
+   * `check` with no `--image` on a paired host checks this one. Absent from a server before it, and the worker
+   * then checks its own built-in default and says so.
+   */
+  runnerImage?: string;
+  /**
+   * What this server can do that a worker may ask of it, by name (`HELLO_SUPPORTS`). Absent: a server from before
+   * it said so, which is judged by its version as before (`canDrainForUpdate`). A name this worker does not know is ignored.
+   */
+  supports?: string[];
+  /**
+   * The lowest worker version this server's release lets a host be moved to (`UPDATE_FLOOR`): MAJOR.MINOR.PATCH.
+   * Absent where the release sets none, and from a server before it said so.
+   */
+  updateFloor?: string;
+}
+
+/** The server takes `POST /worker/v1/updates`: it drains a host for an update the host's own `update --drain` asks for. */
+export const SUPPORTS_UPDATE_DRAIN = "update_drain";
+/** Everything this server says it supports in `hello`. */
+export const HELLO_SUPPORTS: readonly string[] = [SUPPORTS_UPDATE_DRAIN];
+/**
+ * Whether the server that answered `hello` drains a host for an update: `yes` and `no` are what it says itself;
+ * a server that says nothing of what it supports is from before it did, and is `no` when its version is from
+ * before the route existed, and otherwise `unsaid` — the one release that has the route and does not say so, which
+ * is asked as it always was.
+ */
+export function canDrainForUpdate(hello: Pick<HelloResponse, "supports" | "serverVersion">): "yes" | "no" | "unsaid" {
+  if (Array.isArray(hello.supports)) return hello.supports.includes(SUPPORTS_UPDATE_DRAIN) ? "yes" : "no";
+  const compared = typeof hello.serverVersion === "string" ? compareVersions(hello.serverVersion, MIN_DRAINING_SERVER) : null;
+  return compared === -1 ? "no" : "unsaid";
 }
 
 /** `POST /worker/v1/leave`: a host asking to be drained, then unpaired, for its own removal (009). */
@@ -300,7 +374,10 @@ export function parseOfferingReport(input: unknown): ParsedOffering | null {
       if (typeof entry === "string") evidence[key.slice(0, 60)] = entry.slice(0, 300);
     }
   }
-  return { os, arch, method, max: value.max === undefined ? null : (value.max as number), measuredAgoMs: ago(value.measuredAgoMs), evidence };
+  // A kind with a ceiling of its own is never read as allowing more, whatever a host reports.
+  const ceiling = ceilingOf(`${os}/${arch}/${method}`);
+  const max = value.max === undefined ? null : ceiling === null ? (value.max as number) : Math.min(value.max as number, ceiling);
+  return { os, arch, method, max, measuredAgoMs: ago(value.measuredAgoMs), evidence };
 }
 
 function parseResources(input: unknown): ResourceReport | null {
@@ -336,7 +413,7 @@ function engineReport(input: unknown): EngineReport | null {
   const { engine, errors } = parseFacts({ engine: value.facts, errors: value.errors });
   const ago = value.measuredAgoMs;
   const measuredAgoMs = typeof ago === "number" && Number.isFinite(ago) && ago > 0 ? Math.min(ago, 24 * 60 * 60 * 1000) : 0;
-  return { measuredAgoMs, facts: engine, errors, ...perRunner(value.perRunner) };
+  return { measuredAgoMs, facts: engine, errors, ...perRunner(value.perRunner), ...reserved(value.reserved) };
 }
 
 /** What a host listed of its runners. `unable` is stored only when a method could not be listed. */
@@ -425,7 +502,9 @@ export type PollResponse =
   /** Say what is really on this host before anything else happens. */
   | { command: "resync" }
   /** Run every native check of `offering` for this image and post what was measured. Without `offering`: Linux ARM64 in a container. */
-  | { command: "check"; imageRef: string; offering?: string };
+  | { command: "check"; imageRef: string; offering?: string }
+  /** Move to the server's version: a version and a checksum, never an address (009 increment B). Sent only to a worker that said it acts on it. */
+  | UpdateInstruction;
 
 export interface ClaimRequest {
   sessionId: string;
@@ -530,7 +609,7 @@ export interface ReconcileRequest {
   gapMs: number;
   maxRunners: number;
   host: Facts["host"];
-  engine: { facts: Facts["engine"]; errors: Facts["errors"]; perRunner?: RunnerLimits };
+  engine: { facts: Facts["engine"]; errors: Facts["errors"]; perRunner?: RunnerLimits; reserved?: Reserved };
   /** Whether listing containers and networks succeeded. */
   inventoryOk: boolean;
   /** The launch methods that could not be listed (see `PollRequest.unable`). */
@@ -617,7 +696,7 @@ export function parseReconcileRequest(body: Record<string, unknown>): ReconcileR
     gapMs: typeof gap === "number" && Number.isFinite(gap) && gap > 0 ? Math.round(gap) : 0,
     maxRunners: isSlotCount(body.maxRunners) ? body.maxRunners : 1,
     host: facts.host,
-    engine: { facts: facts.engine, errors: facts.errors, ...perRunner(engine.perRunner) },
+    engine: { facts: facts.engine, errors: facts.errors, ...perRunner(engine.perRunner), ...reserved(engine.reserved) },
     inventoryOk: body.inventoryOk === true,
     ...(body.inventoryOk !== true && parseUnable(body.unable).length ? { unable: parseUnable(body.unable) } : {}),
     containers,

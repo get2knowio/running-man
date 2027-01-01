@@ -12,6 +12,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import { darwinTranscript } from "./darwin-transcript";
 
 /** Lines 0.6.0 adds to what a Mac's operator reads. Each says something 0.5.1 had no word for. */
@@ -32,6 +33,24 @@ const ADDED_OUTPUT = [
   // said or run on a Mac where engine runners were never turned on.
   /^  running-man-worker engine (sbx enable|sbx template|disable sbx|allow|blocked)\b/,
   /^  running-man-worker limit --offering <kind> /,
+  // CPU hints: the usage text's one new line, and, only where a CPU limit is set, what `resources`, `status` and
+  // `check` say of them. The "Per runner" line beside each is word for word what it was.
+  /^  running-man-worker resources --cpu-hints on\|off$/,
+  /^out\| (INFO  )?CPU hints: on \(\d+\)$/,
+  /^out\| CPU hints: on \(\d+\)\. Each runner's environment is given PYTEST_XDIST_AUTO_NUM_WORKERS=\d+ PYTHON_CPU_COUNT=\d+; a job's own `env:` wins\. Turn them off with `running-man-worker resources --cpu-hints off`\.$/,
+  // `check`, first line: which image it looked at and where the name came from (the server's, `--image`, or the built-in default).
+  /^out\| Image: (the server's image: \S+|\S+ \(given with --image\)|this worker's built-in default: \S+ \((this host is not paired|the server did not answer|the server does not say which image it uses \(it is older than this worker\)); the server may start runners from another\))$/,
+  // `check`, `status` and `resources`: runners with no CPU or no memory limit, as a note with one runner at a time and
+  // a warning with more. The "Per runner" line beside it is word for word what it was.
+  /^out\| (NOTE  Per-runner limits|Note): Runners have (no CPU limit and no memory limit|no CPU limit|no memory limit)\. With one runner at a time no other job is starved; set it with `running-man-worker resources( --cpus <n>)?( --memory <size>)?` before the maximum is raised\.$/,
+  /^out\| (WARN  Per-runner limits|Warning): Runners have (no CPU limit and no memory limit|no CPU limit|no memory limit): with up to [2-8] at once, one job can take (the CPUs and the memory|the CPUs|the memory) the others and the machine need\.( CPU hints do nothing without a CPU limit\.)? Set it with `running-man-worker resources( --cpus <n>)?( --memory <size>)?`\.$/,
+  // `resources` with nothing to set: one table of what every kind of runner reserves, against what the Mac has.
+  /^out\| $/,
+  /^out\| Kind +Maximum +CPUs each +Memory each +Memory together$/,
+  /^out\| container runners +\d +(\d+|not set) +(\d+(\.\d)? (GiB|MiB)|not set) +(\d+(\.\d)? (GiB|MiB)|no bound)$/,
+  /^out\| Total +(\d+ in all +)?(\d+(\.\d)? (GiB|MiB)|none bounded)$/,
+  /^out\| Host: (\d+|\?) CPUs, (\d+(\.\d)? GiB|memory not measured)$/,
+  /^out\| Not in the total: container runners, which no memory limit bounds\.$/,
 ];
 /**
  * Lines 0.8.0 says differently on purpose (009 FR-023): the usage text no longer shows the pairing
@@ -45,6 +64,14 @@ const REWORDED = new Map([
     "  running-man-worker pair [--code-stdin] [--ca-cert <file>] [--allow-insecure-loopback] [--token-store keychain|file]",
   ],
 ]);
+/**
+ * The one name that changed: the image `check` measures when none is named. Until 0.10.x it was GitHub's
+ * runner image; now it is Running Man's own, of the worker's version. Wherever the worker says or runs
+ * something with that name, it must be word for word what 0.5.1 said or ran with the other.
+ */
+const DEFAULT_IMAGE_WAS = "ghcr.io/actions/actions-runner:latest";
+const withTheNameItHad = (line: string) => line.replaceAll(DEFAULT_RUNNER_IMAGE, DEFAULT_IMAGE_WAS);
+
 /** Commands 0.6.0 may run on a Mac that 0.5.1 did not. */
 const ADDED_COMMANDS = new Set(["uname -s"]);
 
@@ -117,7 +144,14 @@ function firstSections(lines: string[], count: number): string[] {
 
 describe("the worker on macOS, against what 0.5.1 printed and ran", async () => {
   // One printed line may hold several (the usage text): compared as the file holds them.
-  const now = (await darwinTranscript(join(import.meta.dir, ".."))).join("\n").split("\n");
+  const now = (await darwinTranscript(join(import.meta.dir, ".."))).join("\n").split("\n").map(withTheNameItHad);
+
+  test("the default image is named in what was compared, and by its new name only", async () => {
+    const raw = await darwinTranscript(join(import.meta.dir, ".."));
+    expect(DEFAULT_RUNNER_IMAGE).not.toBe(DEFAULT_IMAGE_WAS);
+    expect(raw.some((line) => line.includes(DEFAULT_RUNNER_IMAGE))).toBe(true);
+    expect(raw.some((line) => line.includes(DEFAULT_IMAGE_WAS))).toBe(false);
+  });
 
   test("the recording is the one that was made: eight Macs, twenty-four commands each", () => {
     expect(recorded.filter(isSection)).toHaveLength(8 * COMMANDS);

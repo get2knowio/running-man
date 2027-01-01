@@ -109,12 +109,14 @@ export function ownAvailability(capacity: CapacityView | null): { ownCanTakeWork
   if (capacity.status === "reconciling") return no("reconciling");
   if (!capacity.enabled) return no(capacity.status === "draining" ? "draining" : "pool_off", idle);
   if (capacity.hold?.kind) return no("held", idle);
+  // Not "every runner is busy": nothing is started here for the time of an update of the host's worker.
+  if (capacity.status === "updating" || capacity.hold?.update) return no("updating", idle);
   if (idle < 1) return no("all_busy");
   return { ownCanTakeWork: true, reason: null, idle };
 }
 
 /** Nearest to serving first: when no host can take work, the reason shown is the one most easily cured. */
-const NEAREST: OwnReason[] = ["all_busy", "held", "draining", "pool_off", "reconciling", "not_in_contact", "nothing_offered", "not_paired"];
+const NEAREST: OwnReason[] = ["all_busy", "updating", "held", "draining", "pool_off", "reconciling", "not_in_contact", "nothing_offered", "not_paired"];
 export const nearest = (reasons: Array<OwnReason | null>): OwnReason | null =>
   NEAREST.find((reason) => reasons.includes(reason)) ?? null;
 
@@ -159,6 +161,7 @@ function jobView(core: Core, pool: PoolFacts, job: JobObservation, destinations:
     // The destination it was queued for; else whose cloud runners its labels name now.
     askedForName: job.askedFor.startsWith("dst:") ? (destinations.find((entry) => `dst:${entry.id}` === job.askedFor)?.name ?? null) : ask.cloudName,
     workflowName: job.workflowName,
+    ...(core.targets.jobNames.has(job.jobId) ? { jobName: core.targets.jobNames.get(job.jobId)! } : {}),
     since: job.createdAt,
     waitedMs: Math.max(0, now - job.createdAt),
     url: job.htmlUrl,
@@ -320,7 +323,7 @@ function assemble(core: Core, pool: PoolFacts): Parts {
     });
   }
   const unwatched = everyServed.filter((entry) => entry.notLookedAt !== null);
-  if (unwatched.length) warnings.push({ code: "not_looked_at", repositories: unwatched.map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })) });
+  if (unwatched.length) warnings.push({ code: "not_looked_at", repositories: unwatched.map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt!, ...(entry.notLookedAtSince === null ? {} : { since: entry.notLookedAtSince }) })) });
 
   return { settings, destinations, state, known, availability, unserved, waitingForCloud, notRouted, warnings, everyServed, served };
 }
@@ -400,7 +403,7 @@ export function buildCloudView(core: Core, pool: PoolFacts): CloudView {
     unservedJobs: parts.unserved,
     notRouted: parts.notRouted,
     waitingByRepository: ((context) => parts.served.map((entry) => ({ repository: entry.fullName, waiting: waitingSelfHosted(core, entry.repoId, context) })))(askContext(core)),
-    notLookedAt: parts.everyServed.filter((entry) => entry.notLookedAt !== null).map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt! })),
+    notLookedAt: parts.everyServed.filter((entry) => entry.notLookedAt !== null).map((entry) => ({ repository: entry.fullName, reason: entry.notLookedAt!, ...(entry.notLookedAtSince === null ? {} : { since: entry.notLookedAtSince }) })),
     observation: {
       completeSince: settings.observerCompleteSince,
       behindSince: settings.observerBehindSince,

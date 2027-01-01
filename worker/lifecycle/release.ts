@@ -30,9 +30,14 @@ export interface ReleaseSource {
 const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
 
 /** The release of a version at a base address: the project's, or one the host's administrator set. */
+/** Refused before anything is asked of anyone: a base that is not one a release is fetched from. */
+export function assertReleaseBase(base: string): void {
+  if (!isAllowedReleaseBase(base)) throw new Error(`Refusing to fetch from ${base}: a release base is https:// (or http:// on loopback).`);
+}
+
 export function httpSource(version: string, options: { base?: string; fetch?: FetchLike } = {}): ReleaseSource {
   const base = options.base ?? DEFAULT_RELEASE_BASE;
-  if (!isAllowedReleaseBase(base)) throw new Error(`Refusing to fetch from ${base}: a release base is https:// (or http:// on loopback).`);
+  assertReleaseBase(base);
   const fetchImpl = options.fetch ?? (fetch as unknown as FetchLike);
   return {
     from: releaseUrl(version, "", base),

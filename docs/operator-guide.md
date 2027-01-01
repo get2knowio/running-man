@@ -72,7 +72,12 @@ service: [Mac](./mac-worker.md#the-short-way-one-command-from-080),
 your password once and gives the worker a user of its own in the `docker` group;
 anyone who can use Docker on a machine can take control of it, so use the machine
 for runners only. To move a host to your server's version later:
-`running-man-worker update` on that machine.
+**Update** on the host in the dashboard ([Hosts](./hosts.md#update-a-hosts-worker-from-the-dashboard);
+from 0.12.0), or `running-man-worker update --drain` on that machine. Either way your server
+drains the host for the update and resumes it: idle runners are withdrawn, a job in progress
+finishes first and is never ended, and the host is then served exactly as you had it. Your own
+**Drain** and **Resume** are not used for it. **Cancel the update** on the host's card ends it and
+resumes at once, until the host has been told to switch.
 
 **Set what each runner is given.** A host paired by hand has no CPU or memory
 limit: a job sees every CPU of the engine, and a tool that sizes itself from the
@@ -82,11 +87,29 @@ CPU count starts that many workers. On the host:
 line above sets both from what the engine has. The host's card shows what is
 set under "Per runner".
 
+A CPU limit changes what a job may use (`nproc`, CPU affinity), not what the
+system says it has (`/proc/cpuinfo`, Python's `os.cpu_count()`,
+`psutil.cpu_count()`): those still count every CPU of the engine. So a runner
+with a CPU limit is also given the number as `PYTEST_XDIST_AUTO_NUM_WORKERS`,
+which `pytest -n auto` reads first, and as `PYTHON_CPU_COUNT`, which makes
+`os.cpu_count()` say it in Python 3.13 and later. A workflow's own `env:` wins, and
+`running-man-worker resources --cpu-hints off` turns it off on a host. For any
+other tool, size from `nproc` in the workflow
+([jobs that count CPUs](./mac-worker.md#jobs-that-count-cpus)).
+
 **The runner's home directory.** GitHub's runner image leaves `/home/runner`
 writable by everyone, and some tools (jsii, for one) refuse a cache below such a
 directory. The worker closes it to group and others before the runner starts,
 with no added privilege; a job step can `chmod` it back
 ([details](./mac-worker.md#the-runners-home-directory)).
+
+**The runner image.** Runners are started from Running Man's
+[runner image](./runner-image.md) of the server's release: GitHub's runner
+image plus `python3-venv`, `zstd`, `build-essential`, `xz-utils`, `zip`, `wget`, `rsync` and `file`. It is not a copy of a GitHub-hosted
+runner. A job cannot install system packages while runners are hardened, so
+what your jobs need beyond it goes into an image of your own, built on top of
+it and named in **Settings → Runner image**
+([adding to it](./runner-image.md#adding-to-it)).
 
 Replacing a self-hosted runner you already have? Give the host the label your
 workflows already use — as its own label, or as an extra label that several
@@ -127,6 +150,11 @@ from its runner. After a short sleep the job may carry on; after a long one
 GitHub gives the job up, and Running Man shows it as **job interrupted**. It is
 never run again for you. If a job must finish, keep the Mac awake yourself (for
 example with `caffeinate -is` in a terminal, or your energy settings).
+
+What sleep does to a running job is **unmeasured**: no sleep test was run for
+macOS guests or engine runners, and by the owner's choice (2026-12-31) none will
+be. Keep a Mac that serves jobs awake
+([Mac guide](./mac-worker.md#keep-a-serving-mac-awake)).
 
 Everything else about interruptions: [Recovery](./recovery.md).
 
@@ -192,6 +220,114 @@ is active and stop the worker with Ctrl-C. After step 3, click **Start**.
 A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
+
+Coming to 0.13.1 from 0.13.0: no stored-data change, and no worker has to be
+updated. Only the dashboard's look changes: the project's colours, dark by
+default, with a light theme behind the sun button in the header.
+
+Coming to 0.13.0 from 0.12.0: **one stored-data change (12)**, which adds four
+tables and nine columns for [runner scale sets](./scale-sets.md) (experimental,
+off unless `SCALE_SETS` is set) and changes no row. A database it has touched is
+not opened by an earlier server, so going back means restoring the copy of the
+data taken before the upgrade. **Server first**, workers whenever: nothing a
+host sends or is sent changes for scale sets, and with the switch unset the
+server asks GitHub and stores exactly what 0.12.0 does. Scale sets were built
+against a stand-in for GitHub and **not validated live**: leave the switch
+unset unless you mean to try them.
+
+No worker has to be updated for 0.13.0, and a worker of 0.12.0 keeps serving
+and can be [updated from the dashboard](./hosts.md#update-a-hosts-worker-from-the-dashboard).
+What a worker gains once it is updated, and lacks until then:
+
+- `check` tests the image your server starts runners from (an older worker's
+  `check` tests the default it was built with), warns of runners that have no
+  CPU or memory limit, and prints one sum of what every kind of runner on the
+  host reserves; the host's card shows that sum
+  ([Mac guide](./mac-worker.md#cpu-memory-and-processes)).
+- A runner with a CPU limit is given `PYTHON_CPU_COUNT` beside
+  `PYTEST_XDIST_AUTO_NUM_WORKERS`.
+- A switch to a new version that was never made is reported as that ("Nothing
+  was switched and nothing was put back"); an older worker reports it as a
+  roll-back, as before.
+- `update --drain` asks your server whether it can drain before anything is
+  fetched, and refuses `--from <directory>` with it
+  ([Linux guide](./linux-worker.md#update)).
+- The worker knows a version floor below which it is not moved or rolled back
+  ([Releasing](./releasing.md)). 0.13.0 sets none.
+- A Mac's worker reports the free space of the Mac's own volume, so a Mac
+  under 10 GiB is marked low on space ([Activity](./activity.md)).
+
+**A Linux host that is already set up keeps the `systemd` unit it has.**
+`update` does not write the unit. The unit of 0.13.0 bounds its starts (20
+within 10 minutes, then the service gives up and `status` says so) and names
+its `PATH`; a host gets it when `sudo running-man-worker service install`, or
+the setup command, is run again on it. That restarts the service once, so do
+it while the host holds no job
+([Linux guide](./linux-worker.md#troubleshooting)).
+
+0.13.0 also **changes the runner image**
+(`ghcr.io/get2knowio/running-man-runner:0.13.0`): it gains `zip`, `wget`,
+`rsync` and `file`, and carries the list of its packages with their versions in
+`/usr/share/running-man/packages.tsv`. Each host on the default image pulls it
+at its next image check and starts nothing new until that check passes; an
+image you named in **Settings → Runner image** stays. Its size with the four
+packages has not been measured ([the runner image](./runner-image.md)).
+[macOS guests](./macos-jobs.md) stay off until you turn the kind on on a Mac,
+and have still not been run on one.
+
+Two things read differently in the dashboard. With **one repository served**,
+the spend total reads "at least" and names the repository while its
+observation is behind, as it already did with several; the figure, and what a
+budget acts on, are unchanged ([cloud runners](./cloud-runners.md)). And
+behind a sign-in proxy, a page with a form asks `GET /api/session` once when a
+form is typed in and nothing was answered for fifteen seconds, so that a lapsed
+sign-in is said before you save
+([standalone](./deploy/standalone.md#behind-a-sign-in-proxy)).
+
+Coming to 0.12.0 from 0.11.1: **one stored-data change (11)**, which adds two tables
+and two columns and changes no row; a database it has touched is not opened by an earlier
+server, so going back means restoring the copy of the data taken before the upgrade. **Server
+first**, workers whenever: the upgrade itself updates no host, holds none and starts or stops
+nothing. Afterwards each host that is behind says so, and **Update** on its card (or **Update all
+that are behind**) [drains it, updates it and resumes it](./hosts.md#update-a-hosts-worker-from-the-dashboard);
+nothing happens until someone presses it. Every worker older than this release (0.8.0 up to
+0.11.1) does not take that instruction yet: it has to be updated once on its machine first, as
+its card says, and is not drained for that by the server: drain it yourself and resume it
+afterwards. Workers that are not being updated are answered exactly as before.
+
+0.12.0 also **changes the runner image**: it gains `build-essential` (a C and
+C++ compiler and `make`) and `xz-utils`, for jobs that build a package from
+source or unpack an xz archive. Each host on the default image pulls it at its
+next image check (about 561 MB for linux/amd64, of which about 110 MB is new
+where it has the 0.11.1 image) and starts nothing new until that check passes;
+an image you named in **Settings → Runner image** stays. And a worker of this
+release on a Mac can offer [macOS guests](./macos-jobs.md): that kind is off,
+with a maximum of 0, until you turn it on on that Mac.
+
+Coming to 0.11.1 from 0.11.0 (CPU hints): no migration, and server and
+workers in either order. A worker of this release gives a runner **that has a
+CPU limit** one more environment variable, `PYTEST_XDIST_AUTO_NUM_WORKERS`, set
+to that limit, so `pytest -n auto` starts as many workers as the runner has
+CPUs instead of as many as the engine has
+([jobs that count CPUs](./mac-worker.md#jobs-that-count-cpus)). A job that set
+the variable itself keeps its own value. A host with no CPU limit starts its
+runners exactly as before. Turn it off on a host with
+`running-man-worker resources --cpu-hints off`; while it is off, turn it on
+again before going back to an older worker, which cannot read the file
+otherwise. An older server ignores what the new worker says of hints, and a
+card shows "CPU hints" only when both know of them.
+
+Coming to 0.11.0, the first release that has a [runner image](./runner-image.md),
+from an earlier one: no migration, and going back is starting the earlier
+version on the same data. **The server's upgrade is what changes the image.**
+If no image was ever named in **Settings → Runner image**, every host moves
+from GitHub's runner image to Running Man's, which adds `python3-venv` and
+`zstd`; an image you named stays. Each host pulls the new image (about 466 MB
+for its architecture, less where it has GitHub's image of the same runner
+version) during the check it is asked for after the server restarts, and
+starts nothing until that check has passed. Workers need no update for it.
+To keep GitHub's image as it is, name it by version in Settings while drained,
+before or after: `ghcr.io/actions/actions-runner:2.339.1`.
 
 Coming to 0.10.1 from 0.10.0 or 0.9.2: no migration, either order, and going
 back is starting the earlier version on the same data. **Update the workers
@@ -652,6 +788,57 @@ of its own with an engine inside. The kind is turned on on the Mac, by its owner
 whenever one of its safety checks was not measured true. It uses Docker's `sbx` under Docker's
 terms — accepted for now; not for commercial or multi-tenant use until re-read — and has not been
 validated live. See [engine-runners.md](./engine-runners.md).
+
+**Which kind a job that builds container images needs**, said plainly:
+
+| Where the job runs | What it can use today |
+| --- | --- |
+| A container runner, on any host (`docker-container`) | **None.** The runner has no engine socket and is never started privileged — by design, and that does not change. A step that runs `docker build`, `docker run` or `docker compose` has no engine to talk to and fails |
+| An Apple Silicon Mac | The sandboxed engine kind, `runs-on: [self-hosted, linux-engine, ARM64]`, **where the Mac's owner has turned it on**. Built; not validated live |
+| A Linux host | **Nothing yet.** Planned, each as an issue: Docker's `sbx` on one bare-metal Linux host, tried first (issue #150); a kind that makes a throwaway Incus (LXC) instance per job (issue #243); and the hypervisor method, a throwaway virtual machine per job (issue #149) |
+
+Until a Linux kind exists, send such a job to a Mac's engine kind or to a cloud
+destination ([cloud runners](./cloud-runners.md)); a job that names a kind no
+host offers waits, it does not fail.
+
+### Jobs that size themselves from memory
+
+A memory limit on a runner (`running-man-worker resources --memory 8g`) is a
+ceiling the kernel enforces, not a number the job is told. **What it does:**
+when the processes of the runner's container together need more than the limit
+— there is no swap on top — the kernel kills processes in that container.
+**What it does not change:** what the system *says* it has. A tool that reads
+total or free memory (`/proc/meminfo`, `free`) still sees the memory of the
+whole container engine: the machine's on a Linux host, the engine's virtual
+machine's on a Mac. So a tool that sizes its heap, its caches or its number of
+workers from that figure plans for more than the runner may use.
+
+**How it shows up:** a step that dies in the middle of a run with no error of
+its own — typically exit code 137 (128 + 9: the process was killed with
+`SIGKILL`) — or a test run whose workers disappear one by one. The other
+runners and the host are not affected; that is what the limit is for.
+
+**What a workflow can set for its own tools.** Give the tool its budget
+yourself, below the runner's limit, in the workflow that knows what it runs:
+
+```yaml
+env:
+  NODE_OPTIONS: --max-old-space-size=4096   # Node.js: V8's old-space limit, in MiB
+  GOMEMLIMIT: 6GiB                          # Go: a soft limit for the memory the Go runtime manages
+```
+
+and run fewer things at once where each takes its own share: a lower `-j` for
+`make`, fewer test workers. A soft limit such as `GOMEMLIMIT` makes the
+runtime collect sooner; it does not stop a program that truly needs more.
+
+**Running Man sets no memory variable**, by the owner's decision (2026-12-31).
+The [CPU hint](./mac-worker.md#jobs-that-count-cpus) works because its variable
+means one thing to one tool and a workflow's own value wins. Nothing like it
+exists for memory: the variables that would do it are shared ones — `NODE_OPTIONS`
+carries every other Node.js option a job sets — and a value from Running Man
+would replace or be replaced by the job's own. So Running Man never sets
+`NODE_OPTIONS` or any other shared variable; the lines above belong in the
+workflow.
 
 ## 14. Availability heartbeat
 

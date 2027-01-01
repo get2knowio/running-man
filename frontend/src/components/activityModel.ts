@@ -12,8 +12,8 @@ export const WINDOW_TEXT: Record<ActivityWindow, { label: string; word: string; 
   '7d': { label: '7 d', word: 'the last 7 days', step: 'one point = 30 min: its average, and its peak', point: '30-minute' },
 }
 
-/** Lines that can be told apart by anyone, three at most: checked pair by pair, and no fourth colour passed. */
-export const LINE_COLOURS = ['#6a4ce2', '#d9541a', '#008f73'] as const
+/** Lines that can be told apart by anyone, three at most: checked pair by pair in both themes (index.css has the values), and no fourth colour passed. */
+export const LINE_COLOURS = ['var(--act-l1)', 'var(--act-l2)', 'var(--act-l3)'] as const
 export const MAX_LINES = LINE_COLOURS.length
 /** Rows the pop-up gives before it says how many more there are. */
 export const TIP_ROWS = 8
@@ -301,6 +301,10 @@ export interface TipRow {
   colour: string | null
   /** What stands in the place of the numbers, when there are none to give. */
   words: 'no record' | 'out of contact' | 'not reported' | null
+  /** In the place of `not reported`, where the range above counts the host with its last measurement: "last reported 7% · 77%, 30 s ago". */
+  last: string | null
+  /** Its memory alone is the last one reported: how long ago. */
+  memAgo: string | null
   cpu: string
   cpuPeak: string | null
   mem: string
@@ -308,6 +312,24 @@ export interface TipRow {
   memGiB: string | null
   busy: string
 }
+/**
+ * The measurement the range counts a host with at a point where its own has not arrived: its last one, by the rule
+ * of `aggregate` (some host shown has one there, this one is in contact, and its last is at most a minute old).
+ * Null where the host has its own value, or is not counted there at all.
+ */
+export function carried(view: ActivityView, hosts: ActivityHostView[], host: ActivityHostView, name: 'cpu' | 'mem', i: number): { v: number; ago: string } | null {
+  const contact = host.series.contact[i] ?? null
+  if ((host.series[name][i] ?? null) !== null || contact === null || contact < 0.5) return null
+  if (!hosts.some((other) => (other.series[name][i] ?? null) !== null)) return null
+  for (let j = i - 1; j >= Math.max(0, i - standsFor(view)); j--) {
+    const v = host.series[name][j] ?? null
+    if (v === null) continue
+    const seconds = Math.round(((i - j) * view.stepMs) / 1000)
+    return { v, ago: seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min` }
+  }
+  return null
+}
+
 export interface Tip {
   time: string
   /** "5-minute", "30-minute": what a point is, where it is an average. */
@@ -339,12 +361,16 @@ export function tipOf(view: ActivityView, hosts: ActivityHostView[], selection: 
     const slots = Math.round(at(host.series.slots) ?? slotsOf(host))
     const colour = mode === 'lines' && reports(host) && colours[host.id] !== undefined ? LINE_COLOURS[colours[host.id]!]! : null
     const size = memGiB(host)
-    const words = contact === null && cpu === null ? 'no record' : contact !== null && contact < 0.5 ? 'out of contact' : !reports(host) || cpu === null ? 'not reported' : null
+    // What the range counts this host with where its own measurement has not arrived: said as that, not as "not reported".
+    const [cpuWas, memWas] = reports(host) ? [carried(view, hosts, host, 'cpu', i), carried(view, hosts, host, 'mem', i)] : [null, null]
+    const words = contact === null && cpu === null ? 'no record' : contact !== null && contact < 0.5 ? 'out of contact' : !reports(host) || (cpu === null && !cpuWas) ? 'not reported' : null
     return {
       id: host.id,
       name: host.name,
       colour,
       words,
+      last: words === null && cpuWas ? `last reported ${pct(cpuWas.v)} · ${pct(mem ?? memWas?.v)}, ${cpuWas.ago} ago` : null,
+      memAgo: words === null && !cpuWas && memWas ? `${pct(memWas.v)}, ${memWas.ago} ago` : null,
       cpu: pct(cpu),
       cpuPeak: peaks && cpu !== null ? pct(at(host.series.cpuPeak)) : null,
       mem: pct(mem),

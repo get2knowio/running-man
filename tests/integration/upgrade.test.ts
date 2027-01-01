@@ -1,7 +1,11 @@
 /** A 002 database is opened by this release while its one runner is part-way (FR-040). */
+import { DEFAULT_RUNNER_IMAGE } from "../../shared/runner-image";
 import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { migrate, SCHEMA_VERSION } from "../../src/db/schema";
+import { DatabaseNewerError, migrate, openDatabase, SCHEMA_VERSION } from "../../src/db/schema";
 import { hashSecret } from "../../src/secrets";
 import { nativeFacts } from "../../shared/verification.fixtures";
 import { parsePollRequest } from "../../shared/protocol";
@@ -17,6 +21,9 @@ import { createHarness, LINUX_ARM64, pairHosts, pollMac, reconcileMac, record, r
  * from 0.7.0 to 0.8.2 had no migration, and the suites below said so by opening the database each left with this
  * release and finding it unchanged. With migration 10 that reads: unchanged in everything those releases have.
  */
+// Migration 11 (009 increment B) came after: these suites open each earlier database as the releases from 0.9.0 to 0.11.0 do (`migrate(db, 10)`), and
+// "migration 11" at the end of this file shows that the eleventh in turn changes nothing but what it adds, and "migration 12" after it the same of
+// the twelfth (scale sets, 011).
 const SINCE_0_9_0 = new Set(["activity_fleet", "activity_points", "activity_points_by_age", "host_activity"]);
 const layoutBefore090 = (db: Database) =>
   db
@@ -242,7 +249,7 @@ describe("upgrading from 0.4.0 to the cloud switch (006)", () => {
     expect(Object.keys((await res.json()) as object)).toContain("command");
     expect((await reconcileMac(h, TOKEN, { running: [ID] })).decisions).toMatchObject([{ runnerId: ID, action: "keep" }]);
     const shown = await view(h);
-    expect(shown.versions).toEqual({ server: "0.10.1" });
+    expect(shown.versions).toEqual({ server: "0.13.1" });
     expect(shown.host!.worker).toMatchObject({ version: "0.4.0", supported: true });
   });
 });
@@ -328,7 +335,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     };
     const first = await say("/poll", oldPoll([ID]));
     expect(first.body.command).toBe("resync");
-    const facts = nativeFacts("ghcr.io/actions/actions-runner:latest");
+    const facts = nativeFacts(DEFAULT_RUNNER_IMAGE);
     // The reconcile request of 0.5.0's `shared/protocol.ts`, field for field.
     const containers = [{ runnerId: ID, containerId: "c1", state: "running", hostLabel: null }];
     const reconciled = await say("/reconcile", {
@@ -340,7 +347,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
     const result = { removed: [], inventoryOk: true, containers, networks: [] };
     expect((await say(`/reconcile/${reconciled.body.reconciliationId}/result`, result)).status).toBe(204);
     const check = await say("/poll", oldPoll([ID]));
-    expect(check.body).toMatchObject({ command: "check", imageRef: "ghcr.io/actions/actions-runner:latest" });
+    expect(check.body).toMatchObject({ command: "check", imageRef: DEFAULT_RUNNER_IMAGE });
     // The check as 0.5.0 sends it names no offering: it is taken for the one the host has.
     expect((await say("/checks", { imageRef: check.body.imageRef, verification: facts, trigger: "requested" })).status).toBe(204);
     await h.reconciler.tick();
@@ -395,7 +402,7 @@ describe("upgrading from 0.5.0 to a pool of hosts (008)", () => {
 describe("upgrading from 0.5.1 to a pool of hosts (008)", () => {
   const claimed = { github_runner_id: 50, launch_claimed_at: 1_700_000_000_000 };
   const SESSION_0_5_1 = "session-of-the-0-5-1-worker";
-  const facts = nativeFacts("ghcr.io/actions/actions-runner:latest");
+  const facts = nativeFacts(DEFAULT_RUNNER_IMAGE);
   /** A poll exactly as a 0.5.1 worker sends it: no offerings, and, with its engine report, what each runner is given. */
   const poll = (running: string[], perRunner?: object | null) => ({
     workerVersion: "0.5.1",
@@ -457,7 +464,7 @@ describe("upgrading from 0.5.1 to a pool of hosts (008)", () => {
     // An engine report with new limits changes what is shown, with whatever else that poll is answered.
     const limited = { cpus: 2, memoryBytes: null, pidsLimit: 512, hardened: true };
     const check = await say("/poll", poll([ID], limited));
-    expect(check.body).toMatchObject({ command: "check", imageRef: "ghcr.io/actions/actions-runner:latest" });
+    expect(check.body).toMatchObject({ command: "check", imageRef: DEFAULT_RUNNER_IMAGE });
     expect(await perRunner()).toEqual(limited);
     expect((await say("/checks", { imageRef: check.body.imageRef, verification: facts, trigger: "requested" })).status).toBe(204);
     await h.reconciler.tick();
@@ -559,7 +566,7 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
 
   test("there is no migration: the database 0.7.0 left is opened as it is, and 0.7.0 opens it again", () => {
     // 0.7.0 left the database at migration 9, which stayed the last one until 0.9.0 added the tenth.
-    expect(SCHEMA_VERSION).toBe(10);
+    expect(SCHEMA_VERSION).toBe(12);
     const db = new Database(":memory:");
     db.run("PRAGMA foreign_keys=ON");
     migrate(db, 9);
@@ -569,7 +576,7 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     );
     const everything = () => JSON.stringify([layoutBefore090(db), db.query("SELECT * FROM hosts").all()]);
     const before = everything();
-    migrate(db);
+    migrate(db, 10);
     expect(everything()).toBe(before);
     // Going back from 0.8.x needed no copy of the data. From 0.9.0 it does: the database is then at migration 10, which
     // a server before 0.9.0 refuses to open ("upgrading from 0.8.2 to 0.9.0" below).
@@ -583,12 +590,12 @@ describe("upgrading from 0.7.0 to one-command host setup (009, 0.8.0)", () => {
     const res = await h.worker("/poll", poll070, host!.token);
     expect(res.status).toBe(200);
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.10.1" });
+    expect(shown.versions).toEqual({ server: "0.13.1" });
     expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.7.0", supported: true, match: false });
     // The two requests 0.8.0 adds take the credential that was issued before it.
     const hello = await ask(h, "GET", "/worker/v1/hello", host!.token);
     expect(hello.status).toBe(200);
-    expect(await hello.json()).toMatchObject({ serverVersion: "0.10.1", hostId: host!.hostId, name: "host-a" });
+    expect(await hello.json()).toMatchObject({ serverVersion: "0.13.1", hostId: host!.hostId, name: "host-a" });
     expect(await (await ask(h, "POST", "/worker/v1/leave", host!.token, { action: "drain" })).json()).toEqual({ runners: 0, busy: [] });
     // Draining for a removal is the drain the dashboard has: it is undone there, and the host is still paired.
     expect(((await h.json(h.operator("GET", "/api/state"))) as Snapshot).hosts).toHaveLength(1);
@@ -626,14 +633,14 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
   const poll080 = { workerVersion: "0.8.0", sessionId: "session-of-the-0-8-0-worker", maxRunners: 1, inventoryOk: true, runners: [] };
 
   test("there is no migration: the database 0.8.0 left is opened as it is, and 0.8.0 opens it again, also where the first target was written with another account than its repository's", () => {
-    expect(SCHEMA_VERSION).toBe(10);
+    expect(SCHEMA_VERSION).toBe(12);
     // What 0.7.0 made of a 0.6.x database whose App had been replaced, and 0.8.0 left: the account written is the installation's.
     const db = database061();
     migrate(db, 9);
     expect(db.query("SELECT t.account_login, r.repo_full_name AS full_name FROM targets t JOIN target_repositories r ON r.target_id = t.id").all()).toEqual([{ account_login: ORG, full_name: OLD_REPO.fullName }]);
     const everything = () => JSON.stringify([layoutBefore090(db), db.query("SELECT * FROM targets").all(), db.query("SELECT * FROM target_repositories").all(), db.query("SELECT * FROM settings").all()]);
     const before = everything();
-    migrate(db);
+    migrate(db, 10);
     expect(everything()).toBe(before);
     expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
   });
@@ -643,7 +650,7 @@ describe("upgrading from 0.8.0 to 0.8.1: a patch", () => {
     const rows = () => JSON.stringify([h.db.query("SELECT * FROM targets").all(), h.db.query("SELECT * FROM target_repositories").all()]);
     const before = rows();
     const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
-    expect(shown.versions).toEqual({ server: "0.10.1" });
+    expect(shown.versions).toEqual({ server: "0.13.1" });
     expect(shown.targets.map((target) => [target.account, target.through?.account])).toEqual([[OLD_REPO.fullName.split("/")[0]!, ORG]]);
     expect(rows()).toBe(before);
   });
@@ -694,11 +701,11 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
   } as const;
 
   test("there is no migration: the schema is the one 0.8.1 has, and nothing this release adds is a table, a column or an index", () => {
-    expect(SCHEMA_VERSION).toBe(10);
+    expect(SCHEMA_VERSION).toBe(12);
     const db = database061();
     migrate(db, 9);
     const before = JSON.stringify([layoutBefore090(db)]);
-    migrate(db);
+    migrate(db, 10);
     expect(JSON.stringify([layoutBefore090(db)])).toBe(before);
   });
 
@@ -715,7 +722,7 @@ describe("upgrading from 0.8.1 to 0.8.2: a patch", () => {
 
       // The server of this release starts on that database.
       const next = createHarness({ db: h.db, clock: h.clock, github: h.github, connected: false });
-      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.10.1" });
+      expect(((await next.json(next.operator("GET", "/api/state"))) as Snapshot).versions).toEqual({ server: "0.13.1" });
       for (let tick = 0; tick < 12; tick++) {
         next.clock.advance(15_000);
         await next.reconciler.tick();
@@ -810,7 +817,7 @@ describe("upgrading from 0.8.2 to 0.9.0: migration 10, and a poll that may say m
     const [layout, rows] = [JSON.stringify(layoutBefore090(db)), rowsOf()];
     const names = () => db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all().map((row) => row.name);
     const before = names();
-    migrate(db);
+    migrate(db, 10);
     expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 10 });
     expect(names().filter((name) => !before.includes(name))).toEqual(["activity_fleet", "activity_points", "activity_points_by_age", "host_activity"]);
     expect(JSON.stringify(layoutBefore090(db))).toBe(layout);
@@ -819,7 +826,7 @@ describe("upgrading from 0.8.2 to 0.9.0: migration 10, and a poll that may say m
     for (const table of ["activity_points", "activity_fleet", "host_activity"]) expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
     // Going back needs the copy of the data taken before upgrading: 0.8.2 knows migration 9 and refuses to open
     // a database at 10 (src/db/schema.test.ts, "a database newer than the server").
-    expect(SCHEMA_VERSION).toBe(10);
+    expect(SCHEMA_VERSION).toBe(12);
   });
 
   test("server first, workers whenever: a 0.8.2 worker is served as before, and its host shows as not reporting rather than as idle", async () => {
@@ -846,5 +853,153 @@ describe("upgrading from 0.8.2 to 0.9.0: migration 10, and a poll that may say m
     expect(activity!.samples).toEqual([{ agoMs: 1_000, cpu: 0.5, mem: null, disk: null }]);
     // A server before 0.9.0 reads a poll by the names it knows and ignores the rest: the block is not a reason to refuse one.
     expect(JSON.stringify({ ...poll082, activity: block }).length).toBeLessThan(16 * 1024);
+  });
+});
+
+describe("migration 11: updating a worker from the dashboard (009 increment B)", () => {
+  const TABLES = new Set(["host_updates", "update_runs"]);
+  const COLUMNS = ["install", "install_at"];
+
+  test("adds two tables and two columns, changes no row that was there, and is one transaction", () => {
+    const db = new Database(":memory:");
+    db.run("PRAGMA foreign_keys=ON");
+    migrate(db, 10);
+    db.run(
+      "INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by) VALUES ('host_1', 'rack', ?, 'NUC', 'x86', '24.04', 'x64', '0.9.0', ?, 1, 'alice')",
+      ["c".repeat(64), hashSecret(TOKEN)]
+    );
+    const layout = () =>
+      db
+        .query<{ type: string; name: string; tbl_name: string; sql: string | null }, []>("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+        .all()
+        .filter((row) => !TABLES.has(row.tbl_name) && row.name !== "hosts");
+    const host = () => {
+      const { install, install_at, ...rest } = db.query("SELECT * FROM hosts").get() as Record<string, unknown>;
+      return { rest: JSON.stringify(rest), install, install_at };
+    };
+    const columns = () => db.query<{ name: string }, []>("PRAGMA table_info(hosts)").all().map((column) => column.name);
+    const before = { layout: JSON.stringify(layout()), columns: columns(), host: (db.query("SELECT * FROM hosts").get() as Record<string, unknown>) };
+    // Migration 11 alone: the twelfth (scale sets, 011) answers for what it adds in "migration 12" below.
+    migrate(db, 11);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 11 });
+    expect(JSON.stringify(layout())).toBe(before.layout);
+    expect(columns()).toEqual([...before.columns, ...COLUMNS]);
+    // The host is as it was; nothing is made up about how its worker is installed.
+    expect(host()).toEqual({ rest: JSON.stringify(before.host), install: null, install_at: null });
+    expect(db.query("SELECT COUNT(*) AS n FROM host_updates").get()).toEqual({ n: 0 });
+    expect(db.query("SELECT COUNT(*) AS n FROM update_runs").get()).toEqual({ n: 0 });
+    // Run again, it does nothing.
+    migrate(db, 11);
+    expect(columns()).toEqual([...before.columns, ...COLUMNS]);
+  });
+
+  test("the database refuses a second update of a host while one is in flight, and a second 'update all' while one runs", () => {
+    const db = new Database(":memory:");
+    db.run("PRAGMA foreign_keys=ON");
+    migrate(db);
+    db.run(
+      "INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by) VALUES ('host_1', 'rack', ?, 'NUC', 'x86', '24.04', 'x64', '0.9.0', ?, 1, 'alice')",
+      ["c".repeat(64), hashSecret(TOKEN)]
+    );
+    const add = (id: string, state: string) =>
+      db.run("INSERT INTO host_updates (id, host_id, from_version, target_version, sha256, asset, state, requested_by, requested_at, state_at) VALUES (?, 'host_1', '0.8.0', '0.9.0', ?, 'running-man-worker-linux-x64', ?, 'alice', 1, 1)", [id, "a".repeat(64), state]);
+    add("upd_1", "done");
+    add("upd_2", "waiting");
+    expect(() => add("upd_3", "requested")).toThrow();
+    add("upd_4", "failed");
+    const run = (id: string, state: string) => db.run("INSERT INTO update_runs (id, target_version, state, requested_by, requested_at) VALUES (?, '0.9.0', ?, 'alice', 1)", [id, state]);
+    run("run_1", "running");
+    expect(() => run("run_2", "running")).toThrow();
+    run("run_3", "done");
+  });
+
+  test("server first, workers whenever: a worker from before this release, which says nothing of taking an update, is served as before and never sent one", async () => {
+    const h = createHarness();
+    const [host] = await pairHosts(h, ["linux-x64"]);
+    const install = { layout: "managed", service: "managed", asset: "running-man-worker-linux-x64", selfUpdate: true };
+    const answers = new Set<string>();
+    for (let round = 0; round < 4; round++) {
+      answers.add((await pollMac(h, host!.token, 1, [], { workerVersion: "0.8.2", install })).command);
+    }
+    expect(answers.has("update")).toBe(false);
+    const shown = (await h.json(h.operator("GET", "/api/state"))) as Snapshot;
+    expect(shown.hosts[0]!.worker).toMatchObject({ version: "0.8.2", supported: true, relation: "behind", selfUpdate: { able: false, reason: "not_from_dashboard" } });
+  });
+});
+
+describe("migration 12: runner scale sets (011), from the database 0.12.0 left", () => {
+  const TABLES = new Set(["scale_sets", "scale_set_jobs", "scale_set_job_ids", "scale_set_events"]);
+  /** What the twelfth appended to tables that were there: columns at the end, each null or with a default. */
+  const COLUMNS: Record<string, string[]> = {
+    targets: ["mode", "mode_changed_at", "mode_changed_by"],
+    github_installations: ["max_runners", "paused_at", "paused_by"],
+    runners: ["scale_set_id", "job_workflow", "job_name"],
+  };
+
+  /** A database as 0.12.0 leaves it (migration 11): a host that was updated from the dashboard, and an update in flight. */
+  function left0120(db: Database) {
+    db.run("PRAGMA foreign_keys=ON");
+    migrate(db, 11);
+    db.run(
+      "INSERT INTO hosts (id, display_name, hardware_id_hash, model, chip, os_version, hw_arch, worker_version, token_hash, paired_at, paired_by, install, install_at) VALUES ('host_1', 'rack', ?, 'NUC', 'x86', '24.04', 'x64', '0.12.0', ?, 1, 'alice', '{}', 2)",
+      ["c".repeat(64), hashSecret(TOKEN)]
+    );
+    db.run("INSERT INTO update_runs (id, target_version, state, requested_by, requested_at) VALUES ('run_1', '0.12.0', 'running', 'alice', 1)");
+    db.run(
+      "INSERT INTO host_updates (id, host_id, run_id, from_version, target_version, sha256, asset, state, requested_by, requested_at, state_at, hold, drain_at) VALUES ('upd_1', 'host_1', 'run_1', '0.11.1', '0.12.0', ?, 'running-man-worker-linux-x64', 'waiting', 'alice', 1, 1, 1, 1)",
+      ["a".repeat(64)]
+    );
+    return db;
+  }
+  const columnsOf = (db: Database, table: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+  const OLD = ["hosts", "host_updates", "update_runs", "targets", "github_installations", "runners", "settings", "capacity"];
+
+  test("a database at 11 is taken to 12: four tables and nine columns are added, no row that was there changes, and it is one step with no number left free", () => {
+    expect(SCHEMA_VERSION).toBe(12);
+    const db = left0120(new Database(":memory:"));
+    const layout = () =>
+      db
+        .query<{ type: string; name: string; tbl_name: string; sql: string | null }, []>("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+        .all()
+        .filter((row) => !TABLES.has(row.tbl_name) && !(row.name in COLUMNS) && row.name !== "runners_by_scale_set_active");
+    const had = Object.fromEntries(OLD.map((table) => [table, columnsOf(db, table)]));
+    const rowsOf = () => JSON.stringify(OLD.map((table) => db.query(`SELECT ${had[table]!.join(", ")} FROM ${table} ORDER BY rowid`).all()));
+    const before = { layout: JSON.stringify(layout()), rows: rowsOf() };
+    migrate(db);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+    expect(JSON.stringify(layout())).toBe(before.layout);
+    expect(rowsOf()).toBe(before.rows);
+    for (const table of OLD) expect(columnsOf(db, table)).toEqual([...had[table]!, ...(COLUMNS[table] ?? [])]);
+    // The update that was in flight is still in flight, and its drain still stands.
+    expect(db.query("SELECT state, hold, drain_at, restored_at FROM host_updates").all()).toEqual([{ state: "waiting", hold: 1, drain_at: 1, restored_at: null }]);
+    for (const table of TABLES) expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+    // Run again, it does nothing.
+    migrate(db);
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 12 });
+  });
+
+  test("going back is refused cleanly: the file this release leaves is at 12, which a server that knows 11 does not open, and it names both numbers on one line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rm-upgrade-12-"));
+    try {
+      const path = join(dir, "running-man.db");
+      left0120(new Database(path, { create: true })).close();
+      openDatabase(path).close();
+      const reopened = new Database(path, { readonly: true });
+      const found = reopened.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+      reopened.close();
+      expect(found).toBe(12);
+      // 0.12.0's own check, with its own number: `found > SCHEMA_VERSION` before anything is set or written
+      // (src/db/schema.ts, unchanged since 0.9.0; "a database of a newer release" in src/db/schema.test.ts holds this
+      // release to leaving such a file byte for byte as it was).
+      const RELEASED_0_12_0 = 11;
+      expect(found > RELEASED_0_12_0).toBe(true);
+      const refusal = new DatabaseNewerError(found, RELEASED_0_12_0);
+      expect(refusal.message).not.toContain("\n");
+      expect(refusal.message).toContain("schema version 12");
+      expect(refusal.message).toContain("schema version 11");
+      expect(refusal.message).toContain("restore the copy of DATA_DIR taken before the upgrade");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

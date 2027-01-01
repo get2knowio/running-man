@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { imageUserText, reportsRunnerLimits, runnerLimitsText } from '../../../shared/resources'
+import { cpuHintsText, imageUserText, limitAbsence, reportsRunnerLimits, reservedSum, reservedText, runnerLimitsText } from '../../../shared/resources'
 import type { HostView, Snapshot } from '../../../shared/snapshot'
 import { apiFetch, errorText } from '../api/client'
 import { useAppState } from '../context/appStateStore'
@@ -12,6 +12,8 @@ import OfferingRow from './OfferingRow'
 import RecoveryCard from './RecoveryCard'
 import RevokeDialog from './RevokeDialog'
 import StatusBadge from './StatusBadge'
+import { underWay, updateWord, workerChip } from './updateText'
+import WorkerUpdate from './WorkerUpdate'
 import { olderThan } from './activityModel'
 
 /** The first worker that measures its machine's CPU and memory (012). */
@@ -25,6 +27,9 @@ const ISOLATION_LABELS = {
 } as const
 
 const KIND = { paired: 'paired', built_in: 'built in' } as const
+
+/** A sentence of the worker's, with what it wrote between backticks shown as a command. */
+const withCommands = (text: string) => text.split('`').map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))
 
 /** The extra labels as typed: separated by spaces or commas, in the order given. */
 const parseLabels = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
@@ -48,6 +53,11 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   if (!snapshot) return null
   const runners = snapshot.runners.filter((runner) => runner.hostId === host.id)
   const noun = hostNoun(host)
+  // Said by the host itself: runners with no CPU or memory limit where more than one may run at once, and every kind
+  // of runner at its maximum reserving more than three quarters of the machine's memory. Shown, never counted as
+  // a host that needs a look: both are the host owner's to weigh.
+  const unlimited = host.perRunner === null ? null : limitAbsence(host.perRunner, host.maxRunners)
+  const reserved = host.reserved === null ? null : { text: reservedText(host.reserved), warning: reservedSum(host.reserved).warning, kinds: host.reserved.kinds.length }
   const known = host.offerings.filter((offering) => offering.known)
   /** The kinds whose runners carry the host's labels; an engine kind's do not (013). */
   const labelled = known.filter((offering) => offering.engine === undefined)
@@ -119,6 +129,10 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   const heldShort = several
     ? `${kinds.map((kind) => `${kind.short} ${kind.capacity.actual.starting + kind.capacity.actual.idle + kind.capacity.actual.busy}`).join(' · ')} of ${host.maximum.value}`
     : held
+  const update = host.worker.update
+  const chip = workerChip(host)
+  // An update that is under way, or ended badly, is said in place of "version differs": it is why the version differs.
+  const updateSaid = update !== null && update.state !== 'done' && update.state !== 'cancelled'
   const foreign = host.recovery.unrecognised.containers.length + host.recovery.unrecognised.registrations.length
   // A worker's version is marked on the row only when it costs the operator something: it is too old to be given
   // runners, or older than the first that measures its machine. Another patch of the same release is not news;
@@ -129,7 +143,10 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   // One word each, most pressing first; the body says the rest.
   const attention = [
     ...(capacities.some((capacity) => capacity.hold?.kind) ? ['held'] : []),
-    ...(versionMark ? [versionMark] : []),
+    ...(updateSaid ? [updateWord(update)] : []),
+    // An update that ended well, or was cancelled, and whose host has no runner back: that is said too, beside any hold.
+    ...(update && !updateSaid && update.look ? ['no runner back after its update'] : []),
+    ...(versionMark && !(updateSaid && host.worker.supported) ? [versionMark] : []),
     ...(host.offerings.length === 0 && host.inContact ? ['offers nothing'] : []),
     ...(host.lastCheck && !host.lastCheck.pass ? ['check failed'] : []),
     ...(host.counts.agree === false ? ['counts differ'] : []),
@@ -173,8 +190,8 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
           >
             {host.inContact ? 'in contact' : 'not in contact'}
           </span>
-          <span className={`host-worker ${versionMark ? 'host-worker-behind' : ''}`}><span className="sr-only">worker </span>{host.worker.version}</span>
-          <span className={`host-attention ${attention[0] === 'held' || attention[0] === 'worker too old' ? 'host-attention-danger' : ''}`} title={attention.join(', ')}>
+          <span className={`host-worker ${versionMark ? 'host-worker-behind' : ''}`} title={`worker ${host.worker.version} · server ${snapshot.versions.server}`}><span className="sr-only">worker </span>{host.worker.version}{chip && !underWay(update) && <> <span className={`chip chip-${chip.tone}`}>{chip.text}</span></>}</span>
+          <span className={`host-attention ${attention[0] === 'held' || attention[0] === 'worker too old' || attention[0] === 'did not come back' || attention[0] === 'update failed' || attention[0] === 'update put back' ? 'host-attention-danger' : underWay(update) && attention[0] === updateWord(update) ? 'host-attention-info' : ''}`} title={attention.join(', ')}>
             {attention.length > 0 && <>{attention[0]}{attention.length > 1 && ` +${attention.length - 1}`}</>}
           </span>
         </summary>
@@ -193,6 +210,18 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
             </div>
           ))}
 
+          {unlimited?.level === 'warning' && (
+            <div className="message message-warning message-flush" role="note" aria-label="No CPU or memory limit">
+              {withCommands(unlimited.text)} It is set on the {noun}; it cannot be changed here.
+            </div>
+          )}
+
+          {reserved?.warning && (
+            <div className="message message-warning message-flush" role="note" aria-label="Reserved memory">
+              {withCommands(reserved.warning)}
+            </div>
+          )}
+
           {mixed.map((shared) => (
             <div key={shared.label} className="message message-warning message-flush">
               The label <span className="mono">{shared.label}</span> is carried by runners of more than one architecture ({shared.architectures.join(' and ')}
@@ -204,13 +233,8 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
               </More>
             </div>
           ))}
-          {!host.worker.match && (
-            <p className="message message-warning message-flush">
-              {host.worker.supported
-                ? 'This host’s worker and the server are different versions. Upgrade them together.'
-                : 'This worker is too old to be given anything to start. Update it to the server’s version.'}
-            </p>
-          )}
+          {/* The worker against this server: what differs, what that means, and what to do about it — said once, here. */}
+          {(!host.worker.match || update !== null) && <WorkerUpdate host={host} />}
           {!host.inContact && <p>Start <code>running-man-worker run</code> on the {noun}.</p>}
           {hostOsNote(host) && <p>{hostOsNote(host)}</p>}
           {host.offerings.length === 0 && (
@@ -297,7 +321,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
                 <dt>Per runner</dt>
                 <dd>
                   {host.perRunner !== null
-                    ? runnerLimitsText(host.perRunner)
+                    ? [runnerLimitsText(host.perRunner), cpuHintsText(host.perRunner)].filter((part) => part !== null).join(' · ')
                     : reportsRunnerLimits(host.worker.version)
                       ? `not reported: the worker cannot read its own setting, and starts no runner until it can. Run running-man-worker status on the ${noun} to see why.`
                       : 'not reported by the worker (one before 0.5.1 never does)'}
@@ -306,6 +330,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
                       ? 'Runner image user: not reported (a worker before 0.6.1 never does; otherwise, with the next check).'
                       : `Runner image user: ${imageUserText(host.lastCheck.imageUser, host.perRunner?.hardened ?? null)} · read from ${host.lastCheck.imageRef}`}
                   </div>
+                  {reserved && (reserved.kinds > 1 || reserved.warning) && <div>Reserved by every kind together, at their maximums: {reserved.text}.</div>}
                   <div>
                     Set on the {noun} with <code>running-man-worker resources</code> and <code>running-man-worker hardening</code>; it cannot be changed here.
                   </div>

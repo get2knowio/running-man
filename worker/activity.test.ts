@@ -312,6 +312,30 @@ describe("the sampler", () => {
     expect(s.sampler.report()).toEqual({ v: 1, intervalMs: 15_000, sources: { cpu: "os-cpus", memory: "vm_stat" }, samples: [] });
   });
 
+  test("a path on the machine's own volume, where one is named, is measured beside the engine's and sent under its own names; with none named nothing is asked or sent", async () => {
+    const { state, readers } = machine("darwin");
+    state.fs = { bsize: 4096, blocks: 1000, bavail: 100 };
+    const reading = await readMachine(readers, null, "/Users/ci");
+    expect(reading.disk).toBeNull();
+    expect(reading.machineDisk).toEqual({ freeBytes: 100 * 4096, totalBytes: 1000 * 4096 });
+    expect(state.asked.filter((entry) => entry.startsWith("statfs"))).toEqual(["statfs /Users/ci"]);
+    // Not named: the reading is what it always was, and the file system is not asked.
+    state.asked.length = 0;
+    expect(await readMachine(readers, null)).not.toHaveProperty("machineDisk");
+    expect(state.asked.filter((entry) => entry.startsWith("statfs"))).toEqual([]);
+
+    const clock = { at: 1_000_000 };
+    const named = createActivitySampler({ readers, now: () => clock.at, machinePath: "/Users/ci" });
+    await named.sample();
+    const report = named.report();
+    expect(report.samples[0]).toEqual({ agoMs: 0, machineDiskFreeBytes: 100 * 4096, machineDiskTotalBytes: 1000 * 4096 });
+    // The engine's disk was not measured, and is not said to have been.
+    expect(report.sources).toEqual({ cpu: "os-cpus", memory: "vm_stat" });
+    const plain = createActivitySampler({ readers, now: () => clock.at });
+    await plain.sample();
+    expect(plain.report().samples).toEqual([]);
+  });
+
   test("what the engine said goes with the report, and its disk with each sample once it is known", async () => {
     const s = sampler();
     s.state.fs = { bsize: 4096, blocks: 1000, bavail: 250 };

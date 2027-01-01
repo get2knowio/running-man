@@ -11,7 +11,7 @@ import { getHost, storeCheck, storeIsolation, requestCheck, type Host } from "..
 import { getSettings } from "../db/settings";
 import { AppError, type Core } from "./context";
 import { applyVerdict, isImageUnread, noteCheckPassed, noteUnreadImage } from "./hold";
-import { isEngineKind, isKnown } from "../../shared/offerings";
+import { hasOwnGates, isKnown } from "../../shared/offerings";
 import { judge, offeringState, offeringStates, primaryOffering } from "./offerings";
 import { checkArrived, checkOf, checkOffering, methodUnable, noteHostOs, othersUnchecked } from "./reconcile";
 
@@ -50,10 +50,10 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   else if (reason && classify(reason.code) === "transient") again = now + CHECK_RESEND_MS;
   // A kind whose separation is measured is measured again by itself while it passes too: a job is started only
   // on a test a few minutes old (the host holds the kind once its last test is older than fifteen).
-  else if (!reason && offered && isEngineKind(offering)) again = now + ENGINE_CHECK_EVERY_MS;
+  else if (!reason && offered && hasOwnGates(offering)) again = now + ENGINE_CHECK_EVERY_MS;
   // The check of another kind that is measured again by itself stays due when this one asks for nothing, or for later.
   for (const state of offeringStates(core.db, host.id)) {
-    const other = state.key !== offering && isEngineKind(state.key) ? checkOf(core, host, state.key) : null;
+    const other = state.key !== offering && hasOwnGates(state.key) ? checkOf(core, host, state.key) : null;
     if (other) again = Math.min(again ?? Infinity, other.at + ENGINE_CHECK_EVERY_MS);
   }
   // The latest check of each other offering is kept beside this one; of what the host has never offered, nothing is.

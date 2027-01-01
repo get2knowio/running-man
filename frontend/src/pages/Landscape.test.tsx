@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { LandscapeView, RunnerView, Snapshot, TargetView } from '../../../shared/snapshot'
+import type { LandscapeView, RunnerView, ScaleSetView, Snapshot, TargetView } from '../../../shared/snapshot'
 import { targetText } from '../../../shared/targets'
 import { apiFetch } from '../api/client'
 import AttentionStrip from '../components/AttentionStrip'
 import HostList from '../components/HostList'
-import { landscapeLede, servedToday } from '../components/landscapeText'
+import AvailabilityCard from '../components/AvailabilityCard'
+import { formatTime } from '../components/format'
+import { asOf, landscapeLede, servedToday } from '../components/landscapeText'
+import TargetList from '../components/TargetList'
 import RunnerList from '../components/RunnerList'
+import { OUTCOMES } from '../components/runnerState'
 import { NARROW } from '../components/useNarrow'
 import RollupTiles from '../components/RollupTiles'
 import { parseScope, SCOPE_KEY, scopeValue, targetsIn } from '../components/scope'
 import { emptyActivity } from '../test/activity'
-import { cloudSummary, cloudView, destinationSpend, fakeCloudApi, hostView, landscapeFor, linuxHost, NOW, offeringView, runnerView, snapshot, spendView, x64Offering } from '../test/fixtures'
+import { cloudSummary, cloudView, destinationSpend, fakeCloudApi, heartbeatView, hostView, stateView, workerView, landscapeFor, linuxHost, NOW, offeringView, runnerView, snapshot, spendView, x64Offering } from '../test/fixtures'
 import { WithState } from '../test/WithState'
 import Dashboard from './Dashboard'
 
@@ -190,6 +194,70 @@ describe('what needs a look', () => {
   })
 })
 
+describe('scale sets on the page (011)', () => {
+  const set = (jobs: Partial<ScaleSetView['jobs']> = {}): ScaleSetView => ({
+    id: 'ss_1', targetId: 'tgt_2', account: 'acme', kind: 'linux/arm64/docker-container', runsOn: 'running-man-linux-arm64', mode: 'beside',
+    state: 'listening', sentence: 'Listening.', noHostBecause: null, action: null, holdCode: null, experimental: true,
+    session: { since: NOW - 3_600_000, lostAt: null, lastMessageAt: NOW - 60_000, failures: 0, lastError: null },
+    totals: { assigned: 1, running: 0, at: NOW - 60_000 },
+    jobs: { waiting: 1, running: 0, oldestWaitingAt: NOW - 700_000, takenBack: 2, waitingBecause: 'no_free_slot', noRunner: { count: 0, since: null, lastOffer: 0, line: null }, ...jobs },
+    capacity: { reported: 0, offered: 0 }, offer: { state: 'owed', sharedWith: 1, line: 'job assigned, waiting for a slot', givingWay: false }, sharing: { rule: 'all', note: null }, place: { waiting: 0, since: null, line: null, takenBack: 0, takenBackLine: null }, removal: null, accountLimit: { id: 7002, max: null, live: 0 },
+    runners: { starting: 0, idle: 0, busy: 0 }, canRecreate: false, canClear: false,
+  })
+
+  it('switched off: the page has no such section, and nothing else moves', async () => {
+    await show(several())
+    expect(screen.queryByRole('region', { name: /Scale sets/ })).toBeNull()
+  })
+
+  it('switched on: the section stands beneath the hosts and accounts and above cost', async () => {
+    await show(several({ scaleSets: [set()] }))
+    const section = screen.getByRole('region', { name: /Scale sets/ })
+    const follows = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(document.getElementById('target-tgt_2')!, section)).toBe(true)
+    expect(follows(section, document.getElementById('cloud-tiles')!)).toBe(true)
+    expect(follows(screen.getByRole('heading', { name: 'Activity' }), section)).toBe(true)
+  })
+
+  it('the accounts section shows a scale set as one more way in for its organization: its name, how it stands to the free slots, its runners', async () => {
+    await show(several({ scaleSets: [set()] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: job assigned, waiting for a slot')
+    expect(within(line as HTMLElement).getByRole('link').getAttribute('href')).toBe('#scale-set-ss_1')
+    // Beneath its own organization, not another account.
+    expect(document.getElementById('target-tgt_2')!.closest('.src-block')!.contains(line) || document.getElementById('target-tgt_2')!.contains(line)).toBe(true)
+  })
+
+  it('that line says why no runner can be started when its host is drained for an update, in the words the host\'s row uses', async () => {
+    const drained: ScaleSetView = { ...set({ waiting: 0 }), state: 'no_host', noHostBecause: 'updating', offer: { state: null, sharedWith: 0, line: null, givingWay: false } }
+    await show(several({ scaleSets: [drained] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: no host: draining for an update')
+  })
+
+  it('that line names its runners when it has some, and more than one job that waits', async () => {
+    const busy = { ...set({ waiting: 2 }), runners: { starting: 1, idle: 0, busy: 2 } }
+    await show(several({ scaleSets: [busy] }))
+    const line = [...document.querySelectorAll('.src-group')].find((entry) => entry.textContent?.startsWith('Scale set'))!
+    expect(line.textContent).toBe('Scale set running-man-linux-arm64, for jobs that name it: job assigned, waiting for a slot · 2 busy · 1 starting · 2 jobs given to it without a runner')
+  })
+
+  it('a job stuck with no runner is in the strip at the top, and its link meets the scale set, opened, saying it', async () => {
+    const line = '1 job is on the third assignment with no runner. GitHub will not offer such a job again: it stays assigned here and shows as queued at GitHub. Free a slot of this kind, or cancel the run.'
+    const made = several({ scaleSets: [set({ noRunner: { count: 1, since: NOW - 120_000, lastOffer: 1, line } })] })
+    made.landscape = landscapeFor(made, { attention: [{ kind: 'scale_set', ref: 'ss_1', name: 'acme · running-man-linux-arm64', line: '1 job on the third assignment with no runner: GitHub will not offer it again; free a slot or cancel the run' }] })
+    await show(made)
+    const strip = screen.getByRole('status', { name: 'What needs a look' })
+    expect(strip).toHaveTextContent('1 thing needs a look')
+    const link = within(strip).getByRole('link')
+    expect(link.getAttribute('href')).toBe('#scale-set-ss_1')
+    const row = document.getElementById('scale-set-ss_1') as HTMLDetailsElement
+    expect(row).not.toBeNull()
+    expect(row.open).toBe(true)
+    expect(row).toHaveTextContent(line)
+  })
+})
+
 describe('runners, by host', () => {
   it('each runner stands under its host and says whom it serves: the repository of its job, or what it is ready for', async () => {
     await show(several())
@@ -277,17 +345,47 @@ describe('accounts and repositories', () => {
     expect(row).toHaveTextContent('Its jobs are not being looked at: the installation of the App on its account is suspended. What is waiting there is not known.')
   })
 
-  it('the same reason for the next repository of a group is not spelled out twice, and a repository not looked at is not also called behind', async () => {
+  it('suspended or not answering: the row shows what was last seen waiting with its age, never as current and never dropped; the Availability card says the same, in the same words', async () => {
+    expect(asOf('3 waiting', NOW - 2 * 3_600_000, NOW)).toBe('3 waiting, as of 2 h ago')
+    const made = several({ cloud: cloudSummary() })
+    const view = landscapeFor(made)
+    const since = NOW - 3 * 3_600_000
+    Object.assign(view.senders[1]!.targets[0]!.repositories[0]!, { waiting: null, notLookedAt: 'installation_suspended', notLookedAtSince: since, lastSeen: { waiting: 3, at: NOW - 2 * 3_600_000 } })
+    Object.assign(view.senders[1]!.targets[0]!.repositories[1]!, { waiting: null, notLookedAt: 'installation_suspended', notLookedAtSince: since, lastSeen: { waiting: 0, at: NOW - 2 * 3_600_000 } })
+    made.landscape = { ...view, at: NOW }
+    const fake = fakeCloudApi({ view: cloudView({ notLookedAt: [{ repository: 'acme/api', reason: 'installation_suspended', since }, { repository: 'acme/web', reason: 'installation_suspended', since }] }) })
+    render(<WithState initial={made} at={new Date(NOW).toISOString()}><AvailabilityCard api={fake.api} /><TargetList /></WithState>)
+    const card = await screen.findByLabelText('Not being looked at')
+    const [, first, second] = within(screen.getByRole('table', { name: 'Repositories of acme' })).getAllByRole('row')
+    // The row: the count that was, with when, and never as a bare number.
+    expect(within(first!).getAllByRole('cell')[0]!.textContent).toBe('3 waiting, as of 2 h ago')
+    // Nothing was waiting there: nothing to carry, and it reads as any repository not looked at.
+    expect(within(second!).getAllByRole('cell')[0]!.textContent).toBe('not looked at')
+    // Why, and since when: once for the account's repositories, on no row.
+    expect(screen.getAllByText('None of acme’s 2 repositories is being looked at since 3 h ago: the installation of the App on its account is suspended. What is waiting in them now is not known.')).toHaveLength(1)
+    for (const row of [first, second]) expect(row).not.toHaveTextContent('Its jobs are not being looked at')
+    // The card: the same count and the same age, by the same words.
+    expect(card).toHaveTextContent('Last seen: acme/api 3 waiting, as of 2 h ago.')
+    expect(card).toHaveTextContent(`acme/api (since ${formatTime(since)}: the installation of the App on its account is suspended)`)
+    expect(card).not.toHaveTextContent('acme/web 0 waiting')
+    // The account's own line counts nothing of it as waiting now.
+    expect(screen.queryByText('3 waiting')).toBeNull()
+  })
+
+  it('the same reason for several repositories of an account is said once for all of them, and a repository not looked at is not also called behind', async () => {
     const made = several()
     const view = landscapeFor(made)
     for (const repo of view.senders[1]!.targets[0]!.repositories) Object.assign(repo, { waiting: null, notLookedAt: 'installation_suspended', behind: true })
     made.landscape = view
     await show(made)
     const [, first, second] = within(screen.getByRole('table', { name: 'Repositories of acme' })).getAllByRole('row')
-    expect(first).toHaveTextContent('Its jobs are not being looked at: the installation of the App on its account is suspended.')
-    expect(first).not.toHaveTextContent('have not all been looked at lately')
-    expect(second).toHaveTextContent('not looked at')
-    expect(second).toHaveTextContent('Not looked at either, for the same reason.')
+    expect(screen.getAllByText('None of acme’s 2 repositories is being looked at: the installation of the App on its account is suspended. What is waiting in them now is not known.')).toHaveLength(1)
+    for (const row of [first, second]) {
+      // Waiting, running, today, runners: four cells, and no fifth with a sentence.
+      expect(within(row!).getAllByRole('cell')).toHaveLength(4)
+      expect(within(row!).getAllByRole('cell')[0]!.textContent).toBe('not looked at')
+      expect(row).not.toHaveTextContent('have not all been looked at lately')
+    }
   })
 
   it('a job that waits for labels no host offers is said on its repository', async () => {
@@ -358,7 +456,7 @@ describe('one block per account', () => {
   const labs = (id: string, repo: string, overrides: Partial<TargetView> = {}) =>
     target({ id, account: 'labs', primary: false, fallback: 'permission_missing', repositories: [{ id: Number(id.slice(4)) + 40, fullName: `labs/${repo}`, primary: false }], runners: { idle: 0, busy: 0, starting: 0 }, ...overrides })
 
-  it('an organization served repository by repository is one block with its repositories in one table, and each place beneath it', async () => {
+  it('an organization served repository by repository is one block with its repositories in one table, and each slot beneath it', async () => {
     await show(several({ targets: [target(), labs('tgt_5', 'firmware'), labs('tgt_6', 'tools', { waiting: 1 })] }))
     expect(screen.getByRole('heading', { name: '3 repositories of 2 accounts send jobs here' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent).filter((name) => name === 'labs')).toHaveLength(1)
@@ -409,7 +507,7 @@ describe('served today is the day of the clock the page is read on', () => {
 describe('a host says its worker\'s version on its row only when that costs something', () => {
   const marks = () => [...document.querySelectorAll('.host-attention')].map((mark) => mark.getAttribute('title'))
   const listed = (worker: { version: string; match: boolean; supported: boolean }, server: string) =>
-    render(<WithState initial={snapshot({ hosts: [hostView({ worker })], versions: { server } })}><HostList /></WithState>)
+    render(<WithState initial={snapshot({ hosts: [hostView({ worker: workerView({ ...worker, relation: worker.match ? 'same' : 'behind' }) })], versions: { server } })}><HostList /></WithState>)
 
   it('another patch of the same release says nothing on the row; the opened row still states both versions', () => {
     listed({ version: '0.9.0', match: false, supported: true }, '0.9.1')
@@ -460,6 +558,48 @@ describe('on a phone the lists are folded to one line each', () => {
     await waitFor(() => expect(within(within(acmeRow).getByRole('table', { name: 'Repositories of acme' })).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['api', 'web']))
     // The header still counts everything.
     expect(rail()).toEqual(['3runners', '1busy', '2idle', '2jobs waiting'])
+  })
+
+  it('an opened account shows its repositories; its settings open on their own control', async () => {
+    await show(several())
+    const acmeRow = document.getElementById('target-tgt_2')!
+    const details = acmeRow.querySelector('details') as HTMLDetailsElement
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    await waitFor(() => expect(within(within(acmeRow).getByRole('table', { name: 'Repositories of acme' })).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['api', 'web']))
+    // Pause, minimum and maximum are there, behind "Settings", which is closed.
+    const settings = within(acmeRow).getByText('Settings').closest('details') as HTMLDetailsElement
+    expect(settings.open).toBe(false)
+    expect(settings).toContainElement(within(acmeRow).getByRole('form', { name: 'Minimum and maximum for acme', hidden: true }))
+    expect(settings).toContainElement(within(acmeRow).getByRole('button', { name: 'Pause', hidden: true }))
+    // The repositories come first, and are not inside it.
+    expect(settings).not.toContainElement(within(acmeRow).getByRole('table', { name: 'Repositories of acme' }))
+    expect(within(acmeRow).getByRole('table').compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('an account that needs a look opens with its settings open: what is wrong and what to do are in them', async () => {
+    await show(several({ targets: [target(), acme({ state: 'suspended' })] }))
+    const acmeRow = document.getElementById('target-tgt_2')!
+    expect((acmeRow.querySelector('details') as HTMLDetailsElement).open).toBe(true)
+    expect((within(acmeRow).getByText('Settings').closest('details') as HTMLDetailsElement).open).toBe(true)
+    expect(within(acmeRow).getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('recent runners are a short block each — name, state, whom it serves, since when — with the rest behind its own disclosure, in the reading order', () => {
+    const ended = runnerView({ id: 'rnr_8', name: 'rm-old', display: 'finished', endedAt: NOW, stateChangedAt: NOW - 60_000, outcome: 'finished_after_job', containerRemoved: true, registrationRetired: true, target: forAcme, jobFrom: { repository: 'acme/web', workflow: 'tests', url: null }, stateReason: 'It ended by itself.' })
+    render(<WithState initial={several()}><RunnerList title="Recent runners" runners={[ended, runnerView({ id: 'rnr_9', name: 'rm-live', target: forOcto })]} /></WithState>)
+    expect(screen.queryByRole('table')).toBeNull()
+    const [block, live] = within(screen.getByRole('list', { name: 'Recent runners' })).getAllByRole('listitem')
+    const fold = block!.querySelector('details') as HTMLDetailsElement
+    expect(fold.open).toBe(false)
+    expect(fold.querySelector('summary')!.textContent).toBe(`rm-oldfinishedacme/webtests since ${formatTime(NOW - 60_000)}`)
+    expect(within(fold.querySelector('summary')!).getByRole('link', { name: 'rm-old' })).toHaveAttribute('href', '/runners/rnr_8')
+    // The rest is in the page, after the summary, as terms and what each is.
+    const rest = [...fold.querySelectorAll('dl > div')].map((line) => [line.querySelector('dt')!.textContent, line.querySelector('dd')!.textContent])
+    expect(rest).toEqual([['Host', 'Build Mac'], ['Outcome', OUTCOMES.finished_after_job], ['Job result', 'unknown'], ['Details', 'It ended by itself.']])
+    // A runner that can be stopped is not left folded: its button is in reach.
+    expect((live!.querySelector('details') as HTMLDetailsElement).open).toBe(true)
+    expect(within(live!).getByRole('button', { name: 'Stop rm-live' })).toBeInTheDocument()
   })
 
   it('the cloud cards stay closed on a phone for a warning alone, and their line counts the warnings', () => {
@@ -604,8 +744,18 @@ describe('cost and cloud', () => {
     expect(screen.getByText(/^Cloud switch and availability/).closest('details')!.querySelector('summary')!.textContent).toBe('Cloud switch and availability')
   })
 
-  it('the cards are opened when the switch wants a decision', () => {
+  it('at full width too the cards open by themselves only for what cannot wait: a warning alone is counted on their line', () => {
     tiles(several({ cloud: cloudSummary({ warnings: [{ code: 'over_budget', name: null, threshold: 100 }] as never }) }))
-    expect((screen.getByText(/^Cloud switch and availability/).closest('details') as HTMLDetailsElement).open).toBe(true)
+    const cards = () => screen.getByText(/^Cloud switch and availability/).closest('details') as HTMLDetailsElement
+    expect(cards().open).toBe(false)
+    expect(cards().querySelector('summary')).toHaveTextContent('Cloud switch and availability of octo/private-repo · 1 warning')
+    // New jobs going somewhere else than the own runners cannot wait.
+    cleanup()
+    tiles(several({ cloud: cloudSummary({ state: stateView({ kind: 'destination' }) }) }))
+    expect(cards().open).toBe(true)
+    // Nor can a heartbeat that has stopped.
+    cleanup()
+    tiles(several({ heartbeat: heartbeatView({ status: 'stopped' }) }))
+    expect(cards().open).toBe(true)
   })
 })

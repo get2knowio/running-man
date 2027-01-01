@@ -6,6 +6,8 @@
  */
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
+import { dirname, join } from "path";
+import { parseReleaseRunnerImage } from "../../shared/runner-image";
 import { parseSums, releaseUrl, SCRIPT_ASSET, WORKER_ASSETS, isSha256 } from "../../shared/release";
 import type { SetupOffer } from "../../shared/snapshot";
 import { VERSION } from "../../shared/version";
@@ -15,6 +17,18 @@ export interface ReleaseManifest {
   sums: Map<string, string>;
   /** SHA-256 of the manifest itself: what the script checks the release's `SHA256SUMS` against. */
   sumsSha256: string;
+}
+
+/**
+ * The runner image this server was released with, by digest: `RUNNER_IMAGE`, beside the manifest, which the
+ * release workflow writes from the digest it has just pushed. Null for a server not built from a release.
+ */
+export function readReleasedRunnerImage(manifestPath: string): string | null {
+  try {
+    return parseReleaseRunnerImage(readFileSync(join(dirname(manifestPath), "RUNNER_IMAGE"), "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 /** The manifest this image was built with; null for a server not built from a release (a checkout). */

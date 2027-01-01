@@ -11,8 +11,9 @@ import { LINUX_ARM64, LINUX_ARM64_SBX } from "../shared/offerings";
 import { HELD_CHECK_RESEND_MS } from "../shared/recovery";
 import type { Snapshot } from "../shared/snapshot";
 import { launchGate } from "../src/core/reconcile";
+import { listActiveHosts } from "../src/db/hosts";
 import { listSlotRunners } from "../src/db/runners";
-import { capacityPath, createHarness, selectRepo, soleHost, type Harness } from "../tests/support";
+import { capacityPath, createHarness, pairHost, selectRepo, soleHost, standInOf, type Harness } from "../tests/support";
 import { LICENCE_CONSTRAINT, engineRoot, noteBlocked } from "./engine-config";
 import { closeWritableScript, HOME_WRITABLE_MARK, RUNNER_LAUNCH_SCRIPT } from "./docker";
 import { cli, pairingToken, withCode } from "./harness";
@@ -360,14 +361,16 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     expect(JSON.stringify(w.events)).not.toContain(secret);
     expect(w.bodies.filter((body) => body.includes(secret))).toEqual([]);
     expect(w.c.output()).not.toContain(secret);
-    expect(existsSync(journalPath(w.c.io.home)) ? readFileSync(journalPath(w.c.io.home), "utf8") : "").not.toContain(secret);
-    for (const file of readdirSync(join(w.c.io.home, ".config", "running-man"))) {
-      const path = join(w.c.io.home, ".config", "running-man", file);
-      if (!readdirSync(join(path, ".."), { withFileTypes: true }).find((entry) => entry.name === file)!.isFile()) continue;
-      expect(readFileSync(path, "utf8")).not.toContain(secret);
-    }
     expect(mac.calls.map((call) => call.argv.join(" ")).join("\n")).not.toContain(secret);
+    // What the worker keeps on disk is read once it has stopped. While it runs it replaces its files by writing
+    // a new one beside the old and renaming it, so a file listed one moment is gone the next: read then, a
+    // listing and a second look at it disagreed (the name was no longer there), and the test failed on that
+    // and not on anything it is about.
     await w.finish();
+    expect(existsSync(journalPath(w.c.io.home)) ? readFileSync(journalPath(w.c.io.home), "utf8") : "").not.toContain(secret);
+    const kept = readdirSync(join(w.c.io.home, ".config", "running-man"), { withFileTypes: true }).filter((entry) => entry.isFile());
+    expect(kept.length).toBeGreaterThan(0);
+    for (const entry of kept) expect(readFileSync(join(w.c.io.home, ".config", "running-man", entry.name), "utf8")).not.toContain(secret);
   });
 
   test("a job across a restart of the worker: its sandbox is found by name, kept, and ended and removed when the job is over", async () => {
@@ -875,5 +878,67 @@ describe("the owner's commands", () => {
     const c = cli(h, new FakeLinux());
     expect(await main(["engine", "sbx", "enable", "--sbx-path", "/usr/bin/true"], c.io)).toBe(EXIT.refused);
     expect(c.output()).toContain("for an Apple Silicon Mac");
+  });
+});
+
+describe("a claim the server refuses", () => {
+  // One rule for every kind that makes its runner ready before the claim (worker/loop.ts; a macOS guest in
+  // tart-loop.test.ts): what was made ready for a refused claim is taken down at once, whether or not it would
+  // outlive the worker. Here the server's own refusal, a label that comes to collide between the start and the
+  // claim, and that the removal is issued once: the next start finds nothing of it to remove again.
+  test("the engine kind's sandbox is removed at the refusal, once: the next start has nothing of it to remove", async () => {
+    const { h, mac, c } = await paired();
+    const own = soleHost(h.db)!.id;
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    expect(await main(["limit", "--offering", LINUX_ARM64_SBX, "1"], c.io)).toBe(EXIT.ok);
+    mac.sbxCalls.length = 0;
+    const polls: unknown[] = [];
+    let refused: { status: number; sandboxes: string[] } | null = null;
+    const forward = c.io.fetch!;
+    c.io.fetch = async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/poll")) polls.push(null);
+      if (!path.endsWith("/claim") || refused !== null) return forward(url, init);
+      // Between the start and the claim something changes on the server's side that makes it refuse.
+      const other = listActiveHosts(h.db).find((host) => host.name === "older")!;
+      h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["sbx-sandbox"]), other.id]);
+      const answer = await forward(url, init);
+      refused = { status: answer.status, sandboxes: mac.names() };
+      return answer;
+    };
+    const done = main(["run"], c.io);
+    const host = () => listActiveHosts(h.db).find((entry) => entry.id === own)!;
+    await until(() => host().offeringsReportedAt !== null && launchGate(h.core, host(), LINUX_ARM64) === null);
+    await until(async () => {
+      const before = polls.length;
+      mac.elapse(ENGINE_EVERY_MS + 1);
+      await until(() => polls.length > before + 1);
+      await h.reconciler.tick();
+      return launchGate(h.core, host(), LINUX_ARM64_SBX) === null;
+    });
+    await pairHost(h, { standIn: standInOf("linux-arm64", 1), name: "older", deploymentLabel: "older-host" });
+    expect((await h.operator("PUT", capacityPath(h, own, LINUX_ARM64_SBX), { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await h.reconciler.tick(), refused !== null));
+    expect(refused!.status).toBe(409);
+    // A sandbox had been made ready for it.
+    expect(refused!.sandboxes).toHaveLength(1);
+    const [name] = refused!.sandboxes;
+    await until(() => c.output().includes("Claim refused:"));
+    const removals = () => mac.sbxArgs().filter((args) => args[0] === "rm" && args.includes(name!));
+    await until(() => !mac.names().includes(name!));
+    expect(removals()).toEqual([["rm", "--force", name!]]);
+    expect(c.output()).not.toContain("could not be seen to be removed");
+    for (let i = 0; i < 10; i++) await h.reconciler.tick();
+    expect(removals()).toHaveLength(1);
+    c.stop.abort();
+    await done;
+    // The next start finds no sandbox of that runner, and issues no second removal.
+    const again = new AbortController();
+    const before = polls.length;
+    const next = main(["run"], { ...c.io, signal: again.signal });
+    await until(() => polls.length > before + 1);
+    expect(removals()).toHaveLength(1);
+    again.abort();
+    await next;
   });
 });

@@ -22,13 +22,13 @@ describe("the meter of a host's slots", () => {
   });
 
   test("a spare slot is a pale filled part of the track, and no segment has an outline: an outlined box beside \"0 busy\" read as a character the font could not draw", () => {
-    expect(rule(".slot")).toContain("background: #e6e9ee");
+    expect(rule(".slot")).toContain("background: var(--slot-empty)");
     for (const selector of [".slot", ".slot-busy", ".slot-idle", ".slot-starting", ".slot-wanted"]) expect(rule(selector)).not.toMatch(/box-shadow|border|outline/);
   });
 
   test("a busy and an idle slot keep their colours", () => {
-    expect(rule(".slot-busy")).toContain("background: var(--info)");
-    expect(rule(".slot-idle")).toContain("background: #3fa46c");
+    expect(rule(".slot-busy")).toContain("background: var(--busy)");
+    expect(rule(".slot-idle")).toContain("background: var(--idle)");
   });
 });
 

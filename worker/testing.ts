@@ -1,4 +1,5 @@
 /** A fake Mac, and a fake Linux machine, each with a fake Docker engine, for worker tests. */
+import { DEFAULT_RUNNER_IMAGE } from "../shared/runner-image";
 import type { JournalEntry } from "../shared/protocol";
 import type { CommandResult, CommandRunner, RunOptions } from "./exec";
 import type { Journal } from "./journal";
@@ -37,7 +38,11 @@ export class FakeMac implements CommandRunner {
   engine: Record<string, unknown> = { OSType: "linux", Architecture: "aarch64", ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
   /** `Config.User` of every image; undefined for an image built with no USER. */
   imageUser: string | undefined = "runner";
-  images: Record<string, FakeImage> = { "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] } };
+  /** GitHub's runner image, and this build's default: Running Man's own, which has the same two builds. */
+  images: Record<string, FakeImage> = {
+    "ghcr.io/actions/actions-runner:latest": { local: "arm64", remote: ["amd64", "arm64"] },
+    [DEFAULT_RUNNER_IMAGE]: { local: "arm64", remote: ["amd64", "arm64"] },
+  };
   binary = { uname: "aarch64", elf: " b7 00" };
   /** What a runner's container wrote on standard error by the time it ended. */
   runnerStderr = "";
@@ -369,7 +374,10 @@ export class FakeLinux extends FakeMac {
     this.endpoint = "unix:///var/run/docker.sock";
     this.engine = { OSType: "linux", Architecture: machine.unameM, ServerVersion: "29.1.0", NCPU: 10, MemTotal: 16 * 1024 ** 3 };
     const image = arch === "x64" ? "amd64" : "arm64";
-    this.images = { "ghcr.io/actions/actions-runner:latest": { local: image, remote: ["amd64", "arm64"] } };
+    this.images = {
+      "ghcr.io/actions/actions-runner:latest": { local: image, remote: ["amd64", "arm64"] },
+      [DEFAULT_RUNNER_IMAGE]: { local: image, remote: ["amd64", "arm64"] },
+    };
     this.binary = arch === "x64" ? { uname: "x86_64", elf: " 3e 00" } : { uname: "aarch64", elf: " b7 00" };
     this.imageId = "sha256:" + (arch === "x64" ? "c" : "a").repeat(64);
   }
@@ -410,4 +418,34 @@ export async function until(condition: () => boolean | Promise<boolean>, timeout
     if (Date.now() > deadline) throw new Error("Condition not met in time");
     await Bun.sleep(5);
   }
+}
+
+/**
+ * A timer that never fires by itself (issue #131): each wait the loop asks for is recorded, with whatever the
+ * test wants noted beside it at that moment, and ends only when the test ends it. No real time is waited for.
+ */
+export function heldTimer<Note = undefined>(note: () => Note = () => undefined as Note) {
+  type Wait = { ms: number; note: Note; state: "waiting" | "fired" | "cancelled"; fire: () => void };
+  const waits: Wait[] = [];
+  const timer = (ms: number, fire: () => void): (() => void) => {
+    const wait: Wait = { ms, note: note(), state: "waiting", fire };
+    waits.push(wait);
+    return () => {
+      if (wait.state === "waiting") wait.state = "cancelled";
+    };
+  };
+  return {
+    timer,
+    /** Every wait asked for, in order: how long, and what was noted when it was asked. */
+    waits,
+    /** The waits nobody has ended yet. */
+    waiting: () => waits.filter((wait) => wait.state === "waiting"),
+    /** Ends the one wait that is open, as its time passing would. More than one, or none, is the test's mistake. */
+    fire() {
+      const open = waits.filter((wait) => wait.state === "waiting");
+      if (open.length !== 1) throw new Error(`Expected one open wait, found ${open.length}`);
+      open[0]!.state = "fired";
+      open[0]!.fire();
+    },
+  };
 }

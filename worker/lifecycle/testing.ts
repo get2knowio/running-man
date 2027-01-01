@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "os";
 import { join } from "path";
 import { LIFECYCLE } from "../../shared/lifecycle";
-import { SUMS_FILE, WORKER_ASSETS } from "../../shared/release";
+import { DEFAULT_RELEASE_BASE, SUMS_FILE, WORKER_ASSETS } from "../../shared/release";
 import { VERSION } from "../../shared/version";
 import type { Harness } from "../../tests/support";
 import type { FetchLike } from "../client";
@@ -41,7 +41,7 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
   /** Whether the user is in the engine's group: an operator's own login often is not. */
   mayUseEngine = false;
   sudo: "present" | "missing" | "declines" = "present";
-  unit = { enabled: false, active: false, reloads: 0, starts: 0 };
+  unit = { enabled: false, active: false, reloads: 0, starts: 0, failed: false, show: "" };
   /** What starting the service does on this machine: by default the worker reports to the server at once. */
   onStart?: () => void | Promise<void>;
   /**
@@ -143,10 +143,15 @@ export class FakeLinuxHost extends FakeLinux implements Machine {
     if (path === "journalctl") return ok("Started Running Man worker.\n");
     if (path === "systemctl") {
       const [verb] = args;
-      if (this.uid !== "0" && verb !== "is-active" && verb !== "is-enabled") return failed("Failed to start: Interactive authentication required.");
+      if (this.uid !== "0" && !["is-active", "is-enabled", "is-failed", "show"].includes(verb!)) return failed("Failed to start: Interactive authentication required.");
       if (verb === "daemon-reload") this.unit.reloads++;
       if (verb === "is-active") return this.unit.active ? ok() : failed("", 3);
       if (verb === "is-enabled") return this.unit.enabled ? ok() : failed("", 1);
+      if (verb === "is-failed") return this.unit.failed ? ok() : failed("", 1);
+      if (verb === "show") return ok(this.unit.show);
+      if (verb === "reset-failed") this.unit.failed = false;
+      // Past its bound, a unit refuses a start until its failed state was cleared.
+      if ((verb === "start" || verb === "restart") && this.unit.failed) return failed("Job for running-man-worker.service failed.\nStart request repeated too quickly.");
       if (verb === "enable") this.unit.enabled = true;
       if (verb === "disable") this.unit.enabled = false;
       if (verb === "start" || verb === "restart") {
@@ -210,7 +215,23 @@ export function lifecycle<M extends FakeLinuxHost | FakeMacHost = FakeLinuxHost>
   /** Everything every process printed, in order: where a secret would show. */
   const everything: string[] = [];
   const escalations: Array<{ argv: string[]; stdin?: string }> = [];
-  const fetch: FetchLike = async (url, init) => h.app.request(new URL(url).pathname, init);
+  /** What a test puts in front of the server: an answer of its own for a request, or null to let the server answer. */
+  const between: { answer: ((path: string, init: RequestInit) => Response | null) | null } = { answer: null };
+  /** Releases published at the project's release address, by version: the directory each is served from (`publish`). */
+  const published = new Map<string, string>();
+  /** Every address of the project's release that was asked for, in order. */
+  const fetched: string[] = [];
+  const fetch: FetchLike = async (url, init) => {
+    const address = String(url);
+    if (address.startsWith(`${DEFAULT_RELEASE_BASE}/`)) {
+      fetched.push(address);
+      const [tag, file] = address.slice(DEFAULT_RELEASE_BASE.length + 1).split("/");
+      const directory = published.get((tag ?? "").replace(/^v/, ""));
+      if (directory && file && existsSync(join(directory, file))) return new Response(readFileSync(join(directory, file)));
+      if (published.size > 0) return new Response("Not Found", { status: 404 });
+    }
+    return between.answer?.(new URL(url).pathname, init) ?? h.app.request(new URL(url).pathname, init);
+  };
   const stop = new AbortController();
   // The program the operator starts: downloaded beside its checksums, as the script leaves it.
   const download = mkdtempSync(join(tmpdir(), "rm-download-"));
@@ -219,7 +240,13 @@ export function lifecycle<M extends FakeLinuxHost | FakeMacHost = FakeLinuxHost>
   writeFileSync(join(download, LIFECYCLE.program), programBytes(VERSION), { mode: 0o755 });
   writeFileSync(join(download, SUMS_FILE), sums(VERSION));
 
+  /** What a test states of the release this worker is: left empty, the release's own. */
+  const settings: { updateFloor?: string | null } = {};
+  /** Every request any command of this machine sent, to the server or to a release, in order. */
+  const requests: string[] = [];
+  const counted: FetchLike = (url, init) => (requests.push(String(url)), fetch(url, init));
   const ioFor = (program: string, home: string, stdin: string | undefined, sink: { out: string[]; err: string[] }): Io => ({
+    ...(settings.updateFloor !== undefined ? { updateFloor: settings.updateFloor } : {}),
     runner: machine,
     env: linux ? {} : { PATH: join(userHome, "bin") },
     processArch: linux ? machine.arch : "arm64",
@@ -229,7 +256,7 @@ export function lifecycle<M extends FakeLinuxHost | FakeMacHost = FakeLinuxHost>
     program,
     out: (line) => (sink.out.push(line), everything.push(line)),
     err: (line) => (sink.err.push(line), everything.push(line)),
-    fetch,
+    fetch: counted,
     signal: stop.signal,
     delayMs: 5,
     clocks: machine.clocks,
@@ -279,6 +306,7 @@ export function lifecycle<M extends FakeLinuxHost | FakeMacHost = FakeLinuxHost>
     everything,
     escalations,
     answers,
+    between,
     stop,
     program: join(download, LIFECYCLE.program),
     io: (program = join(download, LIFECYCLE.program), stdin?: string) => ioFor(program, linux && machine.uid === "0" ? join(root, "root") : userHome, stdin, { out, err }),
@@ -306,6 +334,13 @@ export function lifecycle<M extends FakeLinuxHost | FakeMacHost = FakeLinuxHost>
       writeFileSync(join(directory, SUMS_FILE), change.sums ?? sums(version));
       return directory;
     },
+    /** The same release, published at the project's release address: what a host that can reach it fetches without `--from`. */
+    publish(version: string, change: { asset?: string; sums?: string } = {}): void {
+      published.set(version, this.release(version, change));
+    },
+    fetched,
+    settings,
+    requests,
     /** The installed program, as the operator would call it by name. */
     installed: () => (linux ? join(root, LIFECYCLE.linux.programRoot, "current", LIFECYCLE.program) : join(userHome, "Library", "Application Support", "running-man", "current", LIFECYCLE.program)),
     output: () => [...out, ...err].join("\n"),

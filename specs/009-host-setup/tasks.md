@@ -33,7 +33,7 @@
 - [x] T006 [P] Create `shared/release.ts`: the asset name for a measured operating system, architecture and — on Linux x64 — processor flags (two builds; contract §9), the checksum file's parser, the release address for a version from a base, the version pattern, and the refusal for any other machine; tests in `shared/release.test.ts` (FR-020, FR-022)
 - [x] T007 Create `worker/lifecycle/report.ts`: the step reporter — one plain line and, with `--json`, one record per step, both scrubbed; a step cannot end without a result of the contract; exit code from the results; tests in `worker/lifecycle/report.test.ts` (FR-008, FR-010, FR-028)
 - [x] T008 Create `scripts/lifecycle-vectors.ts` and the first files of `protocol/host-lifecycle/` (`steps.json`, `reasons.json`, `constants.json`, `vectors/proposal.json`) generated from `shared/lifecycle.ts` and `shared/proposal.ts`, with `--check` failing when they are stale and a test that no file in it names a construct of one programming language; add the check to `.github/workflows/test.yml` (FR-009, FR-011, SC-011; contract §7, §8)
-- [ ] T009 Extend `worker/platform/index.ts`, `worker/platform/linux.ts` and `worker/platform/darwin.ts` with the interfaces of `contracts/worker-cli.md` "The platform layer": privileges, accounts, program root, making a program runnable, processor level; every command through the injected runner; tests in `worker/platform/linux.test.ts` and `worker/platform/darwin.test.ts` against recorded output (FR-020, FR-035, FR-044)
+- [ ] T009 Extend `worker/platform/index.ts`, `worker/platform/linux.ts` and `worker/platform/darwin.ts` with the interfaces of `contracts/worker-cli.md` "The platform layer": privileges, accounts, program root, making a program runnable, processor level; every command through the injected runner; tests in `worker/platform/linux.test.ts` and `worker/platform/darwin.test.ts` against recorded output (FR-020, FR-035, FR-044) — **Reconciled 2026-12-31:** not built (see "Not done" below): #179
 - [x] T010 Create `worker/lifecycle/layout.ts`: `versions/<v>/`, `current`, `known-good`, `install.json`; staging; the switch as one rename of a link; pruning to two versions; tests in `worker/lifecycle/layout.test.ts` including an interruption between every two file operations (FR-045, FR-048)
 - [x] T011 [P] Create `worker/lifecycle/release.ts`: `ReleaseSource` — fetch an asset and `SHA256SUMS` from a release base or a directory, verify the SHA-256 by exact file name and against an expected checksum where one is given, delete on mismatch; HTTPS only except loopback; tests in `worker/lifecycle/release.test.ts` with a stand-in source (FR-014, FR-034)
 - [x] T012 Add to `shared/protocol.ts` the types of `contracts/worker-api.md` increment A (`InstallReport`, `HelloResponse` with checksums, `LeaveRequest`, `LeaveResponse`) and their parsers, every field optional on the wire; tests in `shared/protocol.test.ts` that a 0.6.0 poll and a 0.6.0 answer still parse (FR-051, FR-076)
@@ -53,7 +53,7 @@
 - [x] T013 [P] [US1] Script test in `scripts/install.test.ts`: `scripts/install.sh` run under `sh` (`dash`, and `bash --posix`) with a throwaway `HOME`, stand-in `uname` and `docker` first on `PATH`, a **local file server standing in for the release** and the real `curl` and `sha256sum` — the asset chosen for Linux x64 with and without AVX2 and for ARM64 (the cases of `vectors/assets.json`), a user the engine refuses not being refused at `S2`, `RUNNING_MAN_SUMS` checked, the order of `S1`–`S5`, the token read from `RUNNING_MAN_PAIR` and present in no argument of anything started, the hand-over to `setup` with the token on standard input (US1 scenarios 2, 7, 8; FR-013, FR-023)
 - [x] T014 [P] [US1] Vector `protocol/host-lifecycle/vectors/setup.fresh-linux-x64.json` and the harness `tests/integration/host-lifecycle.test.ts` that runs any vector against `worker/main.ts` with a stand-in machine and compares the step records and the machine afterwards (US1 scenarios 2, 3; FR-009)
 - [x] T015 [P] [US1] Unit test in `worker/service-systemd.test.ts`: the unit's text equals research R6's; `install` runs exactly the fixed list of privileged commands; `status` and `logs` need no rights; run without rights, `install` refuses with the command (US1 scenario 3; FR-036, FR-038)
-- [ ] T016 [P] [US1] Integration test in `tests/integration/setup-e2e.test.ts`: script → `setup` → the real server routes with a fake GitHub: a host appears with the name and label chosen, the measured facts and the worker's version; the recording runner holds no argument or environment containing the token or the credential; the service log and output contain neither (US1 scenarios 4, 7; SC-007)
+- [x] T016 [P] [US1] Integration test in `tests/integration/setup-e2e.test.ts`: script → `setup` → the real server routes with a fake GitHub: a host appears with the name and label chosen, the measured facts and the worker's version; the recording runner holds no argument or environment containing the token or the credential; the service log and output contain neither (US1 scenarios 4, 7; SC-007) — **Reconciled 2026-12-31:** built differently (see "Built differently" below): `scripts/install.test.ts` "the line the dashboard shows" and `worker/lifecycle/setup.test.ts`; there is no `tests/integration/setup-e2e.test.ts`
 - [x] T017 [P] [US1] Route and unit tests in `src/routes/pairing.test.ts` and `src/core/setup-command.test.ts`: `POST /api/pairing` with `kind`; the two command forms for Linux; the URL names the server's version; both checksums come from the release manifest; `available: false` with a reason where there is none; the token's alphabet needs no shell quoting; `no-store`; `kind` is stored nowhere and changes nothing but the text (US1 scenario 1; FR-002, FR-015, FR-019)
 - [x] T018 [P] [US1] Component test in `frontend/src/components/PairDialog.test.tsx`: the choice of kind; the one line with Copy; one short line for Linux about the password and the service user; behind `More`: "ask on the machine", "without the script", the trust sentence; expiry; closes when the host appears (US1 scenarios 1, 6; FR-016, FR-019, FR-037)
 
@@ -81,7 +81,7 @@
 ### Tests for User Story 2
 
 - [x] T027 [P] [US2] Vector `protocol/host-lifecycle/vectors/setup.fresh-macos-arm64.json`, and script cases in `scripts/install.test.ts` for Darwin: Apple Silicon chosen; an Intel Mac and a translated shell refused before any download; `shasum` used (US2 scenarios 1, 4; FR-021)
-- [ ] T028 [P] [US2] Unit tests in `worker/service.test.ts` and `worker/lifecycle/setup.test.ts`: the launcher's text; the property list starts it; no command is run with rights and nothing is written outside the home; the Keychain probe precedes the pairing request and a failing probe leaves nothing installed; the service sentence about login (US2 scenarios 1 to 3; FR-042, FR-043)
+- [x] T028 [P] [US2] Unit tests in `worker/service.test.ts` and `worker/lifecycle/setup.test.ts`: the launcher's text; the property list starts it; no command is run with rights and nothing is written outside the home; the Keychain probe precedes the pairing request and a failing probe leaves nothing installed; the service sentence about login (US2 scenarios 1 to 3; FR-042, FR-043) — **Built differently, then completed**: the launcher's text and the property list are asserted in `worker/lifecycle/setup.test.ts`; replacing a LaunchAgent in each of the two shapes that 0.4.0 to 0.7.0 wrote has tests in `worker/service.test.ts`, by the service itself and by `setup` on a Mac paired by hand
 
 ### Implementation for User Story 2
 
@@ -101,7 +101,7 @@
 
 ### Tests for User Story 3
 
-- [ ] T032 [P] [US3] Vectors `protocol/host-lifecycle/vectors/setup.refused.<code>.json`, one for each reason of `S1`–`S13`, each asserting the machine afterwards is identical to before; a test in `tests/integration/host-lifecycle.test.ts` that every reason of `shared/lifecycle.ts` for setup has a vector (US3 scenarios 1 to 5, 8; SC-006, FR-029)
+- [x] T032 [P] [US3] Vectors `protocol/host-lifecycle/vectors/setup.refused.<code>.json`, one for each reason of `S1`–`S13`, each asserting the machine afterwards is identical to before; a test in `tests/integration/host-lifecycle.test.ts` that every reason of `shared/lifecycle.ts` for setup has a vector (US3 scenarios 1 to 5, 8; SC-006, FR-029) — **Built differently**: not one vector for each reason. The vectors and their glossary are in `protocol/host-lifecycle/`; [contracts/host-lifecycle.md](./contracts/host-lifecycle.md) §7 lists which exist and names what tests cover instead (`scripts/install.test.ts` for every refusal of the script, `worker/lifecycle/setup.test.ts` for the worker's)
 - [x] T033 [P] [US3] Script cases in `scripts/install.test.ts`: a checksum mismatch runs no downloaded byte (the stand-in worker records being started) and leaves no file; `SHA256SUMS` without the asset's line is refused; the script truncated at every line boundary does nothing (US3 scenario 3; SC-005, FR-014)
 - [x] T034 [P] [US3] Vectors `setup.second-run.json` and `setup.adopt-by-hand.json`, and cases in `worker/lifecycle/setup.test.ts`: a second run sends no pairing request and changes no file; each of a missing unit, a stopped service, a damaged program and a lost group membership is restored alone; adoption moves pairing, limits and journal to the service account and stops the earlier service first; a spent code with a stored pairing completes on the next run (US3 scenarios 6, 7, 9; US2 scenario 5; SC-004, FR-026, FR-030, FR-031)
 
@@ -123,14 +123,14 @@
 
 ### Tests for User Story 4
 
-- [ ] T038 [P] [US4] Route test in `src/routes/worker-leave.test.ts`: `drain` drains every offering of that host and no other, recorded as asked by the host, and answers the runners and jobs remaining; `unpair` removes registrations at the fake GitHub and revokes the credential, keeping records; `not_drained` without `force`; with `force` as Revoke; another host's credential cannot leave for it; a built-in host answers `use_disable` (US4 scenarios 1, 6; FR-054)
+- [x] T038 [P] [US4] Route test in `src/routes/worker-leave.test.ts`: `drain` drains every offering of that host and no other, recorded as asked by the host, and answers the runners and jobs remaining; `unpair` removes registrations at the fake GitHub and revokes the credential, keeping records; `not_drained` without `force`; with `force` as Revoke; another host's credential cannot leave for it; a built-in host answers `use_disable` (US4 scenarios 1, 6; FR-054) — **Reconciled 2026-12-31:** built differently: `worker/lifecycle/remove.test.ts` and `tests/integration/security.test.ts`; there is no `src/routes/worker-leave.test.ts`
 - [x] T039 [P] [US4] Vectors `remove.ok.json` and `remove.server-unreachable.json`, and cases in `worker/lifecycle/remove.test.ts`: the order `X1`–`X9`; waiting names the job; `--now` asks with the job's name and `--yes` does not answer it; an account setup did not create is left and named; images recorded as pulled are removed and others are not; a second run is all `already` (US4 scenarios 1 to 4; SC-008, FR-052, FR-053, FR-055, FR-056)
 
 ### Implementation for User Story 4
 
 - [x] T040 [US4] Create `src/core/leave.ts` and `POST /worker/v1/leave` in `src/routes/worker.ts`, through the existing drain, unpair and revoke paths; add `leave` to `worker/client.ts` (FR-054)
 - [x] T041 [US4] Create `worker/lifecycle/remove.ts` and the `remove` command in `worker/main.ts`; record pulled image ids in `pulled-images.json` from `worker/loop.ts`; add `docker image rm` to the fixed list in `worker/docker.ts` with its test in `worker/docker.test.ts` (FR-052, FR-053, FR-055, FR-056)
-- [ ] T042 [P] [US4] Add `settings.release.removalCommand` to `shared/snapshot.ts` and `src/core/snapshot.ts`, and the removal help to `frontend/src/components/HostCard.tsx` with its test in `frontend/src/components/HostCard.test.tsx` (US4 scenario 5; FR-057)
+- [x] T042 [P] [US4] Add `settings.release.removalCommand` to `shared/snapshot.ts` and `src/core/snapshot.ts`, and the removal help to `frontend/src/components/HostCard.tsx` with its test in `frontend/src/components/HostCard.test.tsx` (US4 scenario 5; FR-057) — **Reconciled 2026-12-31:** built differently: no `settings.release.removalCommand`; the host card shows the fixed command for the host's operating system (`frontend/src/components/HostCard.tsx`, "Remove it from the machine")
 
 **Checkpoint**: a host can be added and taken away, each with one command.
 
@@ -144,9 +144,9 @@
 
 ### Tests for User Story 5
 
-- [ ] T043 [P] [US5] Vectors `update.ok.json`, `update.refused.<code>.json` for each reason of `U1`–`U5`, and `update.rollback.<cause>.json` for each cause; cases in `worker/lifecycle/update.test.ts`: nothing that runs changes before `U6`; a refusal removes only the staging directory; `busy` without `--wait`; two versions kept after confirmation; pairing, credential, limits, journal and the service's definition byte-identical before and after (US5 scenarios 1 to 3, 6, 7; FR-046, FR-048 to FR-050)
+- [x] T043 [P] [US5] Vectors `update.ok.json`, `update.refused.<code>.json` for each reason of `U1`–`U5`, and `update.rollback.<cause>.json` for each cause; cases in `worker/lifecycle/update.test.ts`: nothing that runs changes before `U6`; a refusal removes only the staging directory; `busy` without `--wait`; two versions kept after confirmation; pairing, credential, limits, journal and the service's definition byte-identical before and after (US5 scenarios 1 to 3, 6, 7; FR-046, FR-048 to FR-050) — **Built differently**: not one vector for each reason and cause. Contract §7 lists the vectors that exist and what is covered by tests instead (`worker/lifecycle/update.test.ts`, which runs every roll-back cause end to end)
 - [x] T044 [P] [US5] Guard and roll-back tests in `worker/lifecycle/update.test.ts` with a controllable clock: no record → nothing; unconfirmed → counted, rolled back on the third start and at five minutes whichever comes first; the guard never fails a start; a running worker without accepted contact for three minutes repoints and exits with an error; `update rollback` by hand; the old worker reports and shows the cause in `status` (US5 scenarios 4, 5; SC-009, FR-047)
-- [ ] T045 [P] [US5] Loop tests in `worker/loop.test.ts`: the install report in every poll for a managed and for a by-hand install (FR-050, FR-103). *Acting on the `update` instruction moved to increment B (T058a).*
+- [x] T045 [P] [US5] Loop tests in `worker/loop.test.ts`: the install report in every poll for a managed and for a by-hand install (FR-050, FR-103). *Acting on the `update` instruction moved to increment B (T058a).* — **Reconciled 2026-12-31:** built: by-hand install in `worker/loop.test.ts`; a managed install's report as the server parses it from a poll in `tests/integration/upgrade.test.ts` ("Changed by the review" below)
 
 ### Implementation for User Story 5
 
@@ -164,11 +164,11 @@
 - [x] T050 [P] [US10] Rewrite `docs/linux-worker.md` and `docs/mac-worker.md` around the one command: what it does step by step, every refusal and what to do, the service account and that the machine is to be dedicated, the by-hand way (with the corrected unit), updating on the host, removing; keep the four limits that `tests/integration/docs.test.ts` asserts (FR-037, FR-040, FR-059)
 - [x] T051 [P] [US10] Update `docs/hosts.md`, `docs/operator-guide.md`, `README.md` and `SECURITY.md`: adding and removing a host; what the checksums prove and do not; the provenance check by hand; rootless engines not supported; extend `tests/integration/docs.test.ts` with these statements (FR-016, FR-018, FR-040, FR-059)
 - [x] T052 [P] [US10] Extend `tests/integration/security.test.ts`: `hello` and `leave` need a host's own credential; nothing unauthenticated creates, drains or unpairs a host; no route serves an executable (FR-003, FR-004)
-- [ ] T053 [P] [US10] Extend `tests/integration/upgrade.test.ts`: a 0.6.0 database under 0.8.0 is unchanged; a 0.6.0 worker's unchanged poll and pairing still work; nothing is written to GitHub by the upgrade (FR-005, FR-076)
+- [x] T053 [P] [US10] Extend `tests/integration/upgrade.test.ts`: a 0.6.0 database under 0.8.0 is unchanged; a 0.6.0 worker's unchanged poll and pairing still work; nothing is written to GitHub by the upgrade (FR-005, FR-076) — **Reconciled 2026-12-31:** built for 0.7.0 → 0.8.0 (`tests/integration/upgrade.test.ts`: a 0.7.0 worker's poll, the install report taken or ignored; "Changed by the review" below)
 - [x] T054 [US10] Fill section 3 of `specs/009-host-setup/evidence/acceptance-report-a.md` with the suites that cover each requirement; extend `tests/integration/docs.test.ts` so that this report obeys 008's rule (not accepted while a required row is pending; no simulated row in place of a live one; A-01 to A-34 present) (FR-060)
 - [x] T055 [US10] Point `CLAUDE.md` at `specs/009-host-setup/plan.md` and list this feature's design artifacts in its hand-maintained section, changing nothing else
-- [ ] T056 File the deferred items of "Deferred work" below as GitHub issues, each linking research R13, and write their numbers into `specs/009-host-setup/research.md` R13 (hard rule)
-- [ ] T057 Run the whole of `quickstart.md` section A; fix what it finds; leave every row of section B **LIVE VALIDATION PENDING** until someone has carried it out on real machines
+- [x] T056 File the deferred items of "Deferred work" below as GitHub issues, each linking research R13, and write their numbers into `specs/009-host-setup/research.md` R13 (hard rule) — **Reconciled 2026-12-31:** filed; the numbers are in "Deferred work" below and in research R13
+- [ ] T057 Run the whole of `quickstart.md` section A; fix what it finds; leave every row of section B **LIVE VALIDATION PENDING** until someone has carried it out on real machines — **Reconciled 2026-12-31:** the automated half was run; the live rows: #134
 
 **Checkpoint**: increment A is releasable as 0.8.0.
 
@@ -193,8 +193,8 @@ Checked tasks are built and tested. Where a task named a file or a shape and the
 
 **Not done**
 
-- **T009** — the platform object gained no new interface; the lifecycle modules branch on the platform's name. No behaviour is missing; the seam the contract describes is not there.
-- **T028** — the launcher's text and the property list are asserted in `worker/lifecycle/setup.test.ts`; `worker/service.test.ts` was not extended, and replacing a LaunchAgent written by 0.4.0–0.6.0 has no test of its own.
+- **T009** — the platform object gained no new interface; the lifecycle modules branch on the platform's name. No behaviour is missing; the seam the contract describes is not there. **Still so**: it is a change of structure alone across the privileged steps of `setup`, `remove` and `update`, and is left for a pull request of its own.
+- **T028** — the launcher's text and the property list are asserted in `worker/lifecycle/setup.test.ts`; `worker/service.test.ts` was not extended, and replacing a LaunchAgent written by 0.4.0–0.6.0 has no test of its own. **Done since**: `worker/service.test.ts` replaces a LaunchAgent in each older shape (there were two before the launcher: 0.4.0 as first built, and 0.4.0 as released, which 0.5.0 to 0.7.0 wrote unchanged), by the service itself and by `setup`.
 - **T032, T043** — there are seventeen scenario vectors, not one for each refusal reason and each roll-back cause. Every refusal of the script has a test in `scripts/install.test.ts`; the worker's refusals and the roll-back causes `did_not_start`, `refused_by_server` and `by_hand` have tests in `worker/lifecycle/`; `no_contact` and `credential_unreadable` are implemented and have no test that runs them end to end.
 - **T045** — the install report in a poll is asserted for a by-hand install (`worker/loop.test.ts`); for a managed install it is asserted through `installReport` and `status`, not in a poll.
 - **T053** — `tests/integration/upgrade.test.ts` was changed only for the version number; the existing upgrade tests pass under 0.8.0 and there is no new case for a 0.6.x worker's unchanged poll beside the new optional `install` field.
@@ -231,13 +231,21 @@ What the review left open, as design questions for the owner, is in the review's
 
 # Increment B — update from the dashboard
 
+> **As built** (branch `claude/worker-update`, on top of 0.9.0 and migration 10): migration **11**, not 10; `package.json` not raised (T058 is the owner's). Checked off below is what exists with tests. Differences from the tasks as written:
+>
+> - The worker says it takes the instruction (`install.remoteUpdate: 1`); the server sends `update` only then. The released workers from 0.8.0 up to the release before this one (0.11.1 included) have `selfUpdate` and no handler, so `selfUpdate` alone could not gate it. They show `not_from_dashboard` with `running-man-worker update --to <version>`.
+> - The checksum comes from the `release/SHA256SUMS` the server's image already carries. No new secret, no request to github.com by the server.
+> - Waiting for runners does not hold the host by default ("update when idle"); "drain, then update" does, and "update all" always does. `POST /api/hosts/:id/update/hold` and the `progress` event are additions.
+> - Tests are where the behaviour is: `tests/integration/update.test.ts` (server), `worker/lifecycle/remote.test.ts` (worker, and the loop end to end), `frontend/src/components/WorkerUpdate.test.tsx` (card, dialog, banner). There is no separate `src/core/update.test.ts`, `src/db/updates.test.ts`, `UpdateAllDialog.test.tsx` or `UpdateRunBanner.test.tsx` (T060, T062, T075 stay open as named).
+> - **Not built**: `all_at_once` (T073's second half); the acceptance report's section 3 (T080); a live run (T081 — nothing has run on a real host); verification of the build attestation on the host (not in increment A either).
+
 ## Phase 9: Setup and Foundational
 
-- [ ] T058 Confirm the base: `package.json` is `0.8.0` and `SCHEMA_VERSION` is 9 (010's); otherwise renumber first (research R12). Raise `version` to `0.9.0`
-- [ ] T058a Act on the `update` instruction in `worker/loop.ts` and `worker/client.ts` per `contracts/worker-api.md` (version **and** checksum): `prepare` runs `U1`–`U4` while polling continues; `apply` with a runner present answers `busy`; `cancel` removes the staging; an instruction without a well-formed version and checksum is ignored and reported; events are repeated until answered; tests in `worker/loop.test.ts` (FR-051; moved from increment A by the second round)
-- [ ] T059 Add migration 10 to `src/db/schema.ts` per `data-model.md`: `hosts.install`, `hosts.install_at`, `host_updates`, `update_runs` with their partial unique indexes; tests in `src/db/schema.test.ts` and `tests/integration/upgrade.test.ts` that a 0.8.0 database migrates with no host held, started or stopped and nothing written to GitHub (FR-078)
-- [ ] T060 [P] Create `src/db/updates.ts`: create, read and transition updates and runs; one in flight per host; one run at a time; tests in `src/db/updates.test.ts`
-- [ ] T061 Store the install report in `src/routes/worker.ts` and `src/db/hosts.ts`; add `server.version`, `worker.relation`, `worker.install` and `worker.selfUpdate` (with reason, message and the by-hand command) to `shared/snapshot.ts` and `src/core/snapshot.ts`; tests in `src/core/snapshot.test.ts` (FR-061, FR-075)
+- [x] T058 Confirm the base: `package.json` is `0.8.0` and `SCHEMA_VERSION` is 9 (010's); otherwise renumber first (research R12). Raise `version` to `0.9.0` — **Reconciled 2026-12-31:** built differently: increment B was released as 0.12.0 with stored-data change 11 (`package.json`, `src/db/schema.ts`)
+- [x] T058a Act on the `update` instruction in `worker/loop.ts` and `worker/client.ts` per `contracts/worker-api.md` (version **and** checksum): `prepare` runs `U1`–`U4` while polling continues; `apply` with a runner present answers `busy`; `cancel` removes the staging; an instruction without a well-formed version and checksum is ignored and reported; events are repeated until answered; tests in `worker/loop.test.ts` (FR-051; moved from increment A by the second round)
+- [x] T059 Add migration 11 (pencilled as 10; 012 took 10) to `src/db/schema.ts` per `data-model.md`: `hosts.install`, `hosts.install_at`, `host_updates`, `update_runs` with their partial unique indexes; tests in `src/db/schema.test.ts` and `tests/integration/upgrade.test.ts` that a 0.8.0 database migrates with no host held, started or stopped and nothing written to GitHub (FR-078)
+- [x] T060 [P] Create `src/db/updates.ts`: create, read and transition updates and runs; one in flight per host; one run at a time; tests in `src/db/updates.test.ts` — **Reconciled 2026-12-31:** built: `src/db/updates.ts`; its tests are in `tests/integration/update.test.ts` and `update-drain.test.ts`, there is no `src/db/updates.test.ts`
+- [x] T061 Store the install report in `src/routes/worker.ts` and `src/db/hosts.ts`; add `server.version`, `worker.relation`, `worker.install` and `worker.selfUpdate` (with reason, message and the by-hand command) to `shared/snapshot.ts` and `src/core/snapshot.ts`; tests in `src/core/snapshot.test.ts` (FR-061, FR-075)
 
 **Checkpoint**: versions and ability are visible; nothing can be started yet.
 
@@ -251,19 +259,19 @@ What the review left open, as design questions for the owner, is in the review's
 
 ### Tests for User Story 6
 
-- [ ] T062 [P] [US6] Unit test in `src/core/update.test.ts`: every transition of `data-model.md` "an update, as the server sees it"; `prepare` leaves the host unheld; a lost `confirmed` event is made good by the version in the next poll; 15 minutes of `preparing` fails and 15 minutes of `applying` becomes `not_returned`; unpair and revoke cancel (FR-065, FR-068 to FR-070)
-- [ ] T063 [P] [US6] Integration test in `tests/integration/update.test.ts` "one host": request → the next poll answers `update prepare` with an identifier and a version and nothing else; after `prepared` no `start` is sent to that host and its idle runner is retired; the busy runner receives no `stop`; `capacity` rows are byte-identical throughout; `apply` only on a poll that reports no runner; the new session reconciles; then `done` and runners start as set (US6 scenarios 2 to 4; SC-012, FR-064 to FR-066)
-- [ ] T064 [P] [US6] Integration test "cancel, fail, roll back": cancel before `apply` resumes serving at once and is `too_late` after; `prepare_failed` ends as failed with the host never held; `rolled_back` is shown with its cause until dismissed; `apply_refused busy` returns to waiting (US6 scenarios 5 to 7; SC-015, FR-067, FR-068)
-- [ ] T065 [P] [US6] Integration test "only an operator": over a simulated week with a newer server no update row is created; an unauthenticated request and one without `confirm` are refused; the target cannot be named; the instruction contains no address, program or checksum (US6 scenarios 8, 9; SC-013, FR-062 to FR-064)
-- [ ] T066 [P] [US6] Component test in `frontend/src/components/HostCard.test.tsx`: versions side by side; "Update to" and "Change to"; the confirmation's wording; every state with its time; "waiting for" with the job's link; Cancel; a roll-back with its cause and Dismiss (US6 scenario 1; FR-061, FR-069, FR-077)
+- [x] T062 [P] [US6] Unit test in `src/core/update.test.ts`: every transition of `data-model.md` "an update, as the server sees it"; `prepare` leaves the host unheld; a lost `confirmed` event is made good by the version in the next poll; 15 minutes of `preparing` fails and 15 minutes of `applying` becomes `not_returned`; unpair and revoke cancel (FR-065, FR-068 to FR-070) — **Reconciled 2026-12-31:** built differently: these cases are in `tests/integration/update.test.ts`; there is no `src/core/update.test.ts`
+- [x] T063 [P] [US6] Integration test in `tests/integration/update.test.ts` "one host": request → the next poll answers `update prepare` with an identifier and a version and nothing else; after `prepared` no `start` is sent to that host and its idle runner is retired; the busy runner receives no `stop`; `capacity` rows are byte-identical throughout; `apply` only on a poll that reports no runner; the new session reconciles; then `done` and runners start as set (US6 scenarios 2 to 4; SC-012, FR-064 to FR-066)
+- [x] T064 [P] [US6] Integration test "cancel, fail, roll back": cancel before `apply` resumes serving at once and is `too_late` after; `prepare_failed` ends as failed with the host never held; `rolled_back` is shown with its cause until dismissed; `apply_refused busy` returns to waiting (US6 scenarios 5 to 7; SC-015, FR-067, FR-068)
+- [x] T065 [P] [US6] Integration test "only an operator": over a simulated week with a newer server no update row is created; an unauthenticated request and one without `confirm` are refused; the target cannot be named; the instruction contains no address, program or checksum (US6 scenarios 8, 9; SC-013, FR-062 to FR-064)
+- [x] T066 [P] [US6] Component test in `frontend/src/components/HostCard.test.tsx`: versions side by side; "Update to" and "Change to"; the confirmation's wording; every state with its time; "waiting for" with the job's link; Cancel; a roll-back with its cause and Dismiss (US6 scenario 1; FR-061, FR-069, FR-077)
 
 ### Implementation for User Story 6
 
-- [ ] T067 [US6] Create `src/core/update.ts`: ability, request, the state machine, deadlines on the control tick, the hold; make the launch gate in `src/core/capacity.ts` and `src/core/dispatch.ts` read it and withdraw idle runners through the drain path without writing `capacity` (FR-065, FR-066, FR-068, FR-070)
-- [ ] T068 [US6] Answer polls with `update` and serve `POST /worker/v1/updates/:id/events` in `src/routes/worker.ts` per `contracts/worker-api.md` increment B; record host events in `src/db/host-events.ts` (FR-064, FR-069)
-- [ ] T069 [US6] Add `POST /api/hosts/:hostId/update`, `/update/cancel` and `/update/dismiss` to `src/routes/api.ts` with the refusals of `contracts/operator-api.md`; add `worker.update` to the snapshot and "held for an update" to each offering's reason; tests in `src/routes/update.test.ts` (FR-062, FR-063, FR-067, FR-069)
-- [ ] T070 [US6] Add versions, the update action, its states and outcomes to `frontend/src/components/HostCard.tsx` and its wording to `frontend/src/components/hostText.ts` (FR-061, FR-069, FR-077)
-- [ ] T071 [P] [US6] Add a host's updates to the redacted export in `src/core/evidence.ts` with the operator replaced; test in `src/core/evidence.test.ts`
+- [x] T067 [US6] Create `src/core/update.ts`: ability, request, the state machine, deadlines on the control tick, the hold; make the launch gate in `src/core/capacity.ts` and `src/core/dispatch.ts` read it and withdraw idle runners through the drain path without writing `capacity` (FR-065, FR-066, FR-068, FR-070)
+- [x] T068 [US6] Answer polls with `update` and serve `POST /worker/v1/updates/:id/events` in `src/routes/worker.ts` per `contracts/worker-api.md` increment B; record host events in `src/db/host-events.ts` (FR-064, FR-069)
+- [x] T069 [US6] Add `POST /api/hosts/:hostId/update`, `/update/cancel` and `/update/dismiss` to `src/routes/api.ts` with the refusals of `contracts/operator-api.md`; add `worker.update` to the snapshot and "held for an update" to each offering's reason; tests in `src/routes/update.test.ts` (FR-062, FR-063, FR-067, FR-069)
+- [x] T070 [US6] Add versions, the update action, its states and outcomes to `frontend/src/components/HostCard.tsx` and its wording to `frontend/src/components/hostText.ts` (FR-061, FR-069, FR-077)
+- [x] T071 [P] [US6] Add a host's updates to the redacted export in `src/core/evidence.ts` with the operator replaced; test in `src/core/evidence.test.ts`
 
 **Checkpoint**: one host is updated from the dashboard; a job on it is untouched.
 
@@ -277,16 +285,16 @@ What the review left open, as design questions for the owner, is in the review's
 
 ### Tests for User Story 7
 
-- [ ] T072 [P] [US7] Integration test in `tests/integration/update.test.ts` "all hosts": the plan lists order and skipped hosts with reasons; idle hosts go first, then by name; at every tick at most one host is held and at least one that was serving serves; the next begins only after `done`; a host out of contact at its turn is skipped (US7 scenarios 1, 2, 7; SC-014, FR-071, FR-073)
-- [ ] T073 [P] [US7] Integration test "a run stops": a roll-back, a failure and a not-returned host each stop the run, leave later hosts on their version, and name the host and cause; `all_at_once` holds several and stops nothing; a second run while one runs is refused (US7 scenarios 3, 6; FR-072, FR-074)
-- [ ] T074 [P] [US7] Integration test "hosts that cannot": a worker without an install report is never sent `update` (the poll log shows none) and shows `worker_too_old` with the setup line; `layout_not_managed`, `service_not_managed`, `program_not_writable` and `no_route_to_release` each show their sentence and command; a built-in host answers `use_deployment` (US7 scenarios 4, 5; SC-016, FR-075, FR-076)
-- [ ] T075 [P] [US7] Component tests in `frontend/src/components/UpdateAllDialog.test.tsx` and `UpdateRunBanner.test.tsx`: the plan, the mode with "one at a time" chosen, the sentence for "all at once", the confirmation; where the run is and what stopped it (FR-073, FR-074)
+- [x] T072 [P] [US7] Integration test in `tests/integration/update.test.ts` "all hosts": the plan lists order and skipped hosts with reasons; idle hosts go first, then by name; at every tick at most one host is held and at least one that was serving serves; the next begins only after `done`; a host out of contact at its turn is skipped (US7 scenarios 1, 2, 7; SC-014, FR-071, FR-073)
+- [ ] T073 [P] [US7] Integration test "a run stops": a roll-back, a failure and a not-returned host each stop the run, leave later hosts on their version, and name the host and cause; `all_at_once` holds several and stops nothing; a second run while one runs is refused (US7 scenarios 3, 6; FR-072, FR-074) — **Reconciled 2026-12-31:** partly: a run that stops is tested (`tests/integration/update.test.ts`); `all_at_once` is **not built**, and no issue was filed for it
+- [x] T074 [P] [US7] Integration test "hosts that cannot": a worker without an install report is never sent `update` (the poll log shows none) and shows `worker_too_old` with the setup line; `layout_not_managed`, `service_not_managed`, `program_not_writable` and `no_route_to_release` each show their sentence and command; a built-in host answers `use_deployment` (US7 scenarios 4, 5; SC-016, FR-075, FR-076)
+- [x] T075 [P] [US7] Component tests in `frontend/src/components/UpdateAllDialog.test.tsx` and `UpdateRunBanner.test.tsx`: the plan, the mode with "one at a time" chosen, the sentence for "all at once", the confirmation; where the run is and what stopped it (FR-073, FR-074) — **Reconciled 2026-12-31:** built differently: `frontend/src/components/WorkerUpdate.test.tsx` (card, dialog, banner); there is no `UpdateAllDialog.test.tsx` or `UpdateRunBanner.test.tsx`
 
 ### Implementation for User Story 7
 
-- [ ] T076 [US7] Add runs to `src/core/update.ts`: the plan, the order, advancing on the control tick, stopping and cancelling (FR-071 to FR-074)
-- [ ] T077 [US7] Add `GET /api/updates/plan`, `POST /api/updates` and `POST /api/updates/:runId/cancel` to `src/routes/api.ts` and `updateRun` to the snapshot (FR-071, FR-073)
-- [ ] T078 [US7] Create `frontend/src/components/UpdateAllDialog.tsx` and `UpdateRunBanner.tsx`, and show the reason and the by-hand command with Copy on `frontend/src/components/HostCard.tsx` for a host that cannot update (FR-073 to FR-075)
+- [x] T076 [US7] Add runs to `src/core/update.ts`: the plan, the order, advancing on the control tick, stopping and cancelling (FR-071 to FR-074)
+- [x] T077 [US7] Add `GET /api/updates/plan`, `POST /api/updates` and `POST /api/updates/:runId/cancel` to `src/routes/api.ts` and `updateRun` to the snapshot (FR-071, FR-073)
+- [x] T078 [US7] Create `frontend/src/components/UpdateAllDialog.tsx` and `UpdateRunBanner.tsx`, and show the reason and the by-hand command with Copy on `frontend/src/components/HostCard.tsx` for a host that cannot update (FR-073 to FR-075)
 
 **Checkpoint**: a fleet is updated with one action and stays serving.
 
@@ -294,9 +302,9 @@ What the review left open, as design questions for the owner, is in the review's
 
 ## Phase 12: User Story 10 for increment B — Accept; documents; release (P1)
 
-- [ ] T079 [P] [US10] Add updating to `docs/hosts.md`, `docs/operator-guide.md`, `docs/linux-worker.md`, `docs/mac-worker.md` and `SECURITY.md`: who can start one, what the host fetches and checks, that the server sends a version only, waiting for jobs, roll-back, hosts that cannot and what to run; extend `tests/integration/docs.test.ts` (FR-059, FR-075)
-- [ ] T080 [US10] Fill section 3 of `specs/009-host-setup/evidence/acceptance-report-b.md`; extend `tests/integration/docs.test.ts` to hold this report to the rule (B-01 to B-14) (FR-079)
-- [ ] T081 Run `quickstart.md` section A for increment B; leave every row of section C **LIVE VALIDATION PENDING**
+- [x] T079 [P] [US10] Add updating to `docs/hosts.md`, `docs/operator-guide.md`, `docs/linux-worker.md`, `docs/mac-worker.md` and `SECURITY.md`: who can start one, what the host fetches and checks, that the server sends a version only, waiting for jobs, roll-back, hosts that cannot and what to run; extend `tests/integration/docs.test.ts` (FR-059, FR-075)
+- [ ] T080 [US10] Fill section 3 of `specs/009-host-setup/evidence/acceptance-report-b.md`; extend `tests/integration/docs.test.ts` to hold this report to the rule (B-01 to B-14) (FR-079) — **Reconciled 2026-12-31:** not done: section 3 of the report records no result and `tests/integration/docs.test.ts` does not hold this report to the rule. With the live run: #134
+- [ ] T081 Run `quickstart.md` section A for increment B; leave every row of section C **LIVE VALIDATION PENDING** — **Reconciled 2026-12-31:** live validation: #134
 
 **Checkpoint**: increment B is releasable as 0.9.0.
 
@@ -306,10 +314,10 @@ What the review left open, as design questions for the owner, is in the review's
 
 ## Phase 13: Setup and Foundational
 
-- [ ] T082 Confirm the base: `package.json` is `0.9.0` and `SCHEMA_VERSION` is 10; otherwise renumber first. Raise `version` to `0.10.0`
-- [ ] T083 Add migration 11 to `src/db/schema.ts` per `data-model.md`: `hosts.runner_image`, `resources`, `resources_at`, `remote_settings`; `pairing_codes.extra_labels`, `runner_image`; `host_settings_requests`; tests in `src/db/schema.test.ts` and `tests/integration/upgrade.test.ts` that every host keeps the default image, its maximum and its limits, and nothing is written to GitHub (FR-092, SC-023)
-- [ ] T084 [P] Send `resources` and `remoteSettings` from `worker/loop.ts` (measured with the existing `measureCapacity`), add `remote-settings on|off` to `worker/main.ts` with `remote-settings.json` written by `setup` as on unless `--local-settings-only` and absent — read as off — on a host paired before; tests in `worker/loop.test.ts` and `worker/main.test.ts` (FR-080, FR-084)
-- [ ] T085 [P] Store `resources` and `remote_settings` in `src/routes/worker.ts` and `src/db/hosts.ts`; add `resources`, `proposal` and `maximum.changeableHere` to the snapshot; tests in `src/core/snapshot.test.ts` (FR-080)
+- [ ] T082 Confirm the base: `package.json` is `0.9.0` and `SCHEMA_VERSION` is 10; otherwise renumber first. Raise `version` to `0.10.0` — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T083 Add migration 11 to `src/db/schema.ts` per `data-model.md`: `hosts.runner_image`, `resources`, `resources_at`, `remote_settings`; `pairing_codes.extra_labels`, `runner_image`; `host_settings_requests`; tests in `src/db/schema.test.ts` and `tests/integration/upgrade.test.ts` that every host keeps the default image, its maximum and its limits, and nothing is written to GitHub (FR-092, SC-023) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T084 [P] Send `resources` and `remoteSettings` from `worker/loop.ts` (measured with the existing `measureCapacity`), add `remote-settings on|off` to `worker/main.ts` with `remote-settings.json` written by `setup` as on unless `--local-settings-only` and absent — read as off — on a host paired before; tests in `worker/loop.test.ts` and `worker/main.test.ts` (FR-080, FR-084) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T085 [P] Store `resources` and `remote_settings` in `src/routes/worker.ts` and `src/db/hosts.ts`; add `resources`, `proposal` and `maximum.changeableHere` to the snapshot; tests in `src/core/snapshot.test.ts` (FR-080) — **Reconciled 2026-12-31:** not built — increment C: #145
 
 ---
 
@@ -321,18 +329,18 @@ What the review left open, as design questions for the owner, is in the review's
 
 ### Tests for User Story 8
 
-- [ ] T086 [P] [US8] Unit and route tests in `src/core/host-settings.test.ts` and `src/routes/host-settings.test.ts`: a fitting request is sent as `configure` and becomes `applied`; each refusal of `contracts/operator-api.md` with its figures; `superseded` when the host's report then differs; `expired`; one pending request per host; lowering the maximum below the wanted capacity lowers it and records the cause (US8 scenarios 2 to 4; SC-019, SC-020, FR-081 to FR-084)
-- [ ] T087 [P] [US8] Worker tests in `worker/loop.test.ts`: `configure` is checked with `fitsMeasurement` against the worker's own measurement, writes `limits.json` and `resources.json` leaving hardening and the process limit, and answers; refused with `remote_settings_off` when off; running runners keep what they were started with (US8 scenarios 2 to 4, 8; FR-082, FR-083, FR-085)
-- [ ] T088 [P] [US8] Unit and integration tests in `src/core/image.test.ts` and `tests/integration/fleet.test.ts` "image": the effective image in `check` and `start`; a host's own image needs only that host drained; changing the default names only its undrained users; a failing verification holds that host only; an image equal to the default is stored as none; after migration every host uses the default (US8 scenarios 5, 6; SC-021, FR-088 to FR-092)
-- [ ] T089 [P] [US8] Route and component tests in `src/routes/pairing.test.ts`, `frontend/src/components/PairDialog.test.tsx` and `frontend/src/components/HostSettingsForm.test.tsx`: extra labels and an image given when pairing are validated as on a host and applied when the code is redeemed; the form shows measured figures, values in force, the proposal with "Use this", a pending or refused request, and — where the dashboard has no say — why and the command; hardening and the process limit read-only (US8 scenarios 1, 4, 7, 8; FR-085 to FR-087)
+- [ ] T086 [P] [US8] Unit and route tests in `src/core/host-settings.test.ts` and `src/routes/host-settings.test.ts`: a fitting request is sent as `configure` and becomes `applied`; each refusal of `contracts/operator-api.md` with its figures; `superseded` when the host's report then differs; `expired`; one pending request per host; lowering the maximum below the wanted capacity lowers it and records the cause (US8 scenarios 2 to 4; SC-019, SC-020, FR-081 to FR-084) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T087 [P] [US8] Worker tests in `worker/loop.test.ts`: `configure` is checked with `fitsMeasurement` against the worker's own measurement, writes `limits.json` and `resources.json` leaving hardening and the process limit, and answers; refused with `remote_settings_off` when off; running runners keep what they were started with (US8 scenarios 2 to 4, 8; FR-082, FR-083, FR-085) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T088 [P] [US8] Unit and integration tests in `src/core/image.test.ts` and `tests/integration/fleet.test.ts` "image": the effective image in `check` and `start`; a host's own image needs only that host drained; changing the default names only its undrained users; a failing verification holds that host only; an image equal to the default is stored as none; after migration every host uses the default (US8 scenarios 5, 6; SC-021, FR-088 to FR-092) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T089 [P] [US8] Route and component tests in `src/routes/pairing.test.ts`, `frontend/src/components/PairDialog.test.tsx` and `frontend/src/components/HostSettingsForm.test.tsx`: extra labels and an image given when pairing are validated as on a host and applied when the code is redeemed; the form shows measured figures, values in force, the proposal with "Use this", a pending or refused request, and — where the dashboard has no say — why and the command; hardening and the process limit read-only (US8 scenarios 1, 4, 7, 8; FR-085 to FR-087) — **Reconciled 2026-12-31:** not built — increment C: #145
 
 ### Implementation for User Story 8
 
-- [ ] T090 [US8] Create `src/core/image.ts` and replace every per-host read of `settings.runnerImage` in `src/core/dispatch.ts`, `src/core/preflight.ts`, `src/core/hold.ts` and `src/core/evidence.ts`; extend `PUT /api/hosts/:hostId` and `PUT /api/settings` in `src/routes/api.ts` (FR-088 to FR-091)
-- [ ] T091 [US8] Create `src/db/host-settings.ts` and `src/core/host-settings.ts`; add `PUT /api/hosts/:hostId/settings` to `src/routes/api.ts`; answer polls with `configure` and serve `POST /worker/v1/settings/:id/result` in `src/routes/worker.ts` (FR-081 to FR-083)
-- [ ] T092 [US8] Act on `configure` in `worker/loop.ts` and post the result through `worker/client.ts` (FR-082, FR-084)
-- [ ] T093 [US8] Accept `extraLabels` and `runnerImage` in `POST /api/pairing` (`src/routes/api.ts`, `src/db/pairing.ts`) and apply them at redemption in `src/routes/worker.ts` (FR-086)
-- [ ] T094 [US8] Create `frontend/src/components/HostSettingsForm.tsx`; show resources, limits, proposal and image on `frontend/src/components/HostCard.tsx`; add the two fields to `frontend/src/components/PairDialog.tsx` (FR-080, FR-085 to FR-088)
+- [ ] T090 [US8] Create `src/core/image.ts` and replace every per-host read of `settings.runnerImage` in `src/core/dispatch.ts`, `src/core/preflight.ts`, `src/core/hold.ts` and `src/core/evidence.ts`; extend `PUT /api/hosts/:hostId` and `PUT /api/settings` in `src/routes/api.ts` (FR-088 to FR-091) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T091 [US8] Create `src/db/host-settings.ts` and `src/core/host-settings.ts`; add `PUT /api/hosts/:hostId/settings` to `src/routes/api.ts`; answer polls with `configure` and serve `POST /worker/v1/settings/:id/result` in `src/routes/worker.ts` (FR-081 to FR-083) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T092 [US8] Act on `configure` in `worker/loop.ts` and post the result through `worker/client.ts` (FR-082, FR-084) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T093 [US8] Accept `extraLabels` and `runnerImage` in `POST /api/pairing` (`src/routes/api.ts`, `src/db/pairing.ts`) and apply them at redemption in `src/routes/worker.ts` (FR-086) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T094 [US8] Create `frontend/src/components/HostSettingsForm.tsx`; show resources, limits, proposal and image on `frontend/src/components/HostCard.tsx`; add the two fields to `frontend/src/components/PairDialog.tsx` (FR-080, FR-085 to FR-088) — **Reconciled 2026-12-31:** not built — increment C: #145
 
 **Checkpoint**: every host has limits that fit it and, where wanted, an image of its own — set without visiting it.
 
@@ -346,14 +354,14 @@ What the review left open, as design questions for the owner, is in the review's
 
 ### Tests for User Story 9
 
-- [ ] T095 [P] [US9] Unit test in `src/core/fleet.test.ts`: every attention code of `contracts/operator-api.md` from the state that causes it, in order of severity; a healthy host has none; the same facts as the card's (US9 scenario 2; FR-094, FR-096)
-- [ ] T096 [P] [US9] Component test in `frontend/src/components/FleetTable.test.tsx`: every column for hosts of both operating systems and architectures; not shown for one host or none; "only those that need attention"; a row moves to its card; eight rows fit 800 pixels of height at the table's row height (US9 scenarios 1, 3, 4; SC-022, FR-093, FR-095)
-- [ ] T097 [P] [US9] Regression test in `tests/integration/fleet.test.ts` "no new rule": drain, resume, hold, revoke and recovery of a host behave as in 0.9.0 with the table present; redacted exports withhold labels and image references in fleet facts as on a card (US9 scenario 5; FR-005, FR-096)
+- [ ] T095 [P] [US9] Unit test in `src/core/fleet.test.ts`: every attention code of `contracts/operator-api.md` from the state that causes it, in order of severity; a healthy host has none; the same facts as the card's (US9 scenario 2; FR-094, FR-096) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T096 [P] [US9] Component test in `frontend/src/components/FleetTable.test.tsx`: every column for hosts of both operating systems and architectures; not shown for one host or none; "only those that need attention"; a row moves to its card; eight rows fit 800 pixels of height at the table's row height (US9 scenarios 1, 3, 4; SC-022, FR-093, FR-095) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T097 [P] [US9] Regression test in `tests/integration/fleet.test.ts` "no new rule": drain, resume, hold, revoke and recovery of a host behave as in 0.9.0 with the table present; redacted exports withhold labels and image references in fleet facts as on a card (US9 scenario 5; FR-005, FR-096) — **Reconciled 2026-12-31:** not built — increment C: #145
 
 ### Implementation for User Story 9
 
-- [ ] T098 [US9] Create `src/core/fleet.ts` and add `attention` per host and `fleet.attentionCount` to `shared/snapshot.ts` and `src/core/snapshot.ts` (FR-094, FR-096)
-- [ ] T099 [US9] Create `frontend/src/components/FleetTable.tsx` and place it above the cards in `frontend/src/components/HostList.tsx` (FR-093, FR-095)
+- [ ] T098 [US9] Create `src/core/fleet.ts` and add `attention` per host and `fleet.attentionCount` to `shared/snapshot.ts` and `src/core/snapshot.ts` (FR-094, FR-096) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T099 [US9] Create `frontend/src/components/FleetTable.tsx` and place it above the cards in `frontend/src/components/HostList.tsx` (FR-093, FR-095) — **Reconciled 2026-12-31:** not built — increment C: #145
 
 **Checkpoint**: the whole fleet and what needs attention on one screen.
 
@@ -361,9 +369,9 @@ What the review left open, as design questions for the owner, is in the review's
 
 ## Phase 16: User Story 10 for increment C — Accept; documents; release (P1)
 
-- [ ] T100 [P] [US10] Update `docs/hosts.md`, `docs/capacity.md`, `docs/operator-guide.md`, `docs/linux-worker.md` and `docs/mac-worker.md`: limits proposed and changed, the host's switch, the image per host, the fleet view; keep "a host's maximum is set on that host" true and say that the dashboard asks the host; extend `tests/integration/docs.test.ts` (FR-059)
-- [ ] T101 [US10] Fill section 3 of `specs/009-host-setup/evidence/acceptance-report-c.md`; extend `tests/integration/docs.test.ts` to hold this report to the rule (C-01 to C-11) (FR-097)
-- [ ] T102 Regenerate `protocol/host-lifecycle/` and run `quickstart.md` section A for increment C; leave every row of section D **LIVE VALIDATION PENDING**
+- [ ] T100 [P] [US10] Update `docs/hosts.md`, `docs/capacity.md`, `docs/operator-guide.md`, `docs/linux-worker.md` and `docs/mac-worker.md`: limits proposed and changed, the host's switch, the image per host, the fleet view; keep "a host's maximum is set on that host" true and say that the dashboard asks the host; extend `tests/integration/docs.test.ts` (FR-059) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T101 [US10] Fill section 3 of `specs/009-host-setup/evidence/acceptance-report-c.md`; extend `tests/integration/docs.test.ts` to hold this report to the rule (C-01 to C-11) (FR-097) — **Reconciled 2026-12-31:** not built — increment C: #145
+- [ ] T102 Regenerate `protocol/host-lifecycle/` and run `quickstart.md` section A for increment C; leave every row of section D **LIVE VALIDATION PENDING** — **Reconciled 2026-12-31:** not built — increment C: #145
 
 **Checkpoint**: increment C is releasable as 0.10.0.
 
@@ -382,25 +390,37 @@ What the review left open, as design questions for the owner, is in the review's
 2. Phases 4–7 make it complete for a Mac, safe to repeat, removable and updatable on the host. Release 0.8.0.
 3. Increment B, then C, each released on its own.
 
+## Drain for the update and resume afterwards (issue #119) — as built
+
+Built on increment B, before it was released; migration 11 is amended, not followed by another.
+
+- [X] The drain is the update's own (`hold`, `drain_at`, `restored_at` on `host_updates`); `capacity` is never written. `src/core/update.ts`, `src/db/updates.ts`, `src/db/schema.ts`
+- [X] Staged before anything is given up; one host at a time drained, until it has a runner again or an operator says to go on (`POST /api/hosts/:hostId/update/go-on`)
+- [X] Contact lost for 15 minutes while it waits cancels it; no limit on waiting for jobs; the wait is shown and said on the home page after 30 minutes
+- [X] `running-man-worker update --drain` and `POST /worker/v1/updates`, `GET /worker/v1/updates/:id`: one code path with the dashboard. `worker/lifecycle/update.ts`, `src/routes/worker.ts`
+- [X] The card, the confirmation, the run's banner, the "needs a look" strip. `frontend/src/components/WorkerUpdate.tsx`, `updateText.ts`, `src/core/landscape.ts`
+- [X] Tests: `tests/integration/update-drain.test.ts` (every state and interruption), `worker/lifecycle/update.test.ts` (`--drain`), `frontend/src/components/WorkerUpdate.test.tsx`
+- [ ] Live validation: acceptance-report-b.md rows B-15 to B-22, all pending — #134
+
 ## Deferred work — to be filed as issues (T056), never as notes in the code
 
-1. **Rootless container engines for Linux hosts.**
-2. **Verify build attestations on the host.**
+1. **Rootless container engines for Linux hosts.** — #66
+2. **Verify build attestations on the host.** — #239
 3. ~~Worker checksums pinned by the server~~ — built in increment A (owner, second round).
-4. ~~Immutable releases~~ — the workflow change is built in increment A; the repository setting is the owner's.
-5. **Setup, update and removal from the Rust worker app's window**; reword 007's FR-069.
-6. **Renumber 008 increment B** and drop what increment C here supplies.
-7. **Linux hosts without `systemd`**, and with a C library other than GNU's.
-8. **A mirror or an offline bundle** for fleets that cannot reach GitHub.
-9. **A version floor for updates.**
-10. **Hand over running jobs across a worker restart.**
-11. **Hardening and the process limit from the dashboard.**
-12. **A runner image per offering.**
-13. **Windows hosts.**
-14. **Correct the hand-written unit of 0.6.0** in the by-hand section (`KillMode`), once a live check has confirmed it.
-15. **Fleet-wide settings**: one proposal or one image for several hosts at once.
-16. **A Mac that serves after a restart with nobody logged in.**
-17. **`KillMode=mixed` in place of `process`**, after the live check.
+4. ~~Immutable releases~~ — the workflow change is built in increment A; the repository setting is the owner's. — the repository setting: #158
+5. **Setup, update and removal from the Rust worker app's window**; reword 007's FR-069. — #152 (the Rust worker app is parked)
+6. **Renumber 008 increment B** and drop what increment C here supplies. — moot: 008 increment B was retired by the owner on 2026-12-31 (#147)
+7. **Linux hosts without `systemd`**, and with a C library other than GNU's. — #169 — not planned (owner, 2026-12-31)
+8. **A mirror or an offline bundle** for fleets that cannot reach GitHub. — #170 — not planned (owner, 2026-12-31)
+9. **A version floor for updates.** — #175
+10. **Hand over running jobs across a worker restart.** — #176
+11. **Hardening and the process limit from the dashboard.** — #165, with the three guards of #244; to be built with increment C (#145)
+12. **A runner image per offering.** — #146
+13. **Windows hosts.** — #64
+14. **Correct the hand-written unit of 0.6.0** in the by-hand section (`KillMode`), once a live check has confirmed it. — #177
+15. **Fleet-wide settings**: one proposal or one image for several hosts at once. — #146
+16. **A Mac that serves after a restart with nobody logged in.** — #32
+17. **`KillMode=mixed` in place of `process`**, after the live check. — #177
 
 ## Notes
 

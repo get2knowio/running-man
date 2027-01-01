@@ -1,3 +1,4 @@
+import { workName } from './landscapeText'
 import { githubPage } from '../../../shared/github-url'
 import type { RunnerView } from '../../../shared/snapshot'
 import { registeredFor } from './runnerState'
@@ -15,14 +16,15 @@ export default function RunnerFor({ runner }: { runner: Pick<RunnerView, 'target
   const group = runner.target?.kind === 'organization'
   // Checked here as on the server: nothing but an https page of GitHub's own host becomes a link.
   const url = githubPage(from.url)
-  const work = from.workflow ?? (url ? 'job on GitHub' : null)
+  // The job's own name tells two jobs of one workflow apart. Text only, as the server cut it.
+  const work = workName(from) ?? (url ? 'job on GitHub' : null)
   return (
     <>
       {from.repository
         ? <span className="runner-for-line runner-for-repo" title={group ? `${from.repository} — a job of ${registered}` : from.repository}>{from.repository}</span>
         : <span className="runner-for-line runner-for-unknown" title={`Its job has not been found yet in the repositories of ${registered}. They are looked through, a few at a time, while it is busy.`}>not known yet</span>}
       {work && (
-        <span className="runner-for-line runner-for-work" title={from.workflow ? `Workflow: ${from.workflow}` : undefined}>
+        <span className="runner-for-line runner-for-work" title={from.workflow ? `Workflow: ${from.workflow}${from.job ? ` · job: ${from.job}` : ''}` : from.job ? `Job: ${from.job}` : undefined}>
           {url ? <a href={url} target="_blank" rel="noreferrer">{work}</a> : work}
         </span>
       )}

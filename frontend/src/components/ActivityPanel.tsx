@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { asOf } from './landscapeText'
 import { useSearchParams } from 'react-router-dom'
-import { ACTIVITY_WINDOWS, type ActivityHostView, type ActivityView, type ActivityWindow } from '../../../shared/activity'
+import { ACTIVITY_WINDOWS, LOW_SPACE_BYTES, type HostSpace, type ActivityHostView, type ActivityView, type ActivityWindow } from '../../../shared/activity'
 import { activityApi, type ActivityApi } from '../api/activity'
 import { errorText, isConnectionProblem } from '../api/client'
 import { usePolling } from '../api/poll'
@@ -338,7 +339,7 @@ function HostSelector({ hosts, selection, label, kinds, open, setOpen, choose }:
                       <input type="checkbox" checked={all || selection.includes(host.id)} onChange={(event) => toggle(host.id, event.target.checked)} />
                       <i className={`act-dot act-dot-${state}`} aria-hidden="true" />
                       <span className="act-sel-name">{host.name}</span>
-                      <span className="act-sel-kind">{kind ? `${kind} · ` : ''}{plural(slotsOf(host), 'slot')}</span>
+                      <span className="act-sel-kind">{host.facts?.space?.low && <b className="act-lost">low on space · </b>}{kind ? `${kind} · ` : ''}{plural(slotsOf(host), 'slot')}</span>
                       {state === 'old' && <span className="act-sel-mark">not reporting</span>}
                       {state === 'lost' && <span className="act-sel-mark act-sel-lost">out of contact</span>}
                     </label>
@@ -356,7 +357,7 @@ function HostSelector({ hosts, selection, label, kinds, open, setOpen, choose }:
 }
 
 // ── The charts ──────────────────────────────────────────────────────────────────────────────────────────────
-const BUSY = 'var(--info)', STARTING = '#e0a422', ROOM = '#eceff3', ROOM_EDGE = '#8792a2', BASE = '#c3c9d1'
+const BUSY = 'var(--busy)', STARTING = 'var(--starting)', ROOM = 'var(--act-room)', ROOM_EDGE = 'var(--act-room-edge)', BASE = 'var(--line-3)'
 interface ChartProps { view: ActivityView; pick: Pick_; empty: boolean; guide: number | null; onKey: (event: KeyboardEvent) => void }
 
 function Chart({ id, title, legend, read, label, kind, view, guide, onKey, children }: {
@@ -375,7 +376,7 @@ function Chart({ id, title, legend, read, label, kind, view, guide, onKey, child
 const Svg = ({ n, children }: { n: number; children: ReactNode }) => <svg viewBox={`0 0 ${n} 100`} preserveAspectRatio="none" aria-hidden="true">{children}</svg>
 const Hatch = ({ id }: { id: string }) => (
   <defs>
-    <pattern id={id} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#fbe9e7" /><rect width="2" height="6" fill="#efc4bf" /></pattern>
+    <pattern id={id} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--gap-a)" /><rect width="2" height="6" fill="var(--gap-b)" /></pattern>
   </defs>
 )
 /** Where a host was out of contact: hatched, and said in words where there is room for them. Never a line at zero. */
@@ -429,15 +430,16 @@ function Waiting({ view, pick, empty, guide, onKey }: ChartProps) {
   const now = nowCount(fleet.waiting)
   // A count that leaves a repository out, or part of one, is drawn all the same and said to be a lower bound.
   const least = view.waitingAtLeast ? 'at least ' : ''
+  const last = lastKnown(view, now)
   return (
     <Chart id="waiting" kind="act-waiting" view={view} guide={guide} onKey={onKey}
       title={<>Jobs waiting{!pick.all && <> <span className="act-scope">all hosts</span></>}</>}
       legend={pick.all ? null : <span className="act-lbl">a job waits for any host, so this does not follow the selection</span>}
-      read={empty ? null : now === null ? <span className="act-lbl">not known</span> : <>{least}<b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}</span></>}
-      label={now === null ? 'Jobs waiting for a runner, all hosts: not known.' : `Jobs waiting for a runner, all hosts: ${least}${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}>
+      read={empty ? null : now === null ? <span className="act-lbl">not known{last && ` now · ${last}`}</span> : <>{least}<b>{num(now)}</b> now <span className="act-lbl">· most {num(most)}{last && ` · ${last}`}</span></>}
+      label={`${now === null ? `Jobs waiting for a runner, all hosts: not known${last ? ' now' : ''}.` : `Jobs waiting for a runner, all hosts: ${least}${num(now)} now, most ${num(most)} over ${WINDOW_TEXT[view.window].word}.`}${last ? ` ${last}.` : ''}`}>
       <Svg n={n}>
-        {hasPeaks(view) && <path d={areaPath(fleet.waitingPeak, top)} style={{ fill: 'var(--ink-2)' }} opacity=".18" />}
-        <path d={areaPath(fleet.waiting, top)} style={{ fill: 'var(--ink-2)' }} opacity=".8" />
+        {hasPeaks(view) && <path d={areaPath(fleet.waitingPeak, top)} style={{ fill: 'var(--wait)' }} opacity=".18" />}
+        <path d={areaPath(fleet.waiting, top)} style={{ fill: 'var(--wait)' }} opacity=".8" />
         <line x1="0" x2={n} y1="100" y2="100" stroke={BASE} />
       </Svg>
     </Chart>
@@ -514,7 +516,7 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
           {grid}
           {reporting.map((host) => (
             <g key={host.id} data-line={host.id}>
-              <path d={strokePath(host.series[name], 1)} fill="none" stroke="#fff" strokeWidth="3.5" strokeLinejoin="round" />
+              <path d={strokePath(host.series[name], 1)} fill="none" stroke="var(--surface)" strokeWidth="3.5" strokeLinejoin="round" />
               <path d={strokePath(host.series[name], 1)} fill="none" stroke={colour(host)} strokeWidth="1.75" strokeLinejoin="round" />
             </g>
           ))}
@@ -545,6 +547,13 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
   )
 }
 
+const gib = (bytes: number) => Math.floor(bytes / 1024 ** 3)
+/** "6 GiB free (engine)", for each measured volume under the mark (`LOW_SPACE_BYTES`). */
+const freeText = (space: HostSpace) =>
+  ([['engine', space.engine], ['its own disk', space.machine]] as const)
+    .filter(([, volume]) => volume && volume.freeBytes < LOW_SPACE_BYTES)
+    .map(([name, volume]) => `${gib(volume!.freeBytes)} GiB free (${name})`).join(', ')
+
 /** One host's machine, as its worker last measured it. */
 function Facts({ host, kind }: { host: ActivityHostView; kind: string | null }) {
   const facts = host.facts
@@ -561,9 +570,10 @@ function Facts({ host, kind }: { host: ActivityHostView; kind: string | null }) 
     const disk = last(host.series.disk)
     if (disk !== null && facts.diskTotalBytes) parts.push(`engine disk ${pct(disk)} used of ${Math.round(facts.diskTotalBytes / 1024 ** 3)} GiB`)
     else if (host.os === 'darwin') parts.push('engine disk not measured on macOS')
+    if (facts.space?.machine) parts.push(`its own disk ${gib(facts.space.machine.freeBytes)} GiB free of ${gib(facts.space.machine.totalBytes)}`)
     if (host.os === 'darwin') parts.push('CPU and memory are the whole Mac’s, engine VM included')
   }
-  return <div className="act-facts"><b>{host.name}</b>{parts.map((part) => ` · ${part}`).join('')}</div>
+  return <div className="act-facts"><b>{host.name}</b>{facts?.space?.low && <b className="act-lost"> · low on space</b>}{parts.map((part) => ` · ${part}`).join('')}</div>
 }
 
 function TipBody({ tip }: { tip: Tip }) {
@@ -589,9 +599,9 @@ function TipBody({ tip }: { tip: Tip }) {
               <th scope="row">{row.colour && <i className="act-sw" style={{ background: row.colour }} />}{row.name}</th>
               {row.words
                 ? <td colSpan={2} className={`act-words${row.words === 'out of contact' ? ' act-lost' : ''}`}>{row.words}</td>
-                : <>
+                : row.last ? <td colSpan={2} className="act-words">{row.last}</td> : <>
                     <td>{row.cpu}{row.cpuPeak !== null && <span className="act-pk"> ↑{row.cpuPeak}</span>}</td>
-                    <td>{row.mem}{row.memPeak !== null && <span className="act-pk"> ↑{row.memPeak}</span>}{row.memGiB !== null && <span className="act-pk"> {row.memGiB} GiB</span>}</td>
+                    <td>{row.memAgo ? <span className="act-pk">last {row.memAgo}</span> : row.mem}{row.memPeak !== null && <span className="act-pk"> ↑{row.memPeak}</span>}{row.memGiB !== null && <span className="act-pk"> {row.memGiB} GiB</span>}</td>
                   </>}
               <td>{row.busy}</td>
             </tr>
@@ -602,6 +612,10 @@ function TipBody({ tip }: { tip: Tip }) {
     </>
   )
 }
+
+/** What the newest count leaves out, as it was when last looked at: said beside the count, never added to it. */
+const lastKnown = (view: ActivityView, now: number | null): string | null =>
+  view.waitingLastKnown ? asOf(`${view.waitingLastKnown.jobs} ${now === null ? 'waiting' : 'more'}`, view.waitingLastKnown.asOf, view.generatedAt) : null
 
 /** Every number the charts draw, for the hosts shown: the alternative to the charts, not a summary of them. */
 function ActivityTable({ view, pick, kinds }: { view: ActivityView; pick: Pick_; kinds: Map<string, string> }) {
@@ -618,7 +632,7 @@ function ActivityTable({ view, pick, kinds }: { view: ActivityView; pick: Pick_;
         <tbody>
           <tr>
             <th scope="row">All hosts</th>
-            <td colSpan={6} className="act-table-words">{waiting === null ? 'jobs waiting: not known' : `${view.waitingAtLeast ? 'at least ' : ''}${plural(waiting, 'job')} waiting now · most ${num(maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting))}`}</td>
+            <td colSpan={6} className="act-table-words">{waiting === null ? 'jobs waiting: not known' : `${view.waitingAtLeast ? 'at least ' : ''}${plural(waiting, 'job')} waiting now · most ${num(maxOf(fleet.waitingPeak) ?? maxOf(fleet.waiting))}`}{lastKnown(view, waiting) && ` · ${lastKnown(view, waiting)}`}</td>
             <td>{num(nowCount(fleet.busy))} / {slots}</td><td>{num(maxOf(fleet.busyPeak) ?? maxOf(fleet.busy))}</td><td />
           </tr>
           {pick.hosts.map((host) => {
@@ -628,7 +642,7 @@ function ActivityTable({ view, pick, kinds }: { view: ActivityView; pick: Pick_;
             const kind = kinds.get(host.id)
             return (
               <tr key={host.id}>
-                <th scope="row">{host.name}{kind && <> <span className="note">{kind}</span></>}</th>
+                <th scope="row">{host.name}{kind && <> <span className="note">{kind}</span></>}{host.facts?.space?.low && <> <span className="act-lost">low on space: {freeText(host.facts.space)}</span></>}</th>
                 <td>{now(s.cpu)}</td><td>{silent ? '—' : pct(meanOf(s.cpu))}</td><td>{silent ? '—' : pct(maxOf(s.cpuPeak) ?? maxOf(s.cpu))}</td>
                 <td>{now(s.mem)}</td><td>{silent ? '—' : pct(meanOf(s.mem))}</td><td>{silent ? '—' : pct(maxOf(s.memPeak) ?? maxOf(s.mem))}</td>
                 <td>{gone ? '—' : num(nowCount(s.busy))} / {slotsOf(host)}</td><td>{num(maxOf(s.busyPeak) ?? maxOf(s.busy))}</td>

@@ -146,6 +146,7 @@ const EVERY: Record<OwnReason, string> = {
   pool_off: "every host is drained",
   draining: "every host is draining",
   held: "launches are held on every host",
+  updating: "every host is draining for an update of its worker",
   all_busy: "no host has an idle runner",
   nothing_offered: "no host offers anything this release can run",
 };
@@ -158,6 +159,7 @@ const NEAREST: Record<OwnReason, string> = {
   pool_off: "no host is ready: the nearest is drained",
   draining: "no host is ready: the nearest is draining",
   held: "no host is ready: the nearest has its launches held",
+  updating: "no host is ready: the nearest is draining for an update of its worker",
   all_busy: "no started host has an idle runner",
   nothing_offered: EVERY.nothing_offered,
 };

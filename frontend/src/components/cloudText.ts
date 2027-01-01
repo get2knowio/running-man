@@ -11,8 +11,8 @@ export const NOT_LOOKED_AT: Record<NotLookedAt, string> = {
 }
 
 /** Repositories not being looked at, each with why, as one phrase. */
-export const notLookedAtText = (repositories: ReadonlyArray<{ repository: string; reason: NotLookedAt }>) =>
-  repositories.map((entry) => `${entry.repository} (${NOT_LOOKED_AT[entry.reason] ?? 'not reachable'})`).join(', ')
+export const notLookedAtText = (repositories: ReadonlyArray<{ repository: string; reason: NotLookedAt; since?: number }>) =>
+  repositories.map((entry) => `${entry.repository} (${entry.since === undefined ? '' : `since ${formatTime(entry.since)}: `}${NOT_LOOKED_AT[entry.reason] ?? 'not reachable'})`).join(', ')
 
 /** How many repositories are counted: those served now, and apart from them those no longer served whose jobs of the period stay counted. */
 export function countedText(counted: ReadonlyArray<{ served: boolean }>): string {
@@ -26,7 +26,7 @@ export function countedText(counted: ReadonlyArray<{ served: boolean }>): string
 export function missingText(gap: SpendMissing): string {
   if (gap.kind === 'observation_behind') return `Jobs of ${gap.repository} have not all been looked at since ${formatTime(gap.since)}: its part of an estimate may be short.`
   if (gap.kind === 'not_observed_yet') return `${gap.repository} has not been looked at yet: none of its jobs is counted so far.`
-  if (gap.kind === 'not_looked_at') return `${gap.repository} is not being looked at: ${NOT_LOOKED_AT[gap.reason] ?? 'it cannot be reached'}. Whatever runs in it now is not counted.`
+  if (gap.kind === 'not_looked_at') return `${gap.repository} is not being looked at${gap.since === undefined ? '' : ` since ${formatTime(gap.since)}`}: ${NOT_LOOKED_AT[gap.reason] ?? 'it cannot be reached'}. Whatever runs in it now is not counted.`
   const where = gap.readFor === null ? 'GitHub’s figures were read for an account that is no longer connected.' : `GitHub’s figures are read for the account ${gap.readFor} only.`
   return `${gap.name}: ${where} ${formatMinutes(gap.minutes)} observed in ${gap.repositories.join(', ')} ${gap.minutes === 1 ? 'is' : 'are'} not in the figure${gap.valueMicros === null ? '' : ` (about ${formatMoney(gap.valueMicros)} at the rate you declared)`}.`
 }
@@ -229,9 +229,15 @@ export const OWN_REASON: Record<OwnReason, string> = {
   pool_off: 'not started',
   draining: 'draining',
   held: 'launches are held',
+  updating: 'draining for an update of its worker',
   all_busy: 'every runner is busy or still starting',
   nothing_offered: 'it offers nothing this release can run',
 }
+
+/** A reason a newer server gives that this page does not know: said plainly, never left blank. */
+export const UNKNOWN_REASON = 'for a reason this page does not know (reload it)'
+export const ownReason = (reason: OwnReason | null): string => OWN_REASON[reason ?? 'all_busy'] ?? UNKNOWN_REASON
+export const poolReason = (reason: OwnReason | null): string => POOL_REASON[reason ?? 'all_busy'] ?? UNKNOWN_REASON
 
 /** Why none of the hosts can: the reason of the host that is nearest to taking one. */
 export const POOL_REASON: Record<OwnReason, string> = {
@@ -241,6 +247,7 @@ export const POOL_REASON: Record<OwnReason, string> = {
   pool_off: 'nothing is started',
   draining: 'the hosts are draining',
   held: 'launches are held',
+  updating: 'a host is draining for an update',
   all_busy: 'every runner is busy or still starting',
   nothing_offered: 'no host offers anything this release can run',
 }

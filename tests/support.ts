@@ -38,6 +38,8 @@ export interface HarnessOptions {
   usageFetch?: AppDeps["usageFetch"];
   /** What GitHub answers the App's own questions about an installation. */
   credentialFetch?: (url: string) => Promise<Response>;
+  /** The version floor for worker updates this server's release sets; left out, the release's own. */
+  updateFloor?: string | null;
 }
 
 export const { privateKey: TEST_PRIVATE_KEY } = generateKeyPairSync("rsa", {
@@ -72,12 +74,15 @@ export function createHarness(options: HarnessOptions = {}) {
     clock,
     github,
     credentials,
+    // The stand-in answers for scale sets too. Without `SCALE_SETS` in `env` the server never looks at it.
+    scaleSetPort: github,
     log: createLogger("debug", (line) => logs.push(line)),
     pollHoldMs: options.pollHoldMs ?? 0,
     pingMs: options.pingMs,
     frontendDist: "/nonexistent",
     fetch: options.fetch,
     usageSources: options.usageSources,
+    ...(options.updateFloor !== undefined ? { updateFloor: options.updateFloor } : {}),
     // Nothing in a test reaches the network: a usage address answers only when the test supplies one.
     usageFetch: options.usageFetch ?? (async () => Promise.reject(new Error("no network in tests"))),
   });

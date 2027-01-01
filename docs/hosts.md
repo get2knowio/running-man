@@ -32,7 +32,8 @@ older CPU, or a virtual machine given a generic CPU type) needs the worker's
 The limits:
 
 - **A remote Linux machine needs the Linux worker installed on it.** The server
-  never reaches into a machine and never talks to a container engine.
+  never reaches into a machine and never talks to a container engine or a
+  hypervisor.
 - **A Mac that is not Apple Silicon is still refused.**
 - **One worker per machine, many machines.** A machine that is already paired is
   refused a second pairing, by its hardware identity.
@@ -64,8 +65,10 @@ name, its label or an image's name.
    machine has, and installs its service — on Linux after asking for your password once, on a
    Mac without. What each part of the line does: [Linux](./linux-worker.md#the-short-way-one-command-from-080),
    [Mac](./mac-worker.md#the-short-way-one-command-from-080).
-3. Nothing else: the host is running. Later, on the machine: `running-man-worker update` moves it
-   to your server's version, verified; `running-man-worker remove` takes it away again.
+3. Nothing else: the host is running. Later: **Update** on the host in the dashboard
+   ([below](#update-a-hosts-worker-from-the-dashboard)), or `running-man-worker update` on the
+   machine, moves it to your server's version, verified; `running-man-worker remove` takes it away
+   again.
 
 On Linux the worker runs as a user of its own, `running-man`, in the `docker` group. **Anyone who
 can use Docker on a machine can take control of it**: use a runner host for runners only.
@@ -88,6 +91,130 @@ something to GitHub (`self-hosted`, `linux`, `macOS`, `windows`, `ARM64`, `ARM`,
 at any time on its card. Its label can be changed only while that host is
 drained, because runners that are registered keep the labels they were
 registered with. The same holds for its [extra labels](#extra-labels-several-hosts-under-one-label).
+
+## Update a host's worker from the dashboard
+
+*From 0.12.0. Not yet run on a real host: see the acceptance report of
+`specs/009-host-setup`.*
+
+The Hosts list shows each worker's version, with **behind** beside it when it is older than your
+server. Open the host: under **Worker** there is **Update to <your server's version>**.
+
+**What happens when you press it.** Nothing happens unless someone presses it: a newer server
+updates no host by itself. Your server then tells that host's worker two things, the version and
+the checksum of its worker at that version, and nothing else. The worker fetches that version from
+this project's GitHub release itself, checks it against the release's published checksums *and*
+against the checksum your server stated, runs it once to see that it starts, and only then
+switches to it and restarts. Your server sends no program and no address, and cannot.
+
+**No job is ended by an update, and the host is drained and resumed for you.** If the host has
+runners, the dialog names it and asks which you want:
+
+- **Drain, update and resume** (the usual one). What then happens, in order:
+  1. *Fetching, verifying.* The worker fetches the version, checks it and tries it while the host
+     goes on serving. Nothing is given up yet: an update that cannot be installed (a checksum that
+     does not match, a release it cannot reach) ends here and costs no runner.
+  2. *Draining for an update.* Your server stops giving that host new runners and withdraws its
+     idle ones. A runner with a job is told nothing, and its job finishes however long it takes.
+     The host's card says "Draining for an update to 0.x.y — waiting for 1 job, for 12 min", with
+     a link to the job.
+  3. *Restarting.* When the host holds no runner at all, of any kind it offers, it is told to
+     switch, and comes back on the new version.
+  4. *Resuming.* The host is served again exactly as you had it: the same number of runners of
+     each kind.
+- **Update when idle**: the host goes on serving and updates only if it ever has no runner at
+  all. With runners kept ready that may never come; the waiting update offers **Drain, then
+  update** to change your mind.
+
+**This drain is not your Drain.** It is kept with the update, not in the host's capacity: your
+target, **Drain** and **Resume** are not used for it and not changed by it. A host you had drained
+or stopped before the update is still drained or stopped after it. If you change the capacity while
+the update runs, what you set is what is served afterwards.
+
+**How long it waits, and how to cancel.** There is no time limit on waiting for jobs: a job is
+never ended for an update, and a limit could only cancel the update of exactly the hosts whose
+jobs are long. The card shows the wait, and after 30 minutes the home page's "needs a look" strip
+says it too. **Cancel the update and resume now** ends it at once: the host is given runners again
+as before, and nothing was installed. You can cancel until the host has been told to switch (the
+cancellation is kept in the database: a server restarted in between still tells the worker to drop
+what it fetched). After that the dashboard says it is too late: the host either comes back on the
+new version (**done**) or puts the previous version back by itself and says why. Either way it is
+served again as before.
+
+**If something interrupts it:**
+
+| What happens | What the dashboard shows | What to do |
+| --- | --- | --- |
+| The server restarts, at any point | The same state as before: the update, its drain and its turn are in the database. The time the server was not running is not counted as a host's silence: each 15-minute limit below starts again when the server does, so a host is given up on only after the running server has not heard of it for the whole 15 minutes. Until the host's first contact with the restarted server its card says "not in contact since…" with that later time | Nothing. An update of all hosts goes on where it was |
+| The host goes out of contact while it fetches | "failed" after 15 minutes; it was never drained | Ask again when it is back |
+| The host goes out of contact while it is drained | At once: "not in contact since…, cancelled at…", also on the home page. After 15 minutes the update is cancelled, and the next host's update no longer waits for this one. An update of all hosts stops there and names the host | Nothing for the host: when it returns it is served as before. **Cancel** does the same sooner. Start "update all" again for the rest |
+| The host is updated, or its update ended, and it goes out of contact before it has a runner again | The next host is no longer kept waiting for it. An update of all hosts stops there and says so | Nothing for the host: it is served as you asked when it returns. Start "update all" again for the rest |
+| The host does not come back after it was told to switch | "did not come back" in red after 15 minutes, with what to look at on the machine. Nothing is started on it meanwhile | Look at the machine; **Stop waiting for it** serves it again on whatever version it reports |
+| The worker restarts in the middle, or what it fetched is removed on the machine | The worker is told to fetch the version again, once, and the card says so. A host that was already drained **stays drained** meanwhile, so the drain is not wasted. If it cannot be fetched again within 15 minutes, or is gone a second time: "failed", with the cause, and the host is served as before. Nothing was switched | Nothing; ask again if it failed |
+| The host is updated on the machine while its update here waits | "done: found on that version; the server installed nothing" | Nothing |
+| The host did not come back, and is then in contact on the version it had without saying why | After a minute of that: "failed: in contact again on the version it had; its worker has not said why". It is served as before | Look at `running-man-worker update status` on the machine; ask again |
+| The host is drained and in contact, and does not switch | The card says why: the jobs it waits for, "cannot read what this host holds: <kind>" (it is not switched on a guess), or "the worker is not ready" | Usually nothing. For a kind that cannot be read, look at that kind on the host |
+| The new version does not hold | "put back", with the cause; the previous version runs | Nothing; the host is served as before |
+| The switch fails on the machine before the new worker was ever started | "failed: the host could not switch to the new version … Nothing was switched and nothing was put back; the host serves on the version it had". It is not shown as "put back": the host never left its version. (A server older than this reads the same answer as "put back: the new worker did not start") | Ask again; if it fails the same way, look at the worker's log on the machine |
+| The host's worker is newer than your server, and its release sets a version floor above your server's version | **Update** with "go back" is refused at once: "…is the lowest version a host may be moved to, set by a release that fixes a vulnerability in the worker". Nothing is asked of the host | Update your server to that version or later instead |
+
+**One host at a time.** Two hosts are never drained for an update at once, however the updates
+were started. A second host is fetched and verified, and then goes on serving ("waits its turn")
+until the first is back **and has a runner again**. If the first is back and no runner can be
+started on it (say GitHub is not answering), the home page says so after 10 minutes, and **Go on
+without waiting** lets the next host begin. The same is said, and offered, when the first host's
+update failed or was cancelled and no runner comes back. A host that goes out of contact after its
+update ended is not waited for at all.
+
+**What a drained host reads as.** Each kind of runner on it reads **updating** ("Draining for an
+update of this host's worker…", then "…is restarting on…"), not "starting" and not your Drain. In
+the availability card the host "cannot take a job now — draining for an update of its worker", not
+"every runner is busy".
+
+**If it does not come back within 15 minutes** the host says so in red, with what to look at on
+the machine (`running-man-worker update status`, and the service's status). Nothing is started on
+it while it is waited for. The previous version is still on the machine, and the worker puts it
+back by itself when the new one does not start or does not reach your server. **Stop waiting for
+it** records the update as failed and serves the host again on whatever version it then reports.
+
+**Update all that are behind** (beside "Pair a runner host") first shows what it would do: the
+hosts in order, idle ones first, and the ones it leaves out with the reason. It then takes one
+host at a time, draining each for its update and resuming it, and begins the next only when the
+one before is back and has a runner again. If one fails, does not come back, or is lost from
+contact, the run stops there, names that host, and leaves the rest as they are; it can be started
+again. While it runs, its banner says which host it is at and what it waits for, and offers **Go
+on without waiting** whenever that is a host whose update has ended.
+
+**From the machine instead.** `running-man-worker update --drain` on the host asks your server for
+this same operation, for that host: [Linux guide](./linux-worker.md#update). It appears on the
+host's card like one started here, marked "asked on the machine itself", and is cancelled the same
+way. A host may ask for this three times in an hour; after that it is refused until the hour is
+over, and an operator can still start it here.
+
+**A host with more than one kind of runner** (containers and engine runners, say) is drained of
+all of them: the worker restarts for an update, so every kind is waited for. A runner that outlives
+a worker restart, such as a sandbox, is still a runner of that host and is waited for like any
+other; no kind is exempt today. That includes a Mac's macOS guests: a guest with a job is waited
+for, and a **test guest** that the worker is making, which your server does not list, is waited for
+by the worker itself: it answers that the host holds something, and is asked again half a minute
+later until it does not.
+
+**A host that cannot be updated from here says why, with the one line to run on it:**
+
+| The host says | Run on the machine |
+| --- | --- |
+| "too old to be updated from here" (a worker before 0.8.0 has no update command) | the setup line shown; it keeps the pairing |
+| "does not take the instruction from the dashboard yet": every worker that has the `update` command and does not say that it takes the instruction, which is 0.8.0 up to 0.11.1 (0.11.1 included). Your server cannot drain and resume such a host for the update either, and the card says so: drain it yourself first, and resume it afterwards | `running-man-worker update --to <version>`, **as the account the worker runs as** (on Linux `sudo -u <that account>` before it; the setup command calls it `running-man` unless you chose otherwise). Such a worker does not say which account that is, so the dashboard does not guess. Once, and after that it can be updated from here |
+| it was installed by hand, or its service is not the one setup installs | the setup line: it moves the host to the managed install and keeps the pairing |
+| the worker may not replace its own program | the `sudo chown -R <account>: <directory>` line shown. What a host reports is put into that line only when it is the directory setup installs into (`/opt/running-man` on Linux, `~/Library/Application Support/running-man` on a Mac) and an ordinary account name; for anything else, or where it reports neither, the host shows no command and says to give the directory it is installed in to the account the worker runs as. The worker is given no administrator rights and asks for none |
+| this server has no checksums (it was not built from a release) | `running-man-worker update --to <version>` |
+
+A host that runs a **newer** version than your server is not touched by "update all"; its own
+button reads "Take back to", asks again, and only then tells the worker that an older version is
+meant. A worker refuses an older version otherwise.
+
+Who asked for which update, and how it ended, is kept with the host and is in its evidence export
+(the operator's name replaced, as everywhere in an export).
 
 ## Labels: how a workflow asks for a host
 
@@ -203,9 +330,12 @@ operating system the job sees, the architecture, and how the runner is run) is
 measured by the worker on the machine, and each has its own card inside the
 host's card: its own number to keep ready, Start, Drain and Resume, its own
 state and its own reason when it is held. A Linux host has one kind; an
-Apple Silicon Mac can have two, its containers and its engine runners (below,
-and [engine-runners.md](./engine-runners.md)). The rules here hold for any
-number of kinds, and are tested with a stand-in second kind as well.
+Apple Silicon Mac can have up to three: its containers, its engine runners
+(below, and [engine-runners.md](./engine-runners.md)) and, once its owner
+turns them on, macOS jobs in virtual machines
+([macos-jobs.md](./macos-jobs.md) — built, and not yet run on a real Mac).
+The rules here hold for any number of kinds, and are tested with a stand-in
+second kind as well.
 
 - **One maximum, shared.** The host's maximum (`running-man-worker limit <n>`)
   bounds all its kinds together: the numbers you ask for may not add up to more.
@@ -217,8 +347,11 @@ number of kinds, and are tested with a stand-in second kind as well.
   below one. If even one each is too many, the kinds are served in the order
   you first set them and the rest wait, saying that the host "allows N in all,
   and its other offerings have the rest". Raising the maximum raises nothing.
-- **A kind may have a maximum of its own**, reported by the host (a licence
-  limit on virtual machines, say). It caps that kind only.
+- **A kind may have a maximum of its own**, reported by the host and set
+  there with `running-man-worker limit --offering <kind> <n>` — one command
+  for every kind, each with its own ceiling (macOS guests: 0 to 2, because
+  macOS itself runs no more; `running-man-worker limit --offering
+  macos/arm64/tart-vm <n>`). It caps that kind only.
 - **Drain and Resume on one kind** leave the others serving. **Drain this
   host** drains them all; **Resume this host** resumes those you had started
   and that can be started now.
@@ -290,7 +423,9 @@ each host separately:
 
 Two things are the same for every host: the **repository** and the **runner
 image**. They can be changed only while every host is drained; the refusal names
-the hosts that are not. The image must have a build for each host's
+the hosts that are not. Until you name one, the image is the
+[runner image](./runner-image.md) of the server's own release, which moves with
+the server. The image must have a build for each host's
 architecture: a host it has no build for is held with a reason, and the others
 go on. Losing access to the repository stops every host.
 

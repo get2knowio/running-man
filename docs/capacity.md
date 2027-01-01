@@ -44,6 +44,11 @@ running-man-worker limit      # show it (1 until you set it)
 running-man-worker limit 2    # allow two runners at once, from 1 to 8
 ```
 
+A kind with a maximum of its own has it beside the host's: macOS guests on a
+Mac are allowed with `running-man-worker limit --offering macos/arm64/tart-vm
+<0-2>`, which starts at 0 ([macos-jobs.md](./macos-jobs.md)). The host's
+maximum still bounds all kinds together.
+
 The running worker picks the change up by itself. The server refuses a capacity
 above it, and the worker refuses a start above it too. Lowering it lowers the
 saved capacity at once and removes idle runners; raising it never raises the

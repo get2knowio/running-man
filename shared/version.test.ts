@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { MIN_ACTIVITY_WORKER } from "./activity";
-import { compareVersions, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supportsReconcile, VERSION } from "./version";
+import { UPDATE_FLOOR } from "./release";
+import { compareVersions, MIN_DRAINING_SERVER, MIN_RECONCILING_WORKER, MIN_SELF_UPDATING_WORKER, supportsReconcile, VERSION } from "./version";
 
 describe("versions", () => {
   test("this release reconciles", () => {
-    expect(VERSION).toBe("0.10.1");
+    expect(VERSION).toBe("0.13.1");
     expect(supportsReconcile(VERSION)).toBe(true);
     expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
   });
@@ -65,6 +66,51 @@ describe("versions", () => {
     expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
     expect(supportsReconcile("0.8.2")).toBe(true);
     expect(compareVersions(VERSION, MIN_ACTIVITY_WORKER)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("0.13.1 changes how the dashboard looks and nothing else: no stored-data change, and nothing new is asked of a worker", () => {
+    // The dashboard takes the project's colours, dark first. The server's behaviour, the protocol and the worker are those of 0.13.0.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_DRAINING_SERVER).toBe("0.12.0");
+    expect(UPDATE_FLOOR).toBeNull();
+    expect(compareVersions("0.13.1", "0.13.0")).toBe(1);
+  });
+
+  test("0.13.0 adds scale sets, switched off, with one stored-data change: server first, and no worker is refused or needs updating for them", () => {
+    // A worker of 0.12.0 keeps serving and takes the update from the dashboard. What it lacks until it is updated: it reports no
+    // `engine.reserved`, gives a runner no `PYTHON_CPU_COUNT`, knows no version floor (this release sets none), and reads no `supports` in `hello`.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(MIN_DRAINING_SERVER).toBe("0.12.0");
+    expect(UPDATE_FLOOR).toBeNull();
+    expect(supportsReconcile("0.12.0")).toBe(true);
+    expect(compareVersions("0.13.0", "0.12.0")).toBe(1);
+  });
+
+  test("0.12.0 is the update from the dashboard, with one stored-data change: server first, and no worker is refused", () => {
+    // A worker before this release has the update command and is not sent the instruction; nothing it is answered changes.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(compareVersions("0.12.0", "0.11.1")).toBe(1);
+  });
+
+  test("0.11.1 adds CPU hints in the worker: no migration, one optional field a peer may ignore, either order", () => {
+    // A runner with a CPU limit is told how many CPUs it has; an older server drops the report's optional field, an older worker sends none.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(compareVersions("0.11.1", "0.11.0")).toBe(1);
+  });
+
+  test("0.11.0 changes the image every host starts runners from: no migration, nothing new on the worker interface, either order", () => {
+    // The server's upgrade is what moves hosts to Running Man's runner image; a worker of 0.9.0 or later needs no update for it.
+    expect(MIN_RECONCILING_WORKER).toBe("0.4.0");
+    expect(MIN_SELF_UPDATING_WORKER).toBe("0.8.0");
+    expect(MIN_ACTIVITY_WORKER).toBe("0.9.0");
+    expect(compareVersions("0.11.0", "0.10.1")).toBe(1);
   });
 
   test("0.10.1 is fixes in the worker and the web app: no migration, nothing new on the worker interface, either order", () => {

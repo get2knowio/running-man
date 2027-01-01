@@ -18,7 +18,7 @@ running-man-worker setup [--system] [--account <name>] [--max <1-8>] [--cpus <n>
                          [--local-settings-only] [--ca-cert <file>] [--allow-insecure-loopback]
                          [--token-store keychain|file] [--json]
 running-man-worker remove [--now] [--yes] [--keep-images] [--json]
-running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--json]
+running-man-worker update [--to <x.y.z>] [--sha256 <hex>] [--from <directory>] [--wait] [--drain] [--json]
 running-man-worker update rollback
 running-man-worker update status
 running-man-worker update guard            # run by the service before each start; not for people
@@ -32,8 +32,9 @@ running-man-worker service install|uninstall|start|stop|status|logs   # now mana
 | --- | --- | --- | --- |
 | `setup` | A | Steps `S6` to `S14` (and `S1`, `S2`, `S4` on itself when not started by the script). Reads the pairing token from standard input when it is not a terminal, else asks without echo. On Linux, starts itself again through `sudo` at `S7` | 0, 2 refused, 1 failed |
 | `remove` | A | Steps `X1` to `X9`. `--now` does not wait for running jobs and asks for a typed confirmation naming them; `--yes` answers the ordinary "remove these?" and never the `--now` one | 0, 2, 1 |
-| `update` | A | Steps `U1` to `U7` for the server's version and the server's checksum for this machine's asset (both asked with `GET /worker/v1/hello`), or for `--version`, with `--sha256` as the expected checksum; without one the download is checked against the release's `SHA256SUMS` only, and the command says so. `--from` takes the worker and `SHA256SUMS` from a directory instead of the release. Without `--wait`, refuses `busy` while the host holds a runner; with it, waits. Prints that `U8` or `U9` follows after the restart and how to see which (`update status`) | 0, 2, 1 |
-| `update rollback` | A | `U9` by hand: back to `known-good` | 0, 2 when there is nothing to go back to |
+| `update` | A | Steps `U1` to `U7` for the server's version and the server's checksum for this machine's asset (both asked with `GET /worker/v1/hello`), or for `--version`, with `--sha256` as the expected checksum; without one the download is checked against the release's `SHA256SUMS` only, and the command says so. `--from` takes the worker and `SHA256SUMS` from a directory instead of the release. With `--to`, `hello` is asked as well where the host is paired, for the version floor the server's release states; a server that cannot be asked states none, and the worker's own floor still holds (`below_floor`). Without `--wait`, refuses `busy` while the host holds a runner; with it, waits. Prints that `U8` or `U9` follows after the restart and how to see which (`update status`) | 0, 2, 1 |
+| `update --drain` | B (issue #119) | Refused at `U1` before anything is measured or sent when `--from` is given too (`drain_with_from`: the service fetches from the release itself, so carried files would be verified and thrown away), and before anything is fetched when the server's `hello` lists `supports` without `update_drain`, lists nothing and states a version before 0.12.0, or there is no `hello` (`drain_unsupported`). Otherwise `U1` to `U4` as above; then, in place of `U5` to `U7`, `POST /worker/v1/updates` with the version and the SHA-256 of what was staged, and the command's own staging (`versions/<target>.cli.staging`) is removed (the service stages its own, `versions/<target>.staging`, when the server instructs it; neither removes the other's). `U5` is reported `not_applicable` with the update's identifier, or `refused` with `drain_unsupported` (the server said it can drain and the route then answered 404 or 405) or `drain_refused` (the server's own sentence). The command changes nothing on the machine. With `--wait` it asks `GET /worker/v1/updates/:id` every 5 seconds until the update has ended and prints what it waits for; exit 1 when it ended as anything but done, when the server reports `not_returned` (the sentence says to look at `update status` and the service), and after 24 polls in a row went unanswered (two minutes; the last error is shown). When it gives up it asks the server to change nothing: the update stays as it is and can be cancelled in the dashboard. Without `--drain` the command is unchanged | 0, 2, 1 |
+| `update rollback` | A | `U9` by hand: back to `known-good`. Refused, with what to do instead (update forward), when `known-good` is below the version floor of the release that runs the command. Where the record says a switch began that the links do not show, it says that nothing is put back (`never_switched`) and asks for no restart | 0, 2 when there is nothing to go back to or it is below the floor |
 | `update status` | A | The running version, `known-good`, the last update's record and outcome | 0 |
 | `update guard` | A | §"The guard" of the lifecycle contract. Always exits 0 | 0 |
 | `update selftest` | A | Prints the version; reads the pairing and the credential; `GET /worker/v1/hello`. Prints one reason code on failure | 0, 2 |
@@ -78,7 +79,7 @@ A test starts every new command against a recording command runner and asserts t
 | `/opt/running-man/install.json` | `running-man`, `0644` | layout version; the account and whether setup created it; the unit's path; when and by which version. Never a release base: that is only ever the environment of a command (`RUNNING_MAN_RELEASE_BASE`), and is said when used |
 | `/var/lib/running-man/` | `running-man`, `0700` | the account's home |
 | `/var/lib/running-man/.config/running-man/` | `running-man`, `0700` | `worker.json` (`0600`, the credential), `limits.json`, `resources.json`, the journal, `run.lock`, `update.json`, `pulled-images.json`, `remote-settings.json` |
-| `/etc/systemd/system/running-man-worker.service` | `root`, `0644` | the unit (research R6 has its text) |
+| `/etc/systemd/system/running-man-worker.service` | `root`, `0644` | the unit (research R6 has its text). As built in 0.13.0: it bounds its starts (20 within 10 minutes, then `start-limit-hit`) and names its `PATH`. `status` and `service status` add two lines when `systemctl show` says the service gave up, keeps failing or ended with an error: what happened, and where the reason is and what to run. `service start` clears a failed state before it starts |
 | `/usr/local/bin/running-man-worker` | link | to `/opt/running-man/current/running-man-worker` |
 
 ### macOS, managed
@@ -106,7 +107,7 @@ exec "$root/current/running-man-worker" run
 { "id": "upd_… | local_…", "from": "0.8.0", "to": "0.9.0",
   "state": "staged | switched | confirmed | rolled_back",
   "switchedAt": 1798400000000, "starts": 1,
-  "cause": "did_not_start | no_contact | credential_unreadable | refused_by_server | by_hand",
+  "cause": "did_not_start | no_contact | credential_unreadable | refused_by_server | by_hand | never_switched",   // never_switched: the new program was never started; nothing was put back
   "reported": false }
 ```
 

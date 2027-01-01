@@ -15,6 +15,7 @@ import { launchGate } from "./reconcile";
 
 import { getTarget } from "../db/targets";
 import { isPrimaryTarget, placeOfTarget, registrationRefusal } from "./targets";
+import { ofScaleSet, scaleSetClaimRefusal, scaleSetRegistration } from "./scale-set-runners";
 /**
  * Asks GitHub about the repository itself, for every launch: the pool started
  * this runner on an answer that may be minutes old, and since then the repository
@@ -145,6 +146,13 @@ export async function claimLaunch(
   let refusal;
   try {
     refusal = elsewhere ? await registrationRefusal(core, target, runner) : await repositoryRefusal(core, runner);
+    // A scale set's runner (011): the scale set is read again too, and the count that started this runner looked at
+    // again, immediately before anything is asked for.
+    if (!refusal && ofScaleSet(runner)) {
+      const refused = await scaleSetClaimRefusal(core, runner);
+      // The host is answered with a code it has always known (FR-052): the reason is on the runner's record.
+      if (refused) refusal = { code: refused.retry ? "github_unavailable" : "launch_expired", reason: refused.reason };
+    }
   } catch (error) {
     const failure = githubUnavailable(core, error);
     updateRunner(core.db, runnerId, NEVER_LAUNCHED, core.clock.now());
@@ -162,6 +170,26 @@ export async function claimLaunch(
   if (cancelledBefore) throw cancelledBefore;
 
   let registration;
+  if (ofScaleSet(runner)) {
+    // Through the scale-set interface, and nowhere else. The configuration is held for the answer below and no longer.
+    const answer = await scaleSetRegistration(core, runner);
+    if (!answer.ok) {
+      updateRunner(core.db, runnerId, { containerRemoved: true }, core.clock.now());
+      await endRunner(
+        core,
+        runnerId,
+        "failed",
+        answer.refused ? "registration_refused: GitHub refused to register a runner for the scale set." : "github_unavailable: GitHub did not issue a runner registration."
+      );
+      core.kick();
+      throw new AppError(502, "github_unavailable", "GitHub did not issue a runner registration.");
+    }
+    updateRunner(core.db, runnerId, { githubRunnerId: answer.value.runnerId }, core.clock.now());
+    const cancelledAfterScaleSet = await cancelled(true);
+    if (cancelledAfterScaleSet) throw cancelledAfterScaleSet;
+    core.log.info("claim_accepted", { runnerId, githubRunnerId: answer.value.runnerId, scaleSetId: runner.scaleSetId });
+    return { jitConfig: answer.value.jitConfig, name: runner.name, imageId: facts.image.id! };
+  }
   try {
     registration = await core.github.generateJitConfig(elsewhere ? placeOfTarget(core, target, runner.repoFullName) : runner.repoFullName, {
       name: runner.name,

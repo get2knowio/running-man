@@ -2,7 +2,7 @@ import { blockedSentence, FINDING_WORDS, LAN_NOT_MEASURED, type EngineView } fro
 import type { HostView, OfferingView } from '../../../shared/snapshot'
 import CapacityCard from './CapacityCard'
 import { formatTime } from './format'
-import { kindLabels, kindOnHost, offeringTitle, runsOn, SBX_LICENCE, siblings } from './hostText'
+import { kindLabels, kindOnHost, MACOS_OWN_USE, offeringTitle, runsOn, SBX_LICENCE, siblings } from './hostText'
 
 /**
  * One thing a host reports it can run: what it is, the labels its runners carry, how a workflow
@@ -33,10 +33,40 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
     )
   }
   if (offering.engine) return <EngineOffering host={host} offering={offering} engine={offering.engine} />
+  // A macOS guest kind (005): what holds it comes first, with the command its owner runs on the Mac; then what the Mac measured.
+  const guest = offering.guest
   return (
-    <div className="offering-row" data-offering={offering.offering}>
+    <div className="offering-row" data-offering={offering.offering} {...(guest ? { 'data-kind': 'guest' } : {})}>
       <CapacityCard host={host} offering={offering} />
       <div className="card-body">
+        {guest && (
+          <>
+            <p className="offering-note">
+              A job on this kind gets a macOS virtual machine of its own on {host.name}, cloned for that one job and deleted
+              after it. {MACOS_OWN_USE}
+            </p>
+            {guest.hold && guest.hold.code === 'test_pending' && (
+              // Not a fault and nothing to do: the Mac is making room for its own test, and opens the kind again by itself.
+              <div className="message message-info message-flush" role="status" aria-label={`Why ${title} waits on ${host.name}`}>
+                <p><strong>Waiting for a test: no new guest is started until it has been made.</strong> <WithCommands text={guest.hold.sentence} /></p>
+                <p><WithCommands text={guest.hold.fix} /></p>
+                {guest.hold.detail && <p>{guest.hold.detail}</p>}
+              </div>
+            )}
+            {guest.hold && guest.hold.code !== 'test_pending' && (
+              <div className="message message-warning message-flush" role="status" aria-label={`Why ${title} is held on ${host.name}`}>
+                <p><strong>Held: no job is given one.</strong> <WithCommands text={guest.hold.sentence} /></p>
+                <p><WithCommands text={guest.hold.fix} /></p>
+                {guest.hold.detail && <p className="mono">Observed: {guest.hold.detail}</p>}
+              </div>
+            )}
+            {guest.lines.length > 0 && (
+              <ul className="measured" aria-label={`What ${host.name} measured of ${title}`}>
+                {guest.lines.map((line) => <li key={line}>{line}</li>)}
+              </ul>
+            )}
+          </>
+        )}
         <dl className="facts facts-mono" aria-label={`How a workflow reaches ${title} on ${host.name}`}>
           <div><dt>Runner labels</dt><dd>{offering.labels.join(', ')}</dd></div>
           <div><dt>This host only</dt><dd>{runsOn(['self-hosted', ...here, host.deploymentLabel])}</dd></div>
@@ -48,6 +78,13 @@ export default function OfferingRow({ host, offering }: { host: HostView; offeri
             <div><dt>Reported</dt><dd>not by the worker: it is older than 0.6.0, and such a worker runs only this</dd></div>
           )}
         </dl>
+        {guest && (
+          <p className="offering-note">
+            A macOS runner carries <code>macOS</code> and <code>tart-vm</code> besides this host’s own and extra labels. A job that
+            names only <code>self-hosted</code>, <code>ARM64</code> or one of this host’s labels can be given any kind of runner
+            that carries them, on this Mac or another host: name <code>macOS</code> for a macOS job and <code>linux</code> for a Linux one.
+          </p>
+        )}
       </div>
     </div>
   )

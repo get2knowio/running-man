@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { eventText, incompleteLines, missingText, warningText } from './cloudText'
+import { formatTime } from './format'
 
 const NOW = 1_700_000_000_000
 
@@ -25,6 +26,16 @@ describe('warnings and the change record, with several repositories served', () 
     expect(warningText(base)).toBe('$0.08 of $0.06: the total budget is reached (estimate). Nothing was switched. Figures lag: this is not a cap.')
     // Nothing can act without a connected repository or the permission: said, not "nothing was switched" alone.
     expect(warningText({ ...base, canAct: false })).toBe('$0.08 of $0.06: the total budget is reached (estimate). Running Man cannot change the variable (its repository is not connected, or the permission is missing), so nothing was switched. Figures lag: this is not a cap.')
+  })
+
+  it('a repository not being looked at says since when, where the server has a time for it', () => {
+    const since = Date.UTC(2026, 0, 2, 3, 4)
+    expect(missingText({ kind: 'not_looked_at', repository: 'acme/api', reason: 'installation_suspended', since })).toBe(
+      `acme/api is not being looked at since ${formatTime(since)}: the installation of the App on its account is suspended. Whatever runs in it now is not counted.`
+    )
+    expect(warningText({ code: 'not_looked_at', repositories: [{ repository: 'acme/api', reason: 'installation_unreachable', since }, { repository: 'octo/private-repo', reason: 'app_not_installed' }] })).toContain(
+      `acme/api (since ${formatTime(since)}: the installation of the App on its account does not answer), octo/private-repo (its GitHub App is not installed)`
+    )
   })
 
   it('names the repositories that are not being looked at, each with why', () => {

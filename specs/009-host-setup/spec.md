@@ -49,7 +49,7 @@ This feature makes three things one command each, and one view:
 **Three increments, each of which ships.**
 
 - **Increment A — one command to add, repair and remove a host** (release 0.8.0, no stored-data change). The release assets and the script; `setup`, `remove` and a local `update` in the worker; the managed service on Linux; the worker's managed layout with a way back; limits proposed from measurement and applied on the host; the dialog that shows the command; the server's image carrying the release's checksums; releases created as drafts and published when complete.
-- **Increment B — update from the dashboard** (release 0.9.0, stored-data change 10). Versions side by side; update one host or all, one at a time by default; waiting for running jobs; roll-back reported; hosts that cannot update say why and what to run.
+- **Increment B — update from the dashboard** (as built: the release after 0.9.0, stored-data change 11; 0.9.0 and change 10 went to feature 012). Versions side by side; update one host or all, one at a time by default; waiting for running jobs; roll-back reported; hosts that cannot update say why and what to run.
 - **Increment C — per-host defaults and the fleet view** (release 0.10.0, stored-data change 11). A runner image override per host; the maximum and the per-runner limits changeable from the dashboard within what the host measured; extra labels and image at pairing; the fleet table.
 
 Running Man remains a standalone Dockerized application. Nothing here depends on any hosting platform.
@@ -547,7 +547,7 @@ Each increment is accepted when its fixed list of checks has been carried out on
 - **GitHub decides nothing here that it did not before**: runners are registered and jobs matched as in 0.6.0.
 - **Facts about service managers, processors, downloads and macOS were read, not tried.** No Linux machine with `systemd`, no Mac and no real release were available where this was written. Each such fact carries its confidence in `research.md` and has a row in an acceptance report.
 - **Feature 007's app is not built here.** Its branch is not changed. The contract is written so that it can be followed there; what the app must do differently is listed, and its present rule that the app never contacts anything but the paired server (007's FR-069) is to be reworded on that feature's own branch, as the owner decided in the second round: the app fetches an operator-started update or setup from the project's GitHub release itself.
-- **The built-in local host of 008 increment B is not built.** When it is, it is not set up, updated or removed by these commands: it is part of the deployment and moves with the server's image.
+- **The built-in local host of 008 increment B is not built.** When it is, it is not set up, updated or removed by these commands: it is part of the deployment and moves with the server's image. *Owner, 2026-12-31: that design is retired and will not be built (#147); workers are always separate paired hosts.*
 
 ## Out of Scope
 

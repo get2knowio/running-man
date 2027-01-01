@@ -1,0 +1,23 @@
+{
+  "name": "update.never-switched",
+  "procedure": "update",
+  "given": [
+    "linux",
+    "x64",
+    "managed-host",
+    "user:service",
+    "switch-cut-short"
+  ],
+  "command": [
+    "update",
+    "guard"
+  ],
+  "token": false,
+  "exit": 0,
+  "steps": [],
+  "after": [
+    "current:this",
+    "known-good:this",
+    "record:never-switched"
+  ]
+}

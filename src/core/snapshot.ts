@@ -3,16 +3,18 @@
  * counts and its own account of what happened (008 data-model.md "Dashboard snapshot").
  * Nothing here is decided for one host from another's state. No field carries a credential.
  */
-import { githubPage } from "../../shared/github-url";
+import { GITHUB_WEB_HOST, githubPage } from "../../shared/github-url";
 import { cloudSummary, type PoolFacts } from "./cloud-view";
 import { heartbeatView } from "./heartbeat";
 import { landscapeView } from "./landscape";
 import { installationsSummary } from "./installations";
 import { heldBack, holdReason, type HoldCode } from "../../shared/capacity";
 import { agreement, countsView, jobResult, poolStatus, runnerDisplay, runnerOutcome } from "../../shared/display";
-import { isEngineKind, isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
+import { hasOwnGates, isReservedLabel, labelsOf, methodOf, usesEngine } from "../../shared/offerings";
 import { listCovers } from "../../shared/protocol";
-import { engineHoldText, guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { isPullRefused, PULL_REFUSED_FIX } from "../../shared/runner-image";
+import { guidanceFor, PERMISSION_LINK, WHAT_TO_DO, whatToDo, type ReasonCode } from "../../shared/reasons";
+import { macosLines } from "../../shared/macos";
 import { engineView, type EngineView, type OfferingHold } from "../../shared/separation";
 import { ownsRegistration, looksLikeOurs } from "../../shared/reconcile";
 import { OFFLINE_WITHDRAW_MS } from "../../shared/recovery";
@@ -58,8 +60,12 @@ import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, isSingle, placeOfTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
-import { engineHold, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
+import { engineHold, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
+import { leftAtGitHubView } from "./scale-set-off";
+import { scaleSetsView } from "./scale-set-view";
+import { getScaleSet } from "../db/scale-sets";
+import { holdPhaseOf, holdSentenceOf, runView, updateHold, workerView } from "./update";
 
 const RECENT_LIMIT = 20;
 const RECENT_CHANGES = 10;
@@ -158,8 +164,13 @@ function lastCheck(core: Core, host: Host): HostView["lastCheck"] {
   // of another thing altogether, is shown with that kind, and is made again by itself while the kind is held —
   // it must not stand here as "the host's last check failed". Only where the host has no other check is it shown.
   const latest = checkOffering(core, host);
-  const others = isEngineKind(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !isEngineKind(key)) : [];
+  const others = hasOwnGates(latest) ? Object.entries(host.lastCheck.also ?? {}).filter(([key]) => !hasOwnGates(key)) : [];
   const offering = others.sort((a, b) => b[1].at - a[1].at)[0]?.[0] ?? latest;
+  return checkView(core, host, offering);
+}
+
+/** The latest check of one offering of the host, judged for that offering; null when it has none. */
+function checkView(core: Core, host: Host, offering: string): HostView["lastCheck"] {
   const check = preflight(core, host, offering);
   const stored = checkOf(core, host, offering);
   if (!check || !stored) return null;
@@ -224,14 +235,10 @@ export function hostView(core: Core, host: Host): HostView {
     kind: host.kind,
     os: host.os,
     maximum: { value: hostMaximum(host), setOn: "host", known: host.maxRunners !== null },
-    offerings: states.map((state) => offeringView(core, host, state, shares.get(state.key) ?? 0)),
+    offerings: states.map((state) => offeringView(core, host, state, shares.get(state.key) ?? 0, states.filter((other) => other.known !== null).length > 1)),
     counts: counts(core, host, stray),
     recovery: { contactEpisodes: contactEpisodes(core.db, host.id), unrecognised: unrecognised(core, host, stray) },
-    worker: {
-      version: host.workerVersion,
-      match: host.workerVersion === VERSION,
-      supported: supportsReconcile(host.workerVersion),
-    },
+    worker: workerView(core, host),
     displayName: host.displayName,
     model: host.model,
     chip: host.chip,
@@ -251,13 +258,14 @@ export function hostView(core: Core, host: Host): HostView {
       reportedAt: host.engineReportedAt,
     },
     perRunner: host.engine?.perRunner ?? null,
+    reserved: host.engine?.reserved ?? null,
     reconcile: reconcileView(core, host),
     lastCheck: lastCheck(core, host),
     isolation: host.isolation,
   };
 }
 
-function offeringView(core: Core, host: Host, state: OfferingState, share: number): OfferingView {
+function offeringView(core: Core, host: Host, state: OfferingState, share: number, several = false): OfferingView {
   const { reported } = state;
   return {
     offering: state.key,
@@ -270,14 +278,26 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
     offeringMax: reported.offeringMax,
     source: reported.source,
     capacity: state.known === null ? null : capacityView(core, host, state, share),
-    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(engineHold(core.db, host, state))) } : {}),
+    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(state.key, engineHold(core.db, host, state))) } : {}),
+    ...(state.known?.kind === "guest" ? { guest: { hold: heldView(state.key, engineHold(core.db, host, state)), lines: macosLines(reported.measured) } } : {}),
+    // A host with several kinds keeps a check per kind, and its list may cover one kind and not another (issue #59):
+    // each kind says its own. With one kind the host's `lastCheck` and `counts` are that kind's, and nothing is added.
+    ...(several && state.known !== null
+      ? {
+          own: {
+            check: host.lastCheck ? checkView(core, host, state.key) : null,
+            counts: counts(core, host, [], state.key),
+            cannotAsk: host.inventory !== null && !listCovers(host.inventory, methodOf(state.key)),
+          },
+        }
+      : {}),
   };
 }
 
 /** A hold of an engine offering, in words: what it is, and the command that puts it right. */
-function heldView(hold: OfferingHold | null): EngineView["hold"] {
+function heldView(offering: string, hold: OfferingHold | null): EngineView["hold"] {
   if (hold === null) return null;
-  const { sentence, fix } = engineHoldText(hold.code);
+  const { sentence, fix } = holdTextOf(offering, hold.code);
   return { code: hold.code, sentence, fix, detail: hold.detail };
 }
 
@@ -377,7 +397,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const gate = launchGate(core, host, key);
   const outdated = gate === "worker_update_required";
   // An engine kind the host holds: said with its own reason and the command that puts it right, never as "reconciling".
-  const held = gate === "offering_held" ? heldView(engineHold(core.db, host, state)) : null;
+  const held = gate === "offering_held" ? heldView(key, engineHold(core.db, host, state)) : null;
   const remedy = refusal ? remedyOf(core, refusal) : null;
   const action = refusal
     ? needsAction(refusal, slots, remedy!)
@@ -442,9 +462,15 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     }
   }
 
+  // Held for an update of the host's worker: a hold of its own kind, said before any lesser reason for the same
+  // empty slots (a host that is merely away, or being reconciled, is said by its status). Nothing for the operator to retry.
+  const updating = gate === "updating" ? updateHold(core, host.id) : null;
+  const updateHoldView = updating ? { phase: holdPhaseOf(updating), targetVersion: updating.targetVersion } : null;
+  if (updating && capacity.enabled && !hold?.kind) hold = { reason: holdSentenceOf(updating), code: "updating", update: updateHoldView! };
+
   // A preflight that is merely under way matters only to a pool that wants to launch.
   const reconciling =
-    gate && !outdated && gate !== "offering_unavailable" && gate !== "offering_held" && (gate !== "check_pending" || (capacity.enabled && !action))
+    gate && !outdated && gate !== "offering_unavailable" && gate !== "offering_held" && gate !== "updating" && (gate !== "check_pending" || (capacity.enabled && !action))
       ? gateSentence(gate, key)
       : null;
   const offline = host.lastSeenAt === null ? null : host.lastSeenAt + OFFLINE_WITHDRAW_MS;
@@ -471,6 +497,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     holdSentence: hold?.reason ?? null,
     needsAction: action,
     reconciling,
+    updating: updateHoldView,
     withdrawal,
     now,
   });
@@ -503,7 +530,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     },
     agreement: agreement({
       inContact,
-      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "offering_held" || gate === "worker_update_required" || gate === "offering_unavailable",
+      reconciled: gate === null || gate === "check_pending" || gate === "method_unable" || gate === "offering_held" || gate === "worker_update_required" || gate === "offering_unavailable" || gate === "updating",
       desiredChangedAt: capacity.updatedAt,
       inventoryAt: host.inventoryReportedAt,
       containers,
@@ -520,8 +547,10 @@ function isOfOffering(core: Core, host: Host, offering: string, runnerId: string
 
 const running = (host: Host) => (host.inventory?.runners ?? []).filter((r) => r.container === "running");
 
-function recoveryAction(capacity: Pick<Capacity, "holdKind" | "holdCode">, host: Pick<Host, "os">): string {
+function recoveryAction(capacity: Pick<Capacity, "holdKind" | "holdCode" | "holdDetail">, host: Pick<Host, "os">): string {
   if (capacity.holdKind === "too_many_failures") return WHAT_TO_DO.too_many_failures;
+  // The image may be exactly right and the registry not let this host have it: choosing another image is not the fix.
+  if ((capacity.holdCode === "image_missing_native" || capacity.holdCode === "image_missing_arm64") && isPullRefused(capacity.holdDetail)) return PULL_REFUSED_FIX;
   return Object.hasOwn(WHAT_TO_DO, capacity.holdCode!) ? guidanceFor(capacity.holdCode as ReasonCode, host.os) : WHAT_TO_DO.too_many_failures;
 }
 
@@ -534,7 +563,7 @@ function holdSentence(capacity: Pick<Capacity, "holdKind" | "holdCode" | "holdDe
   return `${what}${observed}. ${recoveryAction(capacity, host)}`;
 }
 
-const recordOf = (r: Runner) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId });
+const recordOf = (r: Runner) => ({ name: r.name, githubRunnerId: r.githubRunnerId, claimed: r.launchClaimedAt !== null, hostId: r.hostId, scaleSet: r.scaleSetId !== null });
 
 /** What a listed registration can belong to: ids are the repository's own, so only its runners. */
 function ownersIn(core: Core, repoFullName: string, all = listAllRunners(core.db)) {
@@ -591,10 +620,12 @@ function unrecognisedRegistrations(core: Core): Unrecognised["registrations"] {
 }
 
 /** The three counts of one host: its records, GitHub's registrations of its runners, and the containers it lists. */
-export function counts(core: Core, host: Host, stray?: Unrecognised["registrations"]): CountsView {
-  const strays = () => (stray ?? unrecognisedRegistrations(core)).length;
+export function counts(core: Core, host: Host, stray?: Unrecognised["registrations"], offering?: string): CountsView {
+  // One kind's counts (`offering`): its own records, their registrations, and the containers of it that the host
+  // listed — not known when the list could not ask its method. What is unrecognised belongs to no kind: none is counted.
+  const strays = () => (offering !== undefined ? 0 : (stray ?? unrecognisedRegistrations(core)).length);
   const now = core.clock.now();
-  const runners = listHostRunners(core.db, host.id);
+  const runners = listHostRunners(core.db, host.id, offering);
   const listing = core.listing;
   let github = null;
   // Several targets: GitHub's count is over every place this host's runners are registered in, and is not
@@ -608,7 +639,7 @@ export function counts(core: Core, host: Host, stray?: Unrecognised["registratio
       const mine = new Map(active.map((r) => [r.name, r]));
       const entries = [...primary.runners, ...lists.flatMap((list) => list!.runners)];
       github = {
-        owned: entries.filter((entry) => mine.get(entry.name)?.githubRunnerId === entry.id).length,
+        owned: entries.filter((entry) => ((record) => record !== undefined && (record.githubRunnerId === entry.id || record.scaleSetId !== null))(mine.get(entry.name))).length,
         // Looked for in every place listed, not written as none without looking (014 increment B).
         unrecognised: strays(),
         at: Math.min(primary.at, ...lists.map((list) => list!.at)),
@@ -618,9 +649,11 @@ export function counts(core: Core, host: Host, stray?: Unrecognised["registratio
     const all = ownersIn(core, listing.repoFullName);
     const owned = listing.runners.map((entry) => ownsRegistration(entry, all));
     github = {
-      owned: owned.filter((r) => r?.hostId === host.id).length,
+      owned: offering === undefined
+        ? owned.filter((r) => r?.hostId === host.id).length
+        : listing.runners.filter((entry, i) => owned[i]?.hostId === host.id && runners.some((r) => r.name === entry.name)).length,
       // With one repository this is its listing alone, as before; with more, every place listed.
-      unrecognised: isSingle(core)
+      unrecognised: offering !== undefined ? 0 : isSingle(core)
         ? listing.runners.filter((entry, i) => !owned[i] && looksLikeOurs(entry.name)).length
         : strays(),
       at: listing.at,
@@ -631,7 +664,11 @@ export function counts(core: Core, host: Host, stray?: Unrecognised["registratio
     changedAt: Math.max(0, ...runners.map((r) => r.stateChangedAt)),
     now,
     github,
-    host: host.inventoryReportedAt === null ? null : {
+    host: host.inventoryReportedAt === null ? null : offering !== undefined ? {
+      containers: running(host).filter((entry) => getRunner(core.db, entry.runnerId)?.offering === offering).length,
+      at: host.inventoryReportedAt,
+      ok: listCovers(host.inventory, methodOf(offering)),
+    } : {
       containers: running(host).length,
       at: host.inventoryReportedAt,
       ok: host.inventory?.ok === true,
@@ -724,9 +761,13 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
   const runners = hosts.flatMap((host) => listSlotRunners(core.db, host.id).map((runner) => runnerView(core, runner)));
   const targets = targetsView(core);
   const revocation = lastRevocation(core);
+  const scaleSets = core.scaleSetPort ? scaleSetsView(core) : null;
+  // Off, with scale sets recorded: said at the top of the home page, since no other part of it shows them.
+  const scaleSetsLeft = core.scaleSetPort ? [] : leftAtGitHubView(core);
   return {
     operator,
     versions: { server: VERSION },
+    updateRun: runView(core),
     lastRevocation: revocation,
     github: {
       appCreated: github.created,
@@ -738,7 +779,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     cloud,
     heartbeat: heartbeatView(core, { hosts }),
     repo: settings.repo,
-    settings: { runnerImage: settings.runnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
+    settings: { runnerImage: settings.runnerImage, defaultRunnerImage: settings.defaultRunnerImage, defaultDeploymentLabel: settings.defaultDeploymentLabel },
     hosts,
     pool: {
       hosts: hosts.length,
@@ -749,8 +790,9 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
     targets,
     notServed: notServedView(core),
+    ...(scaleSets ? { scaleSets } : {}),
     // The whole landscape, from the very hosts, runners and targets above: the header and the lists cannot disagree.
-    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective) }),
+    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective), ...(scaleSets ? { scaleSets } : scaleSetsLeft.length > 0 ? { scaleSetsLeft } : {}) }),
   };
 }
 
@@ -758,7 +800,9 @@ function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
   const target = runner.targetId === null ? null : getTarget(core.db, runner.targetId);
   if (!target) return null;
   const repository = target.kind === "organization" ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
-  return { id: target.id, account: target.account, kind: target.kind, repository: repository || null };
+  // A scale set's runner (011) is registered for the scale set, by its name: what a workflow wrote to get it.
+  const scaleSet = runner.scaleSetId === null ? null : getScaleSet(core.db, runner.scaleSetId);
+  return { id: target.id, account: target.account, kind: target.kind, repository: repository || null, ...(scaleSet ? { scaleSet: scaleSet.name } : {}) };
 }
 
 /**
@@ -769,9 +813,13 @@ function targetOfRunner(core: Core, runner: Runner): RunnerView["target"] {
 function jobFromOf(core: Core, runner: Runner): RunnerView["jobFrom"] {
   if (runner.state !== "busy" && runner.jobRunId === null) return null;
   const seen = runner.jobId === null ? null : jobSeen(core.db, runner.jobId);
+  const name = runner.jobId === null ? undefined : core.targets.jobNames.get(runner.jobId);
   const repository = runner.repoId === 0 ? runner.jobRepoFullName : repoName(core, runner) || runner.repoFullName;
   // The address is what GitHub answered; it is passed on as a link only when it is an https page of GitHub's own host.
-  return { repository: repository || null, workflow: seen?.workflowName ?? null, url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) };
+  // A scale set's runner: the message that said it started named the repository and the run (`workflowRunId`), so the
+  // run's page is linked before, and without, the job being looked up. The job's own page replaces it once found.
+  const run = runner.scaleSetId !== null && runner.jobRunId !== null && /^[\w.-]+\/[\w.-]+$/.test(repository ?? "") ? `https://${GITHUB_WEB_HOST}/${repository}/actions/runs/${runner.jobRunId}` : null;
+  return { repository: repository || null, workflow: seen?.workflowName ?? runner.jobWorkflow ?? null, ...(name === undefined ? {} : { job: name }), url: githubPage(runner.jobUrl) ?? githubPage(seen?.htmlUrl) ?? githubPage(run) };
 }
 
 const MOVED_LINE = "Its repository is served from the organization's runner group now. This row goes when the last runner registered for the repository alone has ended; a job in progress finishes first.";
@@ -788,7 +836,8 @@ export function targetsView(core: Core): TargetView[] {
     const status = targetStatus(core, target);
     const text = targetText(status.state, target.kind);
     const repositories = listRepositories(core.db, target.id);
-    const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null);
+    // A scale set's runners are counted on its own line, not among the target's standing runners (011).
+    const mine = active.filter((runner) => runner.targetId === target.id && runner.retireRequestedAt === null && runner.scaleSetId === null);
     const rate = core.github.rateOf(isPrimaryTarget(core, target) ? undefined : target.installationId);
     const through = reachedThrough(target);
     return {
@@ -821,6 +870,7 @@ export function targetsView(core: Core): TargetView[] {
       waiting: repositories.reduce((sum, repo) => sum + waitingSelfHosted(core, repo.repoId), 0),
       rate: rate ? { remaining: rate.remaining, limit: rate.limit, resetAt: rate.resetAt } : null,
       delayedUntil: target.nextLaunchAt !== null && target.nextLaunchAt > core.clock.now() ? target.nextLaunchAt : null,
+      ...(core.scaleSetPort ? { mode: target.mode } : {}),
     };
   });
 }

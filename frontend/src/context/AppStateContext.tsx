@@ -40,12 +40,12 @@ export function AppStateProvider({ children, connection = tabConnection, timers,
             setSnapshot(JSON.parse(event.data) as Snapshot)
             setConnectionError(null)
             heard = true
-            connection.good()
+            connection.alive()
           } catch {
             /* ignore a malformed frame */
           }
         })
-        es.addEventListener('ping', () => connection.good())
+        es.addEventListener('ping', () => connection.alive())
         es.onerror = () => {
           // Left alone, the browser opens the stream again every few seconds for as long as the tab lives, whatever
           // answers. It is closed here instead, and the next turn asks the plain question first.

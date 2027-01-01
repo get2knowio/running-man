@@ -69,6 +69,8 @@ export type OwnReason =
   | "pool_off"
   | "draining"
   | "held"
+  /** Drained for an update of the host's worker, or held while it restarts: over by itself when the update is. */
+  | "updating"
   | "all_busy"
   /** The host reports nothing this release can run. */
   | "nothing_offered";
@@ -114,6 +116,8 @@ export interface JobView {
   /** The destination's name, when it asked for one. */
   askedForName: string | null;
   workflowName: string | null;
+  /** The job's own name within its workflow, cut at 80 characters; absent when the server does not hold it (it is not stored: see `jobFrom.job`). */
+  jobName?: string;
   since: number;
   waitedMs: number;
   url: string | null;
@@ -181,7 +185,7 @@ export type CloudWarning =
   /** `repositories`: which are behind, when more than one repository is served. */
   | { code: "observation_behind"; since: number; repositories?: string[] }
   /** Repositories served whose jobs are not being looked at, each with why: their waiting jobs are not listed, and an estimate that counts them is short. */
-  | { code: "not_looked_at"; repositories: Array<{ repository: string; reason: NotLookedAt }> };
+  | { code: "not_looked_at"; repositories: Array<{ repository: string; reason: NotLookedAt; since?: number }> };
 
 /**
  * Why the jobs of a repository served now are not being looked at. While any is so, what was last seen of it is
@@ -269,7 +273,7 @@ export interface CloudView extends CloudSummary {
    * Repositories served whose jobs are not being looked at, each with why. They are in none of the lists above:
    * what was last seen of them says nothing about now.
    */
-  notLookedAt: Array<{ repository: string; reason: NotLookedAt }>;
+  notLookedAt: Array<{ repository: string; reason: NotLookedAt; /** Since when, where a time is kept for it (not for the first repository's App). */ since?: number }>;
   observation: {
     /** Of the repository the switch acts on, as before 014; `repositories` has every one. */
     completeSince: number | null;
@@ -373,7 +377,7 @@ export type SpendMissing =
   /** A repository served now whose jobs have not been looked at yet. */
   | { kind: "not_observed_yet"; repository: string }
   /** A repository served now whose jobs are not being looked at: whatever runs in it is in no estimate. */
-  | { kind: "not_looked_at"; repository: string; reason: NotLookedAt }
+  | { kind: "not_looked_at"; repository: string; reason: NotLookedAt; since?: number }
   /**
    * GitHub's figures are read for one account, and jobs of this destination were observed in repositories of
    * other accounts. Their minutes are not in the reported figure; what they would cost at the declared rate is
