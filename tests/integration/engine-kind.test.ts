@@ -555,6 +555,21 @@ describe("a host that offers the engine kind", () => {
     expect(engineHoldNote(state({ ...EACH, hold: "separation_not_measured" }), holdOf({ ...EACH, hold: "separation_not_measured" }, "arm64"))).toBeNull();
   });
 
+  test("the sentences of a hold are true of a job's own sandbox too: only what a full check's stand-in alone can meet is said of \"a test sandbox\" (#312)", () => {
+    // What only a stand-in of a full check can meet: it could not be made, one was left, and the listener started inside one.
+    const STAND_IN_ONLY = ["test_sandbox_left", "sandbox_not_made", "no_inner_listener", "inner_address_unread", "inner_listener_deaf", "inner_listener_unread"];
+    for (const [note, sentence] of Object.entries(HOLD_NOTES)) {
+      if (STAND_IN_ONLY.includes(note)) expect(sentence).toMatch(/test sandbox/i);
+      else expect(sentence).not.toMatch(/test sandbox/i);
+    }
+    for (const { sentence, fix } of Object.values(ENGINE_HOLDS)) expect(sentence + fix).not.toMatch(/test sandbox/i);
+    expect(engineHoldText("separation_not_measured", "rules_left_after_test").sentence).not.toMatch(/test sandbox/i);
+    expect(HOLD_NOTES.mount_found).toStartWith("Something of the host's is shared into a sandbox under test");
+    expect(ENGINE_HOLDS.separation_failed.sentence).toBe("Data sent from inside a sandbox under test arrived where it must not.");
+    const reached = judgeProbe({ control: true, controlAfter: true, hostLan: null, hostLoopback: true, hostDirect: null, peerRule: false, peerDirect: false });
+    expect(reached.observed).toStartWith("Data sent from inside a sandbox under test arrived at");
+  });
+
   test("what a host says of its validations is read strictly, and only from a host that says it tests each sandbox", () => {
     expect(engineView(MEASURED, null).validation).toBeNull();
     expect(engineView({ ...MEASURED, validated_ok: "4", validated_failed: "1" }, null).validation).toBeNull();

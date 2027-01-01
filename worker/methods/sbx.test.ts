@@ -1531,7 +1531,7 @@ describe("the listener inside the neighbouring sandbox, with what the image hold
       const measurement = await check();
       expect([have, measurement.hold?.code]).toEqual([have, "separation_failed"]);
       expect(measurement.facts.measured).toMatchObject({ "sep.peer": "reached" });
-      expect(measurement.facts.measured!["sep.observed"]).toBe("Data sent from inside a test sandbox arrived at a listener inside another sandbox.");
+      expect(measurement.facts.measured!["sep.observed"]).toBe("Data sent from inside a sandbox under test arrived at a listener inside another sandbox.");
     }
     // Only the listener inside is named beside the hold when it is the ONLY thing unmeasured: a control that
     // did not arrive says nothing of the listener, and no such sentence travels with it.
@@ -2359,6 +2359,11 @@ describe("every sandbox is validated before it is given a runner", () => {
       const evidence = (await method.offerings({} as never))![0]!.evidence!;
       expect(evidence).toMatchObject({ hold: code, validates: "each", validated_ok: "0", validated_failed: "1", validated_last: code });
       expect(evidence.hold_detail).toBe(note ?? undefined);
+      // The words that go with it are true of a job's own sandbox (#312): none of them calls it "a test sandbox",
+      // which is a full check's stand-in. Not the hold's sentence, not the note's, not what was observed.
+      const words = [engineHoldText(code, note).sentence, note === null ? "" : HOLD_NOTES[note as keyof typeof HOLD_NOTES], evidence["sep.observed"] ?? ""];
+      for (const said of words) expect(said).not.toMatch(/test sandbox/i);
+      expect(log.filter((line) => line.includes("are held (")).join("\n")).not.toMatch(/test sandbox/i);
       expect(evidence.validated_last_at).toMatch(/^\d{13}$/);
       // Said once, however often it is reported.
       await method.offerings({} as never);

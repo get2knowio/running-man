@@ -179,18 +179,18 @@ runners are not affected.
 | Shown as | What it means | What you do, on the Mac |
 | --- | --- | --- |
 | `host_agent_forwarded` | SSH agent forwarding is on, a socket path is set, `SBX_SSH_AGENT_SOCK` is in the worker's environment, or a setting could not be read (no output is not "off") | `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart`; leave `ssh.agentSocketPath` unset |
-| `host_agent_reachable` | inside a test sandbox the agent's variable was set, or a socket was found whose name looks like an agent's, or one that answers as an agent — on any filesystem of the sandbox, `/run`, `/tmp` and `/dev/shm` included | do not use this kind on this host; report what `check` says |
+| `host_agent_reachable` | inside a sandbox under test the agent's variable was set, or a socket was found whose name looks like an agent's, or one that answers as an agent — on any filesystem of the sandbox, `/run`, `/tmp` and `/dev/shm` included | do not use this kind on this host; report what `check` says |
 | `host_credential_injectable` | a credential is stored in the tool — for all sandboxes or for one, which this release cannot tell apart yet — or the list could not be read | `sbx secret ls --global` and `sbx secret ls`; remove each |
-| `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test, no program to listen with was found inside a test sandbox or its own address could not be read there, the rule a sandbox was given for one port of this Mac during its test could not be seen to be taken away again (or a test sandbox is still there), or the runner program in a sandbox is not ARM64's | `running-man-worker check` says which step did not succeed |
-| `separation_failed` | data sent from inside a test sandbox arrived where it must not | do not use this kind on this host; report it |
+| `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test, no program to listen with was found inside a test sandbox of a full check or its own address could not be read there, the rule a sandbox was given for one port of this Mac during its test could not be seen to be taken away again (or a test sandbox is still there), or the runner program in a sandbox is not ARM64's | `running-man-worker check` says which step did not succeed |
+| `separation_failed` | data sent from inside a sandbox under test arrived where it must not | do not use this kind on this host; report it |
 | `engine_tool_missing`, `engine_tool_too_old`, `engine_tool_not_usable` | `sbx` is not where it was recorded (or is not a program only you can change), is too old, or what it prints cannot be read | install or update it, `sbx diagnose`, then `running-man-worker engine sbx enable` |
 | `engine_daemon_down` | the Docker Sandboxes daemon is not running for the worker's account | `sbx daemon start` — the worker never starts it for you |
 | `engine_sign_in_needed` | `sbx` is not signed in | `sbx login` |
 | `engine_policy_not_set` | no network policy is set, or it could not be read | `sbx policy init deny-all` |
-| `engine_egress_not_limited` | the policy does not deny by default on the network; or it holds another network rule than `default-deny-all` and those of this host's own sandboxes (a rule of your own for all sandboxes); or an entry that is neither a network nor a filesystem one, or whose sort cannot be read; or a name on no list answered from a test sandbox; or that could not be measured | `sbx policy ls` shows every rule; the preset must be the one `sbx policy init deny-all` sets, and a rule of your own for all sandboxes has to go (`sbx policy --help` gives the command) or the kind stays held |
+| `engine_egress_not_limited` | the policy does not deny by default on the network; or it holds another network rule than `default-deny-all` and those of this host's own sandboxes (a rule of your own for all sandboxes); or an entry that is neither a network nor a filesystem one, or whose sort cannot be read; or a name on no list answered from a sandbox under test; or that could not be measured | `sbx policy ls` shows every rule; the preset must be the one `sbx policy init deny-all` sets, and a rule of your own for all sandboxes has to go (`sbx policy --help` gives the command) or the kind stays held |
 | `virtualisation_unavailable` | the account cannot use hardware virtualisation | `sbx diagnose` |
 | `template_missing` | no Actions runner is named, or the recorded template is not among the tool's | `engine sbx enable --runner-sha256 …`; `engine sbx template` |
-| `inner_engine_missing`, `host_engine_reachable`, `host_path_mounted`, `secret_channel_unavailable` | found by the test in a sandbox | `running-man-worker check` says what was seen |
+| `inner_engine_missing`, `host_engine_reachable`, `host_path_mounted`, `secret_channel_unavailable` | found by the test in a sandbox under test | `running-man-worker check` says what was seen |
 | `launches_failing` | three launches of an engine runner in a row failed on this host | `running-man-worker service logs` says what the last one met; then `running-man-worker check` |
 | `label_collision` | a host — any host — carries `linux-sandbox`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-sandbox`: its ordinary runners would be given jobs that ask for an engine runner. Held on every host until it is gone | drain the host that is named, then edit it: take the label out of its extra labels, or give it another label of its own |
 
@@ -200,8 +200,16 @@ sandbox alone until it is five minutes old, and removes an older one as cut shor
 The dashboard and `running-man-worker check` give the reason and the command in full. Beside a
 reason the dashboard shows only fixed sentences; what a tool actually printed, and paths of your
 Mac, stay in the worker's log on the Mac (`running-man-worker service logs`) and in `check`'s
-output. The sentences speak of "a test sandbox"; where the finding was made in a sandbox that was
-made for a job, the line "Each sandbox, before its runner" on the dashboard says so, with the time.
+output.
+
+The sentences speak of "a sandbox under test". That is either of two: a stand-in sandbox of a full
+check, or a sandbox that was made for a job, tested before it was given its runner. Which it was,
+the dashboard's line "Each sandbox, before its runner" says: a finding made in a job's own sandbox
+is counted there as failed, with its reason and its time; one that is not counted there was made by
+a full check. Three things are only ever said of "a test sandbox", which is a full check's stand-in
+and never a job's: that one could not be made, that one of an earlier check is still there, and
+what was found of the listener started inside one (nothing of the worker's is started inside a
+sandbox a job runs in).
 
 ## Every sandbox is validated before it is given a runner
 
@@ -461,7 +469,7 @@ is held when the worker sees that one of them does not:
   kind: the worker does not interpret them, see below. How the tool lists a rule of one sandbox was never reported to this
   project, so a rule in a shape this release does not recognise holds too — say so in an issue if
   it holds a host that has only its own;
-- a name on no list was seen not to answer from a test sandbox (measured at every check);
+- a name on no list was seen not to answer from a sandbox under test (measured at every full check, and in every job's own sandbox before its runner);
 - the tool matches a name as the connection claims it. A job can reach any address that an allowed
   name shares, and whoever answers under an allowed name; and what it does with other protocols
   than the ones its proxy carries was not measured by this project.
