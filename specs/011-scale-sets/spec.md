@@ -80,6 +80,10 @@ After the second live run as reported ([evidence/spike-run-2026-12-30.md](./evid
 - Q: How does a place move from today's polling to a scale set? → A: Per served place, three positions: registration (default), a scale set **beside** it, a scale set only; back in one action.
 - Q: Does the job observer keep running for a place with a scale set? → A: Yes in increment B (it is what shows which jobs went to paid runners). Open for later.
 
+### Session 2027-01-01 (after the first live run)
+
+- Q: May a scale set report a number below the jobs it is running while a host drains, so that no job is assigned to a draining host (#298)? It is not measured what GitHub does with a running job when the number drops; the alternative is to keep accepting an assignment mid-drain. → A: Accepted by the owner ("Yes to all"), with live check S-21 to be run on a scratch job before a worker is updated under a real build.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Know that scale sets work for my accounts before anything is built on them (Priority: P1, increment A)
