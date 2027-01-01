@@ -99,7 +99,7 @@ describe("offerings", () => {
   });
 
   test("reserved labels, in any letter case", () => {
-    expect(RESERVED_LABELS).toEqual(["self-hosted", "linux", "macOS", "windows", "ARM64", "ARM", "X64", "docker-container", "tart-vm", "linux-engine", "sbx-sandbox", "proxmox-vm"]);
+    expect(RESERVED_LABELS).toEqual(["self-hosted", "linux", "macOS", "windows", "ARM64", "ARM", "X64", "docker-container", "tart-vm", "linux-sandbox", "sbx-sandbox", "proxmox-vm"]);
     for (const label of ["SELF-HOSTED", "Linux", "macos", "Windows", "arm64", "arm", "x64", "Docker-Container", "TART-VM"]) {
       expect(isReservedLabel(label)).toBe(true);
     }

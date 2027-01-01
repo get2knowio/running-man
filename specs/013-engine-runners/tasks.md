@@ -29,7 +29,7 @@ A box is ticked here only for work this project did or saw. **The Mac rows were 
 - [x] T010 [US1] P-SBX-16: sleep — **blocked**: the owner does not want the Mac put to sleep — **Reconciled 2026-12-31:** closed as **not applicable by the owner's choice** — no sleep test will be run; nothing was measured and nothing is claimed (#157)
 - [ ] T011 [US1] P-SBX-17 and Cleanup — *reported passed* — **Reconciled 2026-12-31:** reported by the operator, not verified by us; left unticked until the live run: #137
 - [ ] T012 [US1] P-SBX-14 — **pending**: read on or after 2027-01-05 — **Reconciled 2026-12-31:** #137
-- [ ] T012a [US1] The owner's yes or no to C10 (agent forwarding turned off for the installation, the daemon restarted) — **Reconciled 2026-12-31:** #155
+- [x] T012a [US1] The owner's yes or no to C10 (agent forwarding turned off for the installation, the daemon restarted) — **Reconciled 2026-12-31:** #155 — **Done 2027-01-01:** the owner's yes; the owner turned forwarding off for the installation on the Mac and restarted the tool (reported, not observed by this project; spec, Clarifications, session 2027-01-01)
 - [ ] T012b [US1] **P-SBX-18 (gate)**: the SSH agent, four cases — **Reconciled 2026-12-31:** reported by the operator for the rows the proof file records as reported; the live run and the corrections: #137
 - [ ] T012c [US1] **P-SBX-19 (gate)**: stored credentials and the placeholder — **Reconciled 2026-12-31:** reported by the operator for the rows the proof file records as reported; the live run and the corrections: #137
 - [ ] T012d [US1] P-SBX-20, P-SBX-21, P-SBX-22: no folder; wildcards and the blocked-connection log's fields; a saved template — **Reconciled 2026-12-31:** reported by the operator for the rows the proof file records as reported; the live run and the corrections: #137
@@ -52,7 +52,7 @@ A box is ticked here only for work this project did or saw. **The Mac rows were 
 - [ ] T021 [US1] The lab's Verdict table; `bun scripts/scan-evidence.ts specs/*/evidence` — *the Mac's is filled, as reported* — **Reconciled 2026-12-31:** the lab's table: #138
 - [X] T022 [US1] research.md, the sbx contract and the spec's Decisions corrected for the Mac report (research.md R11; this revision) — *the lab's half remains*
 - [X] T023 [US1] [contracts/launch-method.md](./contracts/launch-method.md) reconciled with the seam on `claude/macos-jobs` (§1a)
-- [ ] T024 [US1] The owner confirms or changes decisions D1 to D21; record each in the spec's Clarifications in their words — **Reconciled 2026-12-31:** #155
+- [x] T024 [US1] The owner confirms or changes decisions D1 to D21; record each in the spec's Clarifications in their words — **Reconciled 2026-12-31:** #155 — **Done 2027-01-01:** reviewed one at a time and recorded (spec, Clarifications, session 2027-01-01). Changed: D4 (the label is `linux-sandbox`, per host `<host label>-sandbox`) and D11 (the default allow list also has Docker Hub and package registries). Not asked, held until the hypervisor kind is built: D5, D6, D7
 
 **Checkpoint for B**: T012a–f done with the three gates passed, and the seam merged. Nothing of B's Phase 6 is merged before that; Phase 5 may be written meanwhile.
 
@@ -85,7 +85,7 @@ Files are named against the seam as it is on `claude/macos-jobs` (`worker/method
 - [x] T025 **Held offerings (S3).** `worker/method.ts`: `Offered` gains optional `hold: {code, detail}` and `measured` (the object of [data-model.md](./data-model.md), at most 2 KB). `worker/main.ts`/the report path: a held offering is reported with its evidence, not dropped. Server: `host_offerings.measured` stores it through `redactMeasured`; `start` is never sent for a held offering; a job waiting on one is listed with the hold. Tests: a method returning a held offering; an older worker's report unchanged
 - [x] T026 **`judge()` by method.** `src/core/offerings.ts`: for an offering whose method is not `docker-container`, the verdict comes from `measured` — native architecture by `uname` and `runner_elf`, `engine_is_hosts = no`, `host_mounts = none`, `host_agent = not_reachable`, `sep.how = by_data` where the method requires it, no `hold`. Container offerings: byte for byte as now, with a test that says so. `usesEngine()` stays false for the new methods
 - [x] T027 **A maximum per offering (S14).** `worker/limits.ts` and `worker/main.ts`: `limit --offering <key> [<0-8>]`, stored beside the host maximum; default **0** for any offering whose method is not `docker-container`. `MethodContext.maxRunners()` gains the offering; the host maximum still bounds the sum. Tests: default 0 means the offering is reported with `max: 0` and never placed
-- [x] T028 [P] `shared/offerings.ts`: `linux/arm64/sbx-sandbox` in `KNOWN_OFFERINGS` with labels `linux-engine`, `ARM64`, `sbx-sandbox` (x64 and Proxmox rows are **not** added in B); `labelsOf` and `hostOnlyLabels` for the engine kind per [contracts/launch-method.md](./contracts/launch-method.md) §4 (no `linux`, no host label, no extra labels; `<label>-engine`); `linux-engine` and `sbx-sandbox` reserved; the `-engine` suffix refused; `confusable()` still empty for all known rows; table tests
+- [x] T028 [P] `shared/offerings.ts`: `linux/arm64/sbx-sandbox` in `KNOWN_OFFERINGS` with labels `linux-sandbox`, `ARM64`, `sbx-sandbox` (x64 and Proxmox rows are **not** added in B); `labelsOf` and `hostOnlyLabels` for the engine kind per [contracts/launch-method.md](./contracts/launch-method.md) §4 (no `linux`, no host label, no extra labels; `<label>-sandbox`); `linux-sandbox` and `sbx-sandbox` reserved; the `-sandbox` suffix refused; `confusable()` still empty for all known rows; table tests
 - [x] T029 [P] `shared/separation.ts`: the findings, the rule "control failed ⇒ everything not measured", the sentences for `check` and the dashboard, `sep.how`; tests for every row of the §5.2 table
 - [x] T030 [P] `shared/reasons.ts`: the hold codes of [contracts/launch-method.md](./contracts/launch-method.md) §6 that sbx can produce, one sentence and one fix each
 - [x] T031 Server and dashboard: the offering line, the findings (with "not measured" for the network), outgoing and `egress_blocked` with the missing-log sentence, the hold; "the launcher ended" in place of an exit status for engine runners (FR-049); `label_collision`; operator API delta; frontend tests; a test that the server's outgoing destinations did not grow
@@ -168,7 +168,7 @@ From building increment B (2026-12-30):
 19. The host row's short name for the kind ("engine") and the dashboard's wording, once a second engine method (Proxmox) exists. — #149
 20. `survives_worker`: measure whether a job comes through a restart of the worker (acceptance row B-29), then report it instead of "not measured" and let the worker's self-update rely on it or not. — #190, #176
 21. The SSH-agent test of P-SBX-18: the probe asks every socket in the sandbox with `ssh-add -l` and also judges sockets by their names. Where the sandbox's image has no `ssh-add`, only the names and `SSH_AUTH_SOCK` are judged: once the row has been run, say in the finding which of the two it was, or bring an `ssh-add` along. — #186
-22. The allow list is one report's list (four names, one pattern and one storage name by default); a way to learn of names GitHub adds before a job loses its log. — #192
+22. The allow list is one report's list (of GitHub's own: four names, one pattern and one storage name by default); a way to learn of names GitHub adds before a job loses its log. — #192
 
 From the security review of increment B (2026-12-30):
 
@@ -194,10 +194,10 @@ Added by the owner's decisions of 2026-12-31:
 
 40. An Incus (LXC) kind for Linux hosts — a throwaway instance per job that can build container images — beside the hypervisor method, which stays wanted: #243 and #149. Order: `sbx` on one bare-metal Linux host first (#150).
 
-From the third report and the review of the launcher (no issue yet: each needs one before this list is complete):
+From the third report and the review of the launcher:
 
-41. Whether a sandbox made from the template lacks `python3-venv` and `zstd` (acceptance row S-37; the container image is being given both). Measure first; if they are missing, decide whether `engine sbx template` installs them before the save — which would mean one more allowed host during the build, taken away again like the download's. — issue to be filed
-42. The mode of the sandbox user's home and of the runner's directory, and the `umask` there (row S-36): the launcher closes both to group and others meanwhile, without knowing whether it has to. — issue to be filed
+41. Whether a sandbox made from the template lacks `python3-venv` and `zstd` (acceptance row S-37; the container image is being given both). Measure first; if they are missing, decide whether `engine sbx template` installs them before the save — which would mean one more allowed host during the build, taken away again like the download's. — #290
+42. The mode of the sandbox user's home and of the runner's directory, and the `umask` there (row S-36): the launcher closes both to group and others meanwhile, without knowing whether it has to. — #291
 
 
 ## Dependencies

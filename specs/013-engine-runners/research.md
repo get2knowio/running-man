@@ -111,6 +111,8 @@ Three ways, in order of preference. None puts the value on a command line.
 
 **Decided by the design**: the default allow list is the first three rows and `release-assets.githubusercontent.com` (the tool cache of `actions/setup-*`); the owner adds to it per host. **What will not work with the default list, stated plainly**: pulling images from Docker Hub or any registry other than `ghcr.io` unless added; package registries (npm, PyPI, apt mirrors) unless added; anything over UDP or ICMP (`ping`, QUIC, plain DNS to a resolver of the job's choosing); reaching a service on the owner's network. The first job builds `FROM scratch`, offline: it needs none of these.
 
+**Changed by the owner on 2027-01-01 (D11)**: the default list also has Docker Hub, GitHub's container registry and the common package registries, by twenty whole host names ([contracts/sbx-method.md](./contracts/sbx-method.md) §9.1; what was observed of each: [evidence/allow-list-hosts.md](./evidence/allow-list-hosts.md)). The paragraph above is what the design had decided before that and is kept as it was written; what still does not work is every other registry and package source, UDP and ICMP, and the owner's network.
+
 ### R1.7 Sign-in, subscription, licence
 
 - **CONFIRMED** (`sandboxes-cli/install.md`): a Docker sign-in is required (`sbx login`). (`sandboxes/faq.md`): "Your Docker account authenticates the CLI when it pulls kits and images from Docker."

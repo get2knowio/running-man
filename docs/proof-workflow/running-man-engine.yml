@@ -5,8 +5,8 @@
 # `docker run` work without the host's engine. The three labels below are
 # carried by every engine runner and by no other runner. An engine runner
 # carries neither `linux` nor a host's own or extra labels, so a job that does
-# not name `linux-engine` is never given one. To run on one particular host:
-#   runs-on: [self-hosted, <that host's label>-engine]
+# not name `linux-sandbox` is never given one. To run on one particular host:
+#   runs-on: [self-hosted, <that host's label>-sandbox]
 # See docs/engine-runners.md.
 name: Running Man engine proof
 
@@ -17,7 +17,7 @@ permissions: {}
 
 jobs:
   proof:
-    runs-on: [self-hosted, linux-engine, ARM64]
+    runs-on: [self-hosted, linux-sandbox, ARM64]
     timeout-minutes: 10
     steps:
       - name: Assert native Linux ARM64

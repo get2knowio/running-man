@@ -122,8 +122,8 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await w.report();
     await until(() => w.gate() === null);
     const offering = await w.engineOffering();
-    expect(offering.labels).toEqual(["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "running-man-mac-engine"]);
-    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_reached", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 6, survivesWorker: null });
+    expect(offering.labels).toEqual(["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox", "running-man-mac-sandbox"]);
+    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_reached", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 26, survivesWorker: null });
     expect(offering.offeringMax).toBe(1);
 
     expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
@@ -134,7 +134,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await w.tick();
     const runner = listSlotRunners(h.db, w.host().id, LINUX_ARM64_SBX)[0]!;
     // Registered with the engine kind's labels: not `linux`, not the host's own label.
-    expect(h.github.jitCalls.at(-1)!.labels).toEqual(["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "running-man-mac-engine"]);
+    expect(h.github.jitCalls.at(-1)!.labels).toEqual(["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox", "running-man-mac-sandbox"]);
     expect(runner.labels).not.toContain("linux");
     expect(runner.labels).not.toContain("running-man-mac");
 
@@ -440,8 +440,9 @@ describe("the owner's commands", () => {
     expect(said).toContain("Held (host_agent_forwarded)");
     expect(said).toContain("sbx settings set ssh.agentForwardingEnabled false");
     expect(said).toContain("Maximum of this kind: 0");
-    expect(said).toContain("runs-on: [self-hosted, linux-engine, ARM64]");
+    expect(said).toContain("runs-on: [self-hosted, linux-sandbox, ARM64]");
     expect(said).toContain("Running Man changes no setting of Docker Sandboxes.");
+    expect(said).toContain("Besides GitHub, every job can reach Docker Hub, GitHub's container registry and the common package registries (20 names, each written out): `running-man-worker engine allow --list` shows them.");
     expect(mac.sbxArgs().every((args) => ["version", "daemon", "diagnose", "ls", "policy", "settings", "secret", "template"].includes(args[0]!))).toBe(true);
     expect(mac.sbxArgs().filter((args) => args[1] === "set" || args[1] === "init" || args[1] === "allow")).toEqual([]);
     expect(JSON.parse(readFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), "utf8"))).toMatchObject({ sbxPath: mac.sbxPath, cpus: 2, memoryMb: 4096, runner: null, template: null, folder: "none", wildcards: "actions", allow: [] });
@@ -787,12 +788,23 @@ describe("the owner's commands", () => {
     expect(c.output()).toContain("could not be looked up from here just now, so it was not checked");
     c.out.length = 0;
     expect(await main(["engine", "allow", "--list"], c.io)).toBe(EXIT.ok);
-    expect(c.output()).toContain("is given rules for these 8 names and patterns, and for nothing else");
+    expect(c.output()).toContain("is given rules for these 28 names and patterns, and for nothing else");
     expect(c.output()).toContain("rests on the tool's own policy denying by default");
     expect(c.output()).toContain("  productionresultssa4.blob.core.windows.net");
     expect(c.output()).not.toContain("productionresultssa*");
     expect(c.output()).toContain("  *.actions.githubusercontent.com");
     expect(c.output()).toContain("  registry.example.org");
+    // What a build fetches is shown by group, every name written out, with what it means and that it cannot be narrowed.
+    const listed = c.output();
+    expect(listed).toContain("With this release, for what a build fetches (every job of this kind can reach these, and so can send data to them):");
+    for (const line of ["  Docker Hub: pulling images:", "    registry-1.docker.io", "    auth.docker.io", "    production.cloudfront.docker.com", "    production.cloudflare.docker.com", "  GitHub's container registry: pulling images:", "    ghcr.io", "    pkg-containers.githubusercontent.com", "  npm packages:", "    registry.npmjs.org", "  Python packages (PyPI):", "    pypi.org", "    files.pythonhosted.org", "  Debian and Ubuntu packages (apt):", "    deb.debian.org", "    security.debian.org", "    archive.ubuntu.com", "    security.ubuntu.com", "    ports.ubuntu.com", "  Alpine packages (apk):", "    dl-cdn.alpinelinux.org", "  Go modules:", "    proxy.golang.org", "    sum.golang.org", "  Rust crates:", "    crates.io", "    static.crates.io", "    index.crates.io"]) {
+      expect([line, listed.split("\n").includes(line)]).toEqual([line, true]);
+    }
+    expect(listed).toContain("A name of this release cannot be taken off on one host: the list can only be added to.");
+    // A name that is on the list already is said to be, and is not written a second time.
+    c.out.length = 0;
+    expect(await main(["engine", "allow", "registry-1.docker.io"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("registry-1.docker.io is already allowed.");
     expect(await main(["engine", "blocked"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("No connection of the last 0 job(s) here was blocked.");
     // A storage name is shown as a blocked host: not called GitHub's, and with no line that proposes to allow it —

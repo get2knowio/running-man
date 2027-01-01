@@ -69,7 +69,7 @@ describe("the engine kind's labels (FR-005, FR-006)", () => {
   test("not `linux`, not the host's own label, not its extra labels: an ordinary request can never be given an engine runner", () => {
     expect(kindOf(LINUX_ARM64_SBX)).toBe("engine");
     expect(kindOf(LINUX_ARM64)).toBe("container");
-    expect(labelsOf(LINUX_ARM64_SBX, "rm-studio", ["gpu", "fast"])).toEqual(["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "rm-studio-engine"]);
+    expect(labelsOf(LINUX_ARM64_SBX, "rm-studio", ["gpu", "fast"])).toEqual(["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox", "rm-studio-sandbox"]);
     const engine = labelsOf(LINUX_ARM64_SBX, "rm-studio", ["gpu"]);
     // Every label an ordinary job can name that a container runner of this host carries is missing from it, bar the two no job is told apart by.
     for (const ordinary of [["self-hosted", "linux", "ARM64"], ["self-hosted", "rm-studio"], ["self-hosted", "linux"], ["self-hosted", "gpu"], ["self-hosted", "docker-container"]]) {
@@ -77,37 +77,47 @@ describe("the engine kind's labels (FR-005, FR-006)", () => {
     }
     // And a container runner lacks what an engine job names.
     expect(labelsOf(LINUX_ARM64, "rm-studio", ["gpu"])).toEqual(["self-hosted", "linux", "ARM64", "docker-container", "rm-studio", "gpu"]);
-    expect(labelsOf(LINUX_ARM64, "rm-studio")).not.toContain("linux-engine");
+    expect(labelsOf(LINUX_ARM64, "rm-studio")).not.toContain("linux-sandbox");
     // A host label too long to take the suffix: the runner is registered without one, and named by its kind.
     const long = "a".repeat(60);
     expect(engineHostLabel(long)).toBeNull();
-    expect(labelsOf(LINUX_ARM64_SBX, long)).toEqual(["self-hosted", "linux-engine", "ARM64", "sbx-sandbox"]);
-    expect(engineHostLabel("a".repeat(57))).toHaveLength(64);
+    expect(labelsOf(LINUX_ARM64_SBX, long)).toEqual(["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox"]);
+    expect(engineHostLabel("a".repeat(56))).toHaveLength(64);
+    expect(engineHostLabel("a".repeat(57))).toBeNull();
+    // A host labelled `sbx`: its own label would be the method's, which every sandbox runner of the fleet carries.
+    // It is registered without one, so "this host only" is never said with a label that names them all.
+    expect(engineHostLabel("sbx")).toBeNull();
+    expect(labelsOf(LINUX_ARM64_SBX, "sbx")).toEqual(["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox"]);
+    expect(hostOnlyLabels(LINUX_ARM64_SBX, "sbx", [LINUX_ARM64_SBX])).toEqual([]);
   });
 
   test("this host only: an engine runner is named by its own label for the host; the container kind's lines do not change for it", () => {
-    expect(hostOnlyLabels(LINUX_ARM64_SBX, "rm-studio", [LINUX_ARM64, LINUX_ARM64_SBX])).toEqual(["self-hosted", "rm-studio-engine"]);
+    expect(hostOnlyLabels(LINUX_ARM64_SBX, "rm-studio", [LINUX_ARM64, LINUX_ARM64_SBX])).toEqual(["self-hosted", "rm-studio-sandbox"]);
     expect(hostOnlyLabels(LINUX_ARM64, "rm-studio", [LINUX_ARM64, LINUX_ARM64_SBX])).toEqual(hostOnlyLabels(LINUX_ARM64, "rm-studio", [LINUX_ARM64]));
     expect(hostOnlyLabels(LINUX_ARM64_SBX, "a".repeat(60), [LINUX_ARM64_SBX])).toEqual([]);
   });
 
-  test("no host's own or extra label may be one the engine kind uses, or end in -engine, in any letter case", () => {
-    for (const label of ["linux-engine", "Linux-Engine", "sbx-sandbox", "SBX-SANDBOX", "proxmox-vm", "studio-engine", "Studio-ENGINE", "-engine".padStart(10, "x")]) {
+  test("no host's own or extra label may be one the engine kind uses, or end in -sandbox, in any letter case", () => {
+    for (const label of ["linux-sandbox", "Linux-Sandbox", "sbx-sandbox", "SBX-SANDBOX", "proxmox-vm", "studio-sandbox", "Studio-SANDBOX", "-sandbox".padStart(10, "x")]) {
       expect([label, isValidDeploymentLabel(label)]).toEqual([label, false]);
       expect([label, extraLabelProblem(label)]).toEqual([label, "reserved"]);
     }
-    expect(isReservedLabel("LINUX-ENGINE")).toBe(true);
-    expect(isValidDeploymentLabel("engine-room")).toBe(true);
+    expect(isReservedLabel("LINUX-SANDBOX")).toBe(true);
+    expect(isValidDeploymentLabel("sandbox-room")).toBe(true);
+    // The label was `linux-engine` before the owner named it (2027-01-01). The kind was on nowhere, so the old
+    // name is kept for nothing: it is an ordinary label again, and no runner is registered with it.
+    for (const old of ["linux-engine", "studio-engine"]) expect([old, isReservedLabel(old), isValidDeploymentLabel(old)]).toEqual([old, false, true]);
+    expect(labelsOf(LINUX_ARM64_SBX, "rm-studio").filter((label) => label.includes("engine"))).toEqual([]);
     expect(isValidDeploymentLabel("rm-studio")).toBe(true);
   });
 
   test("pairing and relabelling refuse such a label", async () => {
     const h = createHarness();
     await selectRepo(h);
-    const refused = await h.operator("POST", "/api/pairing", { name: "x", deploymentLabel: "studio-engine" });
+    const refused = await h.operator("POST", "/api/pairing", { name: "x", deploymentLabel: "studio-sandbox" });
     expect(refused.status).toBe(400);
-    expect((await h.json(refused)).message).toContain("anything ending in -engine");
-    expect((await h.operator("POST", "/api/pairing", { name: "y", deploymentLabel: "ok-label", extraLabels: ["linux-engine"] })).status).toBe(400);
+    expect((await h.json(refused)).message).toContain("anything ending in -sandbox");
+    expect((await h.operator("POST", "/api/pairing", { name: "y", deploymentLabel: "ok-label", extraLabels: ["linux-sandbox"] })).status).toBe(400);
   });
 });
 
@@ -245,7 +255,7 @@ describe("a host that offers the engine kind", () => {
     await m.poll();
     expect(m.gate()).toBe("offering_held");
     const offering = await m.engineOffering();
-    expect(offering).toMatchObject({ known: true, offeringMax: 1, labels: ["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "rm-studio-engine"] });
+    expect(offering).toMatchObject({ known: true, offeringMax: 1, labels: ["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox", "rm-studio-sandbox"] });
     expect(offering.engine!.hold).toMatchObject({ code: "host_agent_forwarded", detail: HOLD_NOTES.forwarding_on });
     expect(offering.engine!.hold!.fix).toContain("sbx settings set ssh.agentForwardingEnabled false");
     expect(offering.engine!.separation).toEqual({ host: "not_measured", lan: "not_measured", peer: "not_measured" });
@@ -276,7 +286,7 @@ describe("a host that offers the engine kind", () => {
     expect((await setCapacity(h, { enabled: true, target: 1 }, m.hostId, LINUX_ARM64_SBX)).status).toBe(200);
     await h.reconciler.tick();
     const command = await m.poll();
-    expect(command).toMatchObject({ command: "start", runner: { offering: LINUX_ARM64_SBX, labels: ["self-hosted", "linux-engine", "ARM64", "sbx-sandbox", "rm-studio-engine"] } });
+    expect(command).toMatchObject({ command: "start", runner: { offering: LINUX_ARM64_SBX, labels: ["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox", "rm-studio-sandbox"] } });
 
     // Between the start and the claim the owner's agent is forwarded again: the host says so, and nothing is registered.
     m.set(HELD);
@@ -325,11 +335,11 @@ describe("a host that offers the engine kind", () => {
 
   test("a host that already carries a label kept for engine runners holds the engine kind on every host, named with what to do; taken out, it opens again", async () => {
     for (const [column, stored, label] of [
-      ["deployment_label", "rm-studio-engine", "rm-studio-engine"],
+      ["deployment_label", "rm-studio-sandbox", "rm-studio-sandbox"],
       ["deployment_label", "Proxmox-VM", "Proxmox-VM"],
-      ["extra_labels", JSON.stringify(["gpu", "linux-engine"]), "linux-engine"],
+      ["extra_labels", JSON.stringify(["gpu", "linux-sandbox"]), "linux-sandbox"],
       ["extra_labels", JSON.stringify(["sbx-sandbox"]), "sbx-sandbox"],
-      ["extra_labels", JSON.stringify(["other-mac-engine"]), "other-mac-engine"],
+      ["extra_labels", JSON.stringify(["other-mac-sandbox"]), "other-mac-sandbox"],
     ] as const) {
       const h = createHarness();
       await selectRepo(h);
@@ -369,7 +379,7 @@ describe("a host that offers the engine kind", () => {
     const command = await m.poll();
     expect(command).toMatchObject({ command: "start", runner: { offering: LINUX_ARM64_SBX } });
     // Now another host carries a label kept for engine runners (as one paired before they were reserved does).
-    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["linux-engine"]), other.hostId]);
+    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["linux-sandbox"]), other.hostId]);
     const before = h.github.jitCalls.length;
     const refused = await claim(h, m.token, command.runner, { ...nativeFacts(command.runner.imageRef), measured: MEASURED });
     expect(refused.status).toBe(409);
@@ -382,17 +392,17 @@ describe("a host that offers the engine kind", () => {
     const h = createHarness();
     await selectRepo(h);
     const other = await pairHost(h, { standIn: standInOf("linux-arm64", 1), name: "older", deploymentLabel: "older-host" });
-    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["gpu", "linux-engine"]), other.hostId]);
-    const kept = await h.operator("PUT", `/api/hosts/${other.hostId}`, { extraLabels: ["gpu", "fast", "linux-engine"] });
+    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["gpu", "linux-sandbox"]), other.hostId]);
+    const kept = await h.operator("PUT", `/api/hosts/${other.hostId}`, { extraLabels: ["gpu", "fast", "linux-sandbox"] });
     expect(kept.status).toBe(400);
-    expect((await h.json(kept)).message).toBe("linux-engine is now kept for engine runners, and this host still carries it. Take it out of the extra labels in this change; every other label can stay.");
+    expect((await h.json(kept)).message).toBe("linux-sandbox is now kept for engine runners, and this host still carries it. Take it out of the extra labels in this change; every other label can stay.");
     // A label like it that the host never carried is refused as for any host.
     const added = await h.operator("PUT", `/api/hosts/${other.hostId}`, { extraLabels: ["gpu", "proxmox-vm"] });
     expect((await h.json(added)).message).toContain("cannot be an extra label");
     // Renaming it, and giving it another label of its own, do not trip over the label it still carries.
     expect((await h.operator("PUT", `/api/hosts/${other.hostId}`, { name: "older two" })).status).toBe(200);
     expect((await h.operator("PUT", `/api/hosts/${other.hostId}`, { deploymentLabel: "older-two" })).status).toBe(200);
-    expect(getHost(h.db, other.hostId)!.extraLabels).toEqual(["gpu", "linux-engine"]);
+    expect(getHost(h.db, other.hostId)!.extraLabels).toEqual(["gpu", "linux-sandbox"]);
     expect((await h.operator("PUT", `/api/hosts/${other.hostId}`, { extraLabels: ["gpu", "fast"] })).status).toBe(200);
     expect(getHost(h.db, other.hostId)!.extraLabels).toEqual(["gpu", "fast"]);
   });

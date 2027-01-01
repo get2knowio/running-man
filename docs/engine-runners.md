@@ -36,7 +36,7 @@ there. The sandbox is made for one runner, serves one job and is removed.
 | Where | any host | an Apple Silicon Mac |
 | A job gets | a container | a virtual machine with its own container engine |
 | `docker build` in a job | no | yes |
-| Labels | `self-hosted, linux, ARM64, docker-container, <host label>, <extra labels>` | `self-hosted, linux-engine, ARM64, sbx-sandbox, <host label>-engine` |
+| Labels | `self-hosted, linux, ARM64, docker-container, <host label>, <extra labels>` | `self-hosted, linux-sandbox, ARM64, sbx-sandbox, <host label>-sandbox` |
 | Maximum at once | the host's | its own, **0 until you set it** |
 
 The server never talks to `sbx`, to any container engine or to a hypervisor. Only the worker on the Mac does.
@@ -46,20 +46,26 @@ The server never talks to `sbx`, to any container engine or to a hypervisor. Onl
 ```yaml
 jobs:
   image:
-    runs-on: [self-hosted, linux-engine, ARM64]
+    runs-on: [self-hosted, linux-sandbox, ARM64]
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t app .
 ```
 
-- `runs-on: [self-hosted, linux-engine, ARM64]` — any host of yours that offers engine runners.
-- `runs-on: [self-hosted, <host label>-engine]` — one particular host. A host labelled `rm-studio`
-  registers its engine runners with `rm-studio-engine`.
+- `runs-on: [self-hosted, linux-sandbox, ARM64]` — any host of yours that offers engine runners.
+- `runs-on: [self-hosted, <host label>-sandbox]` — one particular host. A host labelled `rm-studio`
+  registers its engine runners with `rm-studio-sandbox`.
+
+`linux-sandbox` names the **kind** — a throwaway machine with a container engine of its own — and
+not the tool that makes it: a host that makes such machines another way would register its runners
+with the same label, so a workflow does not change with the host. A host whose own label with
+`-sandbox` would be longer than 64 characters, or would be `sbx-sandbox` itself (a host labelled
+`sbx`), gets no label of its own for this kind: its engine runners can be asked for by the kind only.
 
 An engine runner carries **neither `linux` nor the host's own label nor its extra labels**. A job
 that says `runs-on: [self-hosted, linux, ARM64]`, or names a host's label, is not given an engine
-runner, and a job that names `linux-engine` is not given one of Running Man's containers. For that
-to hold, no host's own or extra label may be `linux-engine`, `sbx-sandbox`, or end in `-engine`;
+runner, and a job that names `linux-sandbox` is not given one of Running Man's containers. For that
+to hold, no host's own or extra label may be `linux-sandbox`, `sbx-sandbox`, or end in `-sandbox`;
 pairing and renaming refuse such a label.
 
 Two things this does **not** cover:
@@ -67,9 +73,9 @@ Two things this does **not** cover:
 - **A job that asks for less.** `runs-on: self-hosted` and `runs-on: [self-hosted, ARM64]` name
   nothing an engine runner lacks, so GitHub may give such a job to an engine runner (or to any
   other self-hosted ARM64 runner). Give every workflow `linux` or a host's label beside
-  `self-hosted`, and `linux-engine` only where an engine runner is meant.
+  `self-hosted`, and `linux-sandbox` only where an engine runner is meant.
 - **Runners that are not Running Man's.** A self-hosted runner somebody registered by hand with the
-  label `linux-engine` is given these jobs too. Running Man keeps the label apart among its own
+  label `linux-sandbox` is given these jobs too. Running Man keeps the label apart among its own
   runners only.
 
 A complete example is [`proof-workflow/running-man-engine.yml`](./proof-workflow/running-man-engine.yml).
@@ -185,7 +191,7 @@ runners are not affected.
 | `template_missing` | no Actions runner is named, or the recorded template is not among the tool's | `engine sbx enable --runner-sha256 …`; `engine sbx template` |
 | `inner_engine_missing`, `host_engine_reachable`, `host_path_mounted`, `secret_channel_unavailable` | found by the test in a sandbox | `running-man-worker check` says what was seen |
 | `launches_failing` | three launches of an engine runner in a row failed on this host | `running-man-worker service logs` says what the last one met; then `running-man-worker check` |
-| `label_collision` | a host — any host — carries `linux-engine`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-engine`: its ordinary runners would be given jobs that ask for an engine runner. Held on every host until it is gone | drain the host that is named, then edit it: take the label out of its extra labels, or give it another label of its own |
+| `label_collision` | a host — any host — carries `linux-sandbox`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-sandbox`: its ordinary runners would be given jobs that ask for an engine runner. Held on every host until it is gone | drain the host that is named, then edit it: take the label out of its extra labels, or give it another label of its own |
 
 You can run `running-man-worker check` by hand while the service runs: the service leaves a test
 sandbox alone until it is five minutes old, and removes an older one as cut short.
@@ -239,8 +245,9 @@ never rounds "not measured" up.
 
 ## What a job may connect to
 
-A job's sandbox is given rules for what is on its allow list and for nothing else — four names,
-one pattern, and one name of log storage:
+A job's sandbox is given rules for what is on its allow list and for nothing else. The list has
+two parts. The first is what GitHub itself needs — four names, one pattern, and one name of log
+storage:
 
 ```
 github.com
@@ -250,6 +257,92 @@ release-assets.githubusercontent.com
 *.actions.githubusercontent.com
 productionresultssa4.blob.core.windows.net
 ```
+
+The second is **what a typical image build fetches**: Docker Hub, GitHub's container registry and
+the common package registries. It is on every job's list by the owner's decision (2027-01-01),
+twenty names, each written out in full — no pattern among them:
+
+```
+# Docker Hub: pulling images
+registry-1.docker.io
+auth.docker.io
+production.cloudfront.docker.com
+production.cloudflare.docker.com
+# GitHub's container registry: pulling images
+ghcr.io
+pkg-containers.githubusercontent.com
+# npm packages
+registry.npmjs.org
+# Python packages (PyPI)
+pypi.org
+files.pythonhosted.org
+# Debian and Ubuntu packages (apt)
+deb.debian.org
+security.debian.org
+archive.ubuntu.com
+security.ubuntu.com
+ports.ubuntu.com
+# Alpine packages (apk)
+dl-cdn.alpinelinux.org
+# Go modules
+proxy.golang.org
+sum.golang.org
+# Rust crates
+crates.io
+static.crates.io
+index.crates.io
+```
+
+`running-man-worker engine allow --list` prints both parts on the Mac, and what you added.
+
+**What the second part means, plainly.**
+
+- **Every job of this kind can reach every one of these hosts** — whichever repository it is from,
+  and whether or not it builds anything.
+- **A job can therefore send data to them.** They are other people's services that take uploads:
+  npm and PyPI accept a package from whoever holds a token for an account there, and so do the
+  container registries and crates.io. A job would have to hold such a token — its own, or one it
+  was given as a secret — and anything a job can read it can then publish there. The list keeps a
+  job from the rest of the internet; it does not keep a job's data in.
+- **Log storage stays exact.** Nothing of this changes it: one account, by its whole name, and no
+  pattern (below).
+- **The list cannot be narrowed on one host.** There is no setting that takes a name of the
+  release off; `engine allow` only adds. If a host must not reach these, do not serve the kind
+  from it.
+- **A private registry is added by its name**, on the Mac, like any other:
+  `running-man-worker engine allow registry.example.com` — and every name it sends a download on
+  to (a registry often serves layers from a second host: `engine blocked` shows it after the first
+  job that needed it). A registry on your own network cannot be added: a name that leads to a
+  private address is refused (below).
+
+**What was checked, and what was not.** These names were not tried from inside a sandbox: the kind
+has not been run live.
+
+- *Observed* on 2027-01-01, by anonymous fetches made for this list from outside any sandbox: a
+  pull of three public images from Docker Hub asked `registry-1.docker.io`, was sent to
+  `auth.docker.io` for its token, and had every layer sent on to
+  `production.cloudfront.docker.com`; a pull from `ghcr.io` had its layer sent on to
+  `pkg-containers.githubusercontent.com`; npm served a package from `registry.npmjs.org` itself;
+  PyPI's index named `files.pythonhosted.org` for every file; `proxy.golang.org` and
+  `sum.golang.org` answered for a module; `index.crates.io` names `static.crates.io` for
+  downloads and `crates.io` for its API.
+- **NOT VERIFIED — `production.cloudflare.docker.com`.** It is the layer host Docker has long
+  published for Docker Hub. It answers by name, and none of the pulls tried was sent to it. It is
+  on the list because a pull from elsewhere, or on another day, may be.
+- **NOT VERIFIED — the Debian, Ubuntu and Alpine archives** (`deb.debian.org`,
+  `security.debian.org`, `archive.ubuntu.com`, `security.ubuntu.com`, `ports.ubuntu.com`,
+  `dl-cdn.alpinelinux.org`). They are the names those distributions' images are configured with
+  (`ports.ubuntu.com` is where Ubuntu serves ARM64 from) and could not be tried from where the list
+  was written. Whether one of them sends a download on to a mirror under another name was not seen.
+- **NOT VERIFIED — plain HTTP.** `apt` fetches from the Debian and Ubuntu archives over plain HTTP
+  (port 80) unless an image is set up otherwise. The worker's rules are **by host name only**: it
+  gives the tool a name, never a port or a scheme, and cannot ask for "only HTTPS". What the tool
+  does with a rule for a bare name — every port, or only some — was never reported to this project.
+  So it is not known whether `apt-get update` works as it stands. If it does, a job may also talk to
+  these hosts unencrypted; if it does not, `engine blocked` shows the name with the port that was
+  refused.
+- **That the list is complete** for your builds is not claimed. A registry that moves its downloads
+  to another host breaks pulls until that host is added: `engine blocked` names it.
 
 **What that is worth, and on what conditions.** The worker makes these rules; it is Docker's tool
 that enforces them. A job is kept from everything else only while all of this holds, and the kind
@@ -296,12 +389,13 @@ tool from a release work (`setup-node` and its kind). What it means: a job can f
 release file of any repository. It is also where the runner itself comes from when no template is
 saved.
 
-Not on the list, and blocked (a blocked request is answered with 403): the registries a build pulls
-from, package registries, your own network — everything you do not add.
+Not on the list, and blocked (a blocked request is answered with 403): every other registry and
+package source (`quay.io`, `gcr.io`, `mcr.microsoft.com`, `public.ecr.aws`, Maven Central, RubyGems,
+`nodejs.org`, a distribution's other mirrors, …), your own network — everything you do not add.
 
 ```sh
 running-man-worker engine allow --list          # every name, and where it comes from
-running-man-worker engine allow registry-1.docker.io
+running-man-worker engine allow registry.example.com
 running-man-worker engine blocked               # what the last jobs were not allowed to reach
 ```
 

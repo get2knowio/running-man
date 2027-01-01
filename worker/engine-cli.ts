@@ -30,7 +30,8 @@ import {
   MIN_SBX_VERSION,
   readBlocked,
   readSbxConfig,
-  releaseAllowList,
+  githubAllowList,
+  BUILD_GROUPS,
   SBX_OFFERING,
   writeSbxConfig,
   type SbxConfig,
@@ -199,6 +200,7 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
       : "Sandboxes are each given an empty folder of their own (--empty-folder)."
   );
   io.out(config.wildcards === "actions" ? "The allow list uses one pattern, for GitHub's Actions service. Log storage is on it by one exact name only: `running-man-worker engine blocked` shows what a job was not allowed to reach." : "The allow list is written out by name (--wildcards none): a name GitHub adds is not on it.");
+  io.out(`Besides GitHub, every job can reach Docker Hub, GitHub's container registry and the common package registries (${BUILD_GROUPS.reduce((count, group) => count + group.names.length, 0)} names, each written out): \`running-man-worker engine allow --list\` shows them.`);
   const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full", io.env);
   for (const line of fixed.lines) io.out(lineOf(line));
   if (fixed.hold) for (const line of holdLines(fixed.hold)) io.out(line);
@@ -206,7 +208,7 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
   const max = (await readLimit(io.home)).offerings?.[SBX_OFFERING] ?? 0;
   io.out(reserve(config, max));
   io.out("Running Man changes no setting of Docker Sandboxes. Restart the worker for the kind to be offered: `running-man-worker service stop`, then `running-man-worker service start`.");
-  io.out(`Workflows ask for it with: runs-on: [self-hosted, linux-engine, ARM64]`);
+  io.out(`Workflows ask for it with: runs-on: [self-hosted, linux-sandbox, ARM64]`);
   return OK;
 }
 
@@ -334,7 +336,7 @@ async function template(io: Io, platform: Platform, values: EngineValues): Promi
     const kit = kits.length === 1 ? kits[0]! : null;
     await writeSbxConfig(io.home, { ...config, template: saved, templateRunner: { ...config.runner }, templateKit: kit ? { name: kitName(kit), id: kit.id } : null, templateImage: { id: mine[0]!.id, digest: mine[0]!.digest } });
     io.out(`Saved ${saved}: the Actions runner ${config.runner.version}, verified by SHA-256, on the tool's stock image.`);
-    io.out("Sandboxes are made from it from now on, without a pull and without a download. No download host is on a job's allow list.");
+    io.out("Sandboxes are made from it from now on, without a pull and without a download by the worker.");
     io.out("`running-man-worker check` tests a sandbox made from it; until that has passed, nothing is started. `running-man-worker engine sbx template --remove` goes back.");
     return OK;
   } finally {
@@ -378,8 +380,14 @@ async function allow(io: Io, name: string | undefined, values: EngineValues): Pr
   const { config } = stored;
   if (values.list || name === undefined) {
     io.out(`A job's sandbox is given rules for these ${allowList(config).length} names and patterns, and for nothing else (the \`*\` stands for one label, never for a dot). That this keeps a job from everything else rests on the tool's own policy denying by default, which every check measures.`);
-    io.out("With this release:");
-    for (const entry of releaseAllowList(config)) io.out(`  ${entry}`);
+    io.out("With this release, for GitHub itself:");
+    for (const entry of githubAllowList(config)) io.out(`  ${entry}`);
+    io.out("With this release, for what a build fetches (every job of this kind can reach these, and so can send data to them):");
+    for (const group of BUILD_GROUPS) {
+      io.out(`  ${group.what}:`);
+      for (const entry of group.names) io.out(`    ${entry.name}`);
+    }
+    io.out("A name of this release cannot be taken off on one host: the list can only be added to.");
     io.out(config.allow.length ? "Added on this host:" : "Added on this host: none");
     for (const entry of config.allow) io.out(`  ${entry}`);
     return OK;
@@ -509,7 +517,7 @@ export async function engineCheck(io: Io, platform: Platform, imageRef: string, 
   const blockedNow = parseBlocked(measured.egress_blocked);
   if (blockedNow && blockedSentence(blockedNow)) lines.push(`  ${blockedSentence(blockedNow)}`);
   if (stored.state === "set") lines.push(`  ${reserve(stored.config, max)}`);
-  lines.push(`  Asked for with: runs-on: [self-hosted, linux-engine, ARM64]`);
+  lines.push(`  Asked for with: runs-on: [self-hosted, linux-sandbox, ARM64]`);
   return { lines, json: { offering: SBX_OFFERING, held: measurement.hold !== null, hold: measurement.hold, measured, max, licence: LICENCE_CONSTRAINT } };
 }
 

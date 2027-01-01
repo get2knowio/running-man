@@ -8,16 +8,16 @@
 | --- | --- | --- | --- |
 | `linux/arm64/docker-container` | `container` | `linux`, `ARM64`, `docker-container` | `linux/arm64` |
 | `linux/x64/docker-container` | `container` | `linux`, `X64`, `docker-container` | `linux/amd64` |
-| `linux/arm64/sbx-sandbox` | `engine` | `linux-engine`, `ARM64`, `sbx-sandbox` | — |
-| `linux/x64/sbx-sandbox` | `engine` | `linux-engine`, `X64`, `sbx-sandbox` | — |
-| `linux/x64/proxmox-vm` | `engine` | `linux-engine`, `X64`, `proxmox-vm` | — |
+| `linux/arm64/sbx-sandbox` | `engine` | `linux-sandbox`, `ARM64`, `sbx-sandbox` | — |
+| `linux/x64/sbx-sandbox` | `engine` | `linux-sandbox`, `X64`, `sbx-sandbox` | — |
+| `linux/x64/proxmox-vm` | `engine` | `linux-sandbox`, `X64`, `proxmox-vm` | — |
 
 `KnownOffering` gains `kind: "container" | "engine"`; `platform` becomes `string | null`. `labelsOf(offering, deploymentLabel, extraLabels)`:
 
 - `container`: unchanged — `self-hosted`, the three, the deployment label, the extra labels.
-- `engine`: `self-hosted`, the three, then `<deploymentLabel>-engine` if that is at most 64 characters. Extra labels are **not** appended.
+- `engine`: `self-hosted`, the three, then `<deploymentLabel>-sandbox` if that is at most 64 characters. Extra labels are **not** appended.
 
-`RESERVED_LABELS` gains `linux-engine`, `sbx-sandbox`, `proxmox-vm`. `isValidDeploymentLabel` and the extra-label rules refuse a label that ends in `-engine` (any letter case). `linux/arm64/proxmox-vm` is deliberately not known.
+`RESERVED_LABELS` gains `linux-sandbox`, `sbx-sandbox`, `proxmox-vm`. `isValidDeploymentLabel` and the extra-label rules refuse a label that ends in `-sandbox` (any letter case). `linux/arm64/proxmox-vm` is deliberately not known.
 
 ## Existing tables, new values
 
@@ -79,7 +79,7 @@ A held offering has no launch issued, makes no registration, and its capacity ro
 
 **May a launch be issued for (host, offering)?** As today, and `kind = engine` ⇒ not held.
 
-**Own label sets** (labels contract §4): for an engine offering, the set above. `eligible(labels)` is unchanged: containment. A job naming `[self-hosted, linux, ARM64]` is contained in no engine set; a job naming `[self-hosted, linux-engine]` in no container set.
+**Own label sets** (labels contract §4): for an engine offering, the set above. `eligible(labels)` is unchanged: containment. A job naming `[self-hosted, linux, ARM64]` is contained in no engine set; a job naming `[self-hosted, linux-sandbox]` in no container set.
 
 **"No host offers this"**: a job whose labels are contained only in sets of held or drained engine offerings is listed as waiting with the hold's reason, not as unknown.
 

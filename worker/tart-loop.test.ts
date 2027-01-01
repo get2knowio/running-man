@@ -999,7 +999,7 @@ describe("held, and said why, on the Mac and on the dashboard", () => {
     }
     // A label that only ends as an engine runner's host label does says nothing of a macOS guest, which carries no such label.
     const other = await pairHost(h, { standIn: standInOf("linux-arm64", 5), name: "older-suffix", deploymentLabel: "older-suffix" });
-    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["build-engine"]), other.hostId]);
+    h.db.run("UPDATE hosts SET extra_labels = ? WHERE id = ?", [JSON.stringify(["build-sandbox"]), other.hostId]);
     expect(launchGate(h.core, getHost(h.db, mine)!, MACOS_OFFERING)).toBeNull();
     await w.finish();
   });

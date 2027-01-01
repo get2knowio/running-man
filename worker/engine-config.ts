@@ -140,17 +140,71 @@ export const DOWNLOAD_ONLY = "release-assets.githubusercontent.com";
 const ALWAYS = ["github.com", "api.github.com", "codeload.github.com", DOWNLOAD_ONLY];
 
 /**
- * The part of the list that comes with this release, for these settings. By default six entries: four names,
- * one pattern, and the one log-storage account that was seen used. A `*` covers one label and never a dot
- * (reported, P-SBX-21: `a.b.actions…` is refused), and every name of GitHub's Actions service that a job was
- * reported to use is one label under `actions.githubusercontent.com`, a domain that is GitHub's alone.
+ * What a typical image build fetches, on every job's list by the owner's decision of 2027-01-01 (D11: "Also
+ * Docker Hub and package registries", chosen over GitHub's essentials only). THE ONE PLACE these names are
+ * written: `engine allow --list` prints the groups below as they stand, the guide's list is held to them by a
+ * test, and nothing else in the worker names a registry.
+ *
+ * Every entry is a whole host name; there is no pattern here and none may be added (a test holds that). What
+ * the list costs is said in the guide: every job of this kind can reach every one of these hosts, and so can
+ * send data to them — a package registry takes an upload from whoever holds a token for it.
+ *
+ * `seen` says where a name comes from. "observed": on 2027-01-01 an anonymous fetch made for this list (a
+ * pull of three public images; one package of each registry) was answered by, or sent on to, that host.
+ * "not observed": the name is the well-known default of that tool or distribution and could not be tried from
+ * where the list was written; whether a fetch is also sent on to a further host was not seen either. A name
+ * a job needed and did not get is shown by `engine blocked`.
+ */
+export interface AllowGroup {
+  id: string;
+  /** What the group is for, as `engine allow --list` and the guide say it. */
+  what: string;
+  names: readonly { name: string; seen: "observed" | "not observed" }[];
+}
+const seen = (...names: string[]) => names.map((name) => ({ name, seen: "observed" as const }));
+const unseen = (...names: string[]) => names.map((name) => ({ name, seen: "not observed" as const }));
+export const BUILD_GROUPS: readonly AllowGroup[] = [
+  {
+    id: "docker-hub",
+    what: "Docker Hub: pulling images",
+    names: [
+      // The registry, its token service, and where it sent every layer of the three pulls that were tried.
+      ...seen("registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"),
+      // The layer host Docker has published for years. It answered by name, and no pull was sent to it on that day.
+      ...unseen("production.cloudflare.docker.com"),
+    ],
+  },
+  { id: "ghcr", what: "GitHub's container registry: pulling images", names: seen("ghcr.io", "pkg-containers.githubusercontent.com") },
+  { id: "npm", what: "npm packages", names: seen("registry.npmjs.org") },
+  { id: "pypi", what: "Python packages (PyPI)", names: seen("pypi.org", "files.pythonhosted.org") },
+  {
+    id: "apt",
+    what: "Debian and Ubuntu packages (apt)",
+    // `ports.ubuntu.com` is where Ubuntu serves ARM64 from; the two before it serve x64.
+    names: unseen("deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"),
+  },
+  { id: "alpine", what: "Alpine packages (apk)", names: unseen("dl-cdn.alpinelinux.org") },
+  { id: "go", what: "Go modules", names: seen("proxy.golang.org", "sum.golang.org") },
+  { id: "rust", what: "Rust crates", names: seen("crates.io", "static.crates.io", "index.crates.io") },
+];
+const BUILD = BUILD_GROUPS.flatMap((group) => group.names.map((entry) => entry.name));
+
+/** The part of the list that is GitHub's own, for these settings: what a job needs to run at all. */
+export const githubAllowList = (config: Pick<SbxConfig, "wildcards">): string[] => [
+  ...ALWAYS,
+  ...(config.wildcards === "none" ? ACTIONS : ["*.actions.githubusercontent.com"]),
+  ...OBSERVED_STORAGE,
+];
+
+/**
+ * The part of the list that comes with this release, for these settings. First GitHub's own — by default six
+ * entries: four names, one pattern, and the one log-storage account that was seen used — then the twenty names
+ * of `BUILD_GROUPS`. A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused),
+ * and every name of GitHub's Actions service that a job was reported to use is one label under
+ * `actions.githubusercontent.com`, a domain that is GitHub's alone.
  */
 export function releaseAllowList(config: Pick<SbxConfig, "wildcards" | "template">): string[] {
-  return [
-    ...ALWAYS,
-    ...(config.wildcards === "none" ? ACTIONS : ["*.actions.githubusercontent.com"]),
-    ...OBSERVED_STORAGE,
-  ];
+  return [...githubAllowList(config), ...BUILD];
 }
 
 /** Every name a job's sandbox is allowed: this release's, then the owner's own. No name twice. */

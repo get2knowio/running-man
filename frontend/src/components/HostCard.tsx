@@ -258,7 +258,7 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
               {engines > 0 && (
                 <>
                   An engine runner carries none of the host's labels: a job that names <code>[self-hosted, {host.deploymentLabel}]</code> is
-                  never given one, and a job that asks for <code>linux-engine</code> is given nothing else.
+                  never given one, and a job that asks for <code>linux-sandbox</code> is given nothing else.
                 </>
               )}
             </p>

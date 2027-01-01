@@ -45,11 +45,11 @@ export function extraLabelProblem(label: unknown): ExtraLabelProblem | null {
 
 /** Said wherever an extra label is refused for its form, for being reserved, or for being a name of GitHub's own runners. */
 export const EXTRA_LABEL_RULE =
-  "An extra label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit; not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm, linux-engine, sbx-sandbox, proxmox-vm, or anything ending in -engine); and not a name of GitHub's own runners (ubuntu-…, macos-…, windows-…).";
+  "An extra label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit; not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm, linux-sandbox, sbx-sandbox, proxmox-vm, or anything ending in -sandbox); and not a name of GitHub's own runners (ubuntu-…, macos-…, windows-…).";
 
 /** Said wherever a label is refused for its form or for being reserved. */
 export const LABEL_RULE =
-  "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm, linux-engine, sbx-sandbox, proxmox-vm, or anything ending in -engine).";
+  "The label must be 1-64 letters, digits, '.', '_' or '-', starting with a letter or digit, and not one Running Man assigns itself (self-hosted, linux, macOS, windows, ARM64, ARM, X64, docker-container, tart-vm, linux-sandbox, sbx-sandbox, proxmox-vm, or anything ending in -sandbox).";
 
 /** A host's name: 1-64 characters once trimmed, with no control character. */
 export function isValidHostName(name: unknown): name is string {
