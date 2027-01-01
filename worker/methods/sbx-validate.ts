@@ -30,6 +30,14 @@ export interface ValidateDeps {
   hostEngineId: () => Promise<string | null>;
   /** The launch was stopped, or the worker is ending: what a question answered after that is no finding. */
   stopped: AbortSignal;
+  /**
+   * Told of every step as it ends: its fixed name and how long it took, for one line in this machine's log. Never
+   * anything a tool printed. (The first real jobs, 2027-01-01, took 34 to 37 seconds from launch to "Verified",
+   * and nothing said where the time went.)
+   */
+  step?: (what: string, ms: number) => void;
+  /** A clock that only goes forward, for those durations. */
+  clock?: () => number;
 }
 
 export interface Validated {
@@ -48,14 +56,18 @@ function holdOfFound(found: Found): Held | null {
   return gate === null ? null : held(gate.code, null, gate.detail);
 }
 
-async function inOrder(deps: Pick<ValidateDeps, "stopped">, questions: Array<() => Promise<Found>>): Promise<Validated> {
+async function inOrder(deps: Pick<ValidateDeps, "stopped" | "step" | "clock">, questions: Array<[what: string, ask: () => Promise<Found>]>): Promise<Validated> {
   const out: Validated = { hold: null, stopped: false, measured: {}, lines: [] };
-  for (const question of questions) {
+  const clock = deps.clock ?? Date.now;
+  for (const [what, question] of questions) {
     if (deps.stopped.aborted) return { ...out, stopped: true };
     let found: Found;
+    const began = clock();
     try {
       found = await question();
+      deps.step?.(what, clock() - began);
     } catch (error) {
+      deps.step?.(`${what} (ended early)`, clock() - began);
       // A command that was cut off by a stop ends as an error too: that is a stop, not a finding.
       if (deps.stopped.aborted) return { ...out, stopped: true };
       return { ...out, hold: held("separation_not_measured", "test_ended_early", error instanceof Error ? error.message : String(error)) };
@@ -78,17 +90,17 @@ async function inOrder(deps: Pick<ValidateDeps, "stopped">, questions: Array<() 
 export function validateBefore(deps: ValidateDeps, name: string, ws: string | null): Promise<Validated> {
   const ask: Ask = { signal: deps.stopped };
   return inOrder(deps, [
-    () => machineOf(deps.sbx, name, ask),
-    () => engineOf(deps.sbx, name, deps.hostEngineId, ask),
-    () => mountsOf(deps.sbx, name, ws, ask),
-    () => agentOf(deps.sbx, name, ask),
-    () => stdinOf(deps.sbx, name, ask),
-    () => askableOf(deps.sbx, name, ask),
-    () => dataTest(deps, name, null, { short: true, signal: deps.stopped, called: { a: "this sandbox", b: "" } }),
+    ["machine", () => machineOf(deps.sbx, name, ask)],
+    ["engine", () => engineOf(deps.sbx, name, deps.hostEngineId, ask)],
+    ["mounts", () => mountsOf(deps.sbx, name, ws, ask)],
+    ["ssh agent", () => agentOf(deps.sbx, name, ask)],
+    ["standard input", () => stdinOf(deps.sbx, name, ask)],
+    ["runner can be asked about", () => askableOf(deps.sbx, name, ask)],
+    ["data to this host", () => dataTest(deps, name, null, { short: true, signal: deps.stopped, called: { a: "this sandbox", b: "" } })],
   ]);
 }
 
 /** With the sandbox's whole allow list in place: a name on it answers, and a name on no list does not. */
 export function validateOutgoing(deps: ValidateDeps, name: string): Promise<Validated> {
-  return inOrder(deps, [() => egressOf(deps.sbx, name, false, { signal: deps.stopped })]);
+  return inOrder(deps, [["outgoing connections", () => egressOf(deps.sbx, name, false, { signal: deps.stopped })]]);
 }

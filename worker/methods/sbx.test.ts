@@ -2289,6 +2289,51 @@ describe("what the second review found", () => {
     }
   });
 
+  test("each step of making a job's sandbox ready is one line with its duration, and one for the allow rules: fixed words and numbers only", async () => {
+    const template = "running-man-runner:2.330.0";
+    for (const over of [{}, { template, templateRunner: { version: "2.330.0", sha256: "a".repeat(64) } }] as Array<Partial<SbxConfig>>) {
+      const { mac, method, check, launchMeasure, advance, log } = await setUp(over, (m) => over.template && (m.templates = [{ name: template }]));
+      expect((await check()).hold).toBeNull();
+      // Every command given to the tool takes half a second of the clock that only goes forward.
+      const original = mac.run.bind(mac);
+      mac.run = async (argv, options) => (argv[0] === mac.sbxPath && advance(500), original(argv, options));
+      log.length = 0;
+      expect((await start(method, await launchMeasure())).unready).toBeNull();
+      const listed = allowList(config(mac, over)).length;
+      const steps = log.filter((line) => line.includes(": sandbox step: ")).map((line) => line.replace(`rm-${RUNNER}: sandbox step: `, ""));
+      const names = steps.map((line) => line.replace(/, \d+\.\d s$/, ""));
+      expect(names).toEqual([
+        "made",
+        "machine",
+        "engine",
+        "mounts",
+        "ssh agent",
+        "standard input",
+        "runner can be asked about",
+        "data to this host",
+        ...(over.template ? [] : [`${DOWNLOAD_RULES.length} of ${DOWNLOAD_RULES.length} allow rule(s)`, "runner downloaded and verified"]),
+        "runner program read",
+        over.template ? `${listed} of ${listed} allow rule(s)` : `${listed - DOWNLOAD_RULES.length} of ${listed - DOWNLOAD_RULES.length} allow rule(s)`,
+        "outgoing connections",
+      ]);
+      // Each is a duration, and the rules' is what their commands took: one command for each name.
+      for (const line of steps) expect(line).toMatch(/, \d+\.\d s$/);
+      expect(steps.at(-2)).toEndWith(`, ${((over.template ? listed : listed - DOWNLOAD_RULES.length) * 0.5).toFixed(1)} s`);
+      expect(log.filter((line) => line.includes("passed validation"))).toEqual([expect.stringMatching(new RegExp(`^rm-${RUNNER}: its sandbox passed validation: ${names.length} steps, \\d+\\.\\d s in all\\. The launch is claimed now\\.$`))]);
+      // Nothing of the launch secret, and nothing a tool printed, is in any of it.
+      expect(log.join("\n")).not.toMatch(/JIT-|s3cr3t/);
+      expect(steps.join("\n")).not.toMatch(/Added rule|http|sha256|[{}]/);
+    }
+    // A sandbox that fails says its steps up to the one that failed, and no "passed".
+    const { mac, method, check, launchMeasure, log } = await setUp();
+    expect((await check()).hold).toBeNull();
+    log.length = 0;
+    mac.allowFails = "api.github.com";
+    expect((await start(method, await launchMeasure())).unready).toContain("could not be allowed");
+    expect(log.some((line) => /sandbox step: \d+ of \d+ allow rule\(s\) \(not all\), /.test(line))).toBe(true);
+    expect(log.some((line) => line.includes("passed validation"))).toBe(false);
+  });
+
   test("a template of the worker's own is used only with the runner it was saved with", async () => {
     const template = "running-man-runner:2.330.0";
     const runner = { version: "2.330.0", sha256: "a".repeat(64) };
