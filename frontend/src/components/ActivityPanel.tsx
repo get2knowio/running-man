@@ -534,7 +534,8 @@ function System({ name, view, pick, a, empty, guide, onKey }: ChartProps & { nam
   return (
     <Chart {...shared} title={title}
       legend={<><Key sw="act-sw-line">mean{cpu ? ', by CPUs' : ', by GiB'}</Key><Key sw="act-sw-band">least to most loaded host{peaks ? ' (its peak)' : ''}</Key></>}
-      read={<><span className="act-lbl">mean</span> <b>{pct(last(range.mean))}</b> <span className="act-lbl">· highest</span> <b>{pct(last(range.max))}</b> {hottest} <span className="act-lbl">· {count} of {plural(pick.hosts.length, 'host')} reporting</span></>}
+      // Three parts, each kept whole: where the caption is narrower than the reading, it breaks between them.
+      read={<><span className="act-part"><span className="act-lbl">mean</span> <b>{pct(last(range.mean))}</b></span> <span className="act-part" title={hottest ?? undefined}><span className="act-lbl">· highest</span> <b>{pct(last(range.max))}</b> {hottest}</span> <span className="act-part act-lbl">· {count} of {plural(pick.hosts.length, 'host')}<span className="act-read-more"> reporting</span></span></>}
       label={`${word} across ${count} of ${plural(pick.hosts.length, 'host')} reporting: mean ${pct(last(range.mean))}, highest ${pct(last(range.max))}${hottest ? ` on ${hottest}` : ''}.`}>
       <Svg n={n}>
         {grid}

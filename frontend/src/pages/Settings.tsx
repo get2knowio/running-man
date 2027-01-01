@@ -131,7 +131,9 @@ function RepositoryPicker({ snapshot, onSaved }: { snapshot: Snapshot; onSaved: 
       <TrustedNotice />
       <label className="field">
         <span>Private repository</span>
-        <select className="input" value={selected ?? ''} disabled={!repos?.length || locked} onChange={(e) => setChoice(Number(e.target.value))}>
+        <select className="input" value={selected ?? snapshot.repo?.id ?? ''} disabled={!repos?.length || locked} onChange={(e) => setChoice(Number(e.target.value))}>
+          {/* Until the list has arrived the field still says which repository holds the switch: the stored one. */}
+          {!repos && snapshot.repo && <option value={snapshot.repo.id}>{snapshot.repo.fullName}</option>}
           {accounts.length > 1
             ? accounts.map((account) => (
                 <optgroup key={account} label={`Account ${account}`}>

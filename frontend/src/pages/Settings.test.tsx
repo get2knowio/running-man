@@ -163,6 +163,26 @@ describe('Settings', () => {
   })
 })
 
+// #302: the list of repositories is asked of GitHub and takes a moment; the field was an empty box until it came.
+describe('Settings before the list of repositories has arrived', () => {
+  it('names the stored repository in the field, which cannot be changed or saved yet, and then offers the list', async () => {
+    let arrive!: (repos: Array<{ id: number; fullName: string }>) => void
+    const list = new Promise<Array<{ id: number; fullName: string }>>((resolve) => { arrive = resolve })
+    vi.mocked(apiFetch).mockImplementation(async (path) => (path === '/api/github/repos' ? list : snapshot()))
+    render(<WithState initial={snapshot({ repo: { id: 1, fullName: 'octo/private-repo' } })}><Settings /></WithState>)
+    const picker = screen.getByRole('combobox', { name: /Private repository/ })
+    expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['octo/private-repo'])
+    expect(picker).toHaveDisplayValue('octo/private-repo')
+    expect(picker).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Use this repository' })).toBeDisabled()
+    arrive([{ id: 2, fullName: 'octo/other' }, { id: 1, fullName: 'octo/private-repo' }])
+    await screen.findByRole('option', { name: 'octo/other' })
+    expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['octo/other', 'octo/private-repo'])
+    expect(picker).toHaveDisplayValue('octo/private-repo')
+    expect(picker).toBeEnabled()
+  })
+})
+
 describe('Settings with the cloud sections', () => {
   const REPOS = [
     { id: 1, fullName: 'octo/private-repo', installationId: 7, account: 'octo' },

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import Topbar from './Topbar'
 import { snapshot } from '../test/fixtures'
+import { MemoryRouter } from 'react-router-dom'
+import { AppStateContext } from '../context/appStateStore'
 import { WithState } from '../test/WithState'
 import { applyTheme, storedTheme, THEME_KEY } from '../theme'
 
@@ -18,6 +20,19 @@ describe('Topbar', () => {
     const mark = home.querySelector('svg.brand-mark')!
     expect(mark).toHaveAttribute('aria-hidden', 'true')
     expect(mark).toHaveAttribute('shape-rendering', 'crispEdges')
+  })
+
+  // #302: before the first answer the page said "Operator" where the name goes.
+  it('shows nobody’s name until the server has said whose session it is, then the name', () => {
+    const bar = (value: ReturnType<typeof snapshot> | null) => (
+      <MemoryRouter><AppStateContext.Provider value={{ snapshot: value, connectionError: null, apply: () => {} }}><Topbar /></AppStateContext.Provider></MemoryRouter>
+    )
+    const { rerender, container } = render(bar(null))
+    expect(container.querySelector('.nav-user')).toBeNull()
+    expect(screen.queryByText('Operator')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+    rerender(bar(snapshot({ operator: 'alice' })))
+    expect(container.querySelector('.nav-user')).toHaveTextContent('alice')
   })
 
   it('is dark until the reader chooses, whatever the system prefers', () => {

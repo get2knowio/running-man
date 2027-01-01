@@ -142,4 +142,16 @@ describe('a busy runner under its host', () => {
     show([runner])
     expect(screen.getByRole('link', { name: 'Build and test · unit (node 22)', hidden: true })).toHaveAttribute('href', RUN)
   })
+
+  // #302: a name too long for its two lines is cut, so the whole of it is the title of what is shown.
+  it('carries the whole of its repository and job as a title, and an idle one what it is ready for', () => {
+    const long = 'Build, lint and integration tests (linux arm64)'
+    const busy = runnerView({ id: 'rnr_9', name: 'rm-named', state: 'busy', display: 'busy', jobFrom: { repository: 'octo/private-repo', workflow: long, job: 'unit (node 22)', url: RUN } })
+    const idle = runnerView({ id: 'rnr_8', name: 'rm-idle' })
+    show([busy, idle])
+    const serves = line(busy).querySelector('.runner-serves')!
+    expect(serves).toHaveAttribute('title', `octo/private-repo · ${long} · unit (node 22)`)
+    expect(serves).toHaveTextContent(`octo/private-repo · ${long} · unit (node 22)`)
+    expect(line(idle).querySelector('.runner-serves')).toHaveAttribute('title', 'ready for octo/private-repo')
+  })
 })
