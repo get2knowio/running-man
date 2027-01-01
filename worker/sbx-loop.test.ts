@@ -18,9 +18,9 @@ import { LICENCE_CONSTRAINT, engineRoot, noteBlocked } from "./engine-config";
 import { closeWritableScript, HOME_WRITABLE_MARK, RUNNER_LAUNCH_SCRIPT } from "./docker";
 import { cli, pairingToken, withCode } from "./harness";
 import { journalPath } from "./journal";
-import { ENGINE_EVERY_MS } from "./loop";
+import { DUE_EVERY_MS, ENGINE_EVERY_MS } from "./loop";
 import { EXIT, main } from "./main";
-import { LAUNCHER, markOf, sandboxName } from "./methods/sbx";
+import { LAUNCHER, markOf, RECHECK_AFTER_MS, sandboxName } from "./methods/sbx";
 import { runnerRest } from "./methods/sbx-env";
 import { until as untilWithin } from "./testing";
 import { VERSION } from "../shared/version";
@@ -115,16 +115,20 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     expect(w.polls[0]!.offerings[1]).toMatchObject({ max: 1, evidence: { kind: "engine", hold: "separation_not_measured" } });
     expect(w.c.output()).toContain(`This Mac offers: ${LINUX_ARM64}, ${LINUX_ARM64_SBX}.`);
 
-    // Its check is asked for and made: two test sandboxes, by data. Then the next report says what was measured.
+    // Its check is asked for and made, by data — with ONE stand-in sandbox: at a maximum of one there is no
+    // neighbour to test, and the finding says so (changed with #189; it was two, and "not_reached"). The host
+    // says with it that every sandbox is tested before it is given a runner.
     await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
     const check = w.checks.find((entry) => entry.offering === LINUX_ARM64_SBX)!;
-    expect(check.verification.measured).toMatchObject({ kind: "engine", "sep.control": "reached", "sep.host": "not_reached", "sep.peer": "not_reached", "sep.lan": "not_measured" });
+    expect(check.verification.measured).toMatchObject({ kind: "engine", "sep.control": "reached", "sep.host": "not_reached", "sep.peer": "not_applicable", "sep.lan": "not_measured", validates: "each", validated_ok: "0", validated_failed: "0" });
+    // (And before it the one named as a runner's sandbox is, made and removed.)
+    expect(mac.sbxArgs().filter((args) => args[0] === "create")).toHaveLength(2);
     expect(check.isolation).toBeUndefined();
     await w.report();
     await until(() => w.gate() === null);
     const offering = await w.engineOffering();
     expect(offering.labels).toEqual(["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox", "running-man-mac-sandbox"]);
-    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_reached", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 25, survivesWorker: null });
+    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_applicable", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 25, survivesWorker: null, validation: { passed: 0, failed: 0, lastFailure: null } });
     expect(offering.offeringMax).toBe(1);
 
     expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
@@ -151,6 +155,16 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     expect(existsSync(journalPath(w.c.io.home)) ? readFileSync(journalPath(w.c.io.home), "utf8") : "").not.toContain(secret);
     await until(async () => (await w.engineOffering()).capacity!.actual.idle === 1);
     expect(w.polls.at(-1)!.runners.map((entry: any) => entry.runnerId)).toContain(runner.id);
+    // The job's own sandbox was tested before the claim: the control's rule for one port of this host was made
+    // and SEEN gone before the session, and the dashboard counts it. No stand-in was made for the launch.
+    const steps = mac.sbxArgs().filter((args) => args.includes(name()) || args[4] === name());
+    const at = (find: (args: string[]) => boolean) => steps.findIndex(find);
+    expect(at((args) => args[0] === "policy" && args[1] === "rm" && args[5] === "--resource" && /^localhost:\d+$/.test(args[6] ?? ""))).toBeGreaterThan(-1);
+    expect(at((args) => args[0] === "policy" && args[1] === "rm")).toBeLessThan(at((args) => args.includes(LAUNCHER)));
+    expect([...mac.sandboxes.get(name())!.rules].some((rule) => rule.startsWith("localhost"))).toBe(false);
+    expect(mac.sbxArgs().filter((args) => args[0] === "create")).toHaveLength(3);
+    await w.report();
+    expect((await w.engineOffering()).engine!.validation).toEqual({ passed: 1, failed: 0, lastFailure: null, recheckAt: null });
 
     // The runner ends when its job is over. The session's 0 is reported as what it is; the sandbox and its folder go.
     mac.endSession(name());
@@ -209,6 +223,167 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     expect(w.gate()).toBeNull();
     await w.finish();
   });
+
+  test("a sandbox that fails its validation is claimed for nothing: nothing is asked of GitHub, it is removed, the kind is held with the finding, and the job is served once a full check passes", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(() => w.gate() === null);
+    const creates = () => mac.sbxArgs().filter((args) => args[0] === "create").length;
+    // (A full check makes two: the one named as a runner's sandbox is, and the test's own.)
+    expect(creates()).toBe(2);
+    // After the full check passed, something of the host's is shared into sandboxes: no stand-in will see it.
+    mac.extraMounts.push("/Users/owner");
+    const jitBefore = h.github.jitCalls.length;
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.c.output().includes("did not pass validation")));
+    // Validation is before the claim: the server was never asked for the configuration, so GitHub was asked for nothing.
+    expect(w.claims.asked).toBe(0);
+    expect(h.github.jitCalls.length).toBe(jitBefore);
+    expect(mac.sbxCalls.some((call) => call.args.includes(LAUNCHER))).toBe(false);
+    expect(mac.sessions.size).toBe(0);
+    // Removed, and seen gone.
+    await until(() => mac.names().length === 0);
+    expect(creates()).toBe(3);
+    expect(w.c.output()).toContain("its sandbox did not pass validation (host_path_mounted), so it is given no runner and is removed. Nothing was asked of GitHub for it.");
+    expect(w.c.output()).not.toContain("could not be seen to be removed");
+    // Held on the host with the finding's own code — told at the next report, which follows at once.
+    await until(async () => (await w.tick(), w.gate() === "offering_held"));
+    const held = await w.engineOffering();
+    expect(held.engine!.hold).toMatchObject({ code: "host_path_mounted" });
+    expect(held.engine!.validation).toMatchObject({ passed: 0, failed: 1, lastFailure: { code: "host_path_mounted" } });
+    // The job is not lost: the operator's ask stands, and is said to wait on the hold.
+    expect(held.capacity).toMatchObject({ enabled: true, target: 1 });
+    expect(JSON.stringify(held.capacity)).toContain("host_path_mounted");
+    // Said once on the host, and nothing is made while it is held — however long, and whatever the server asks.
+    for (let round = 0; round < 4; round++) {
+      h.clock.advance(HELD_CHECK_RESEND_MS + 1000);
+      await w.report();
+    }
+    expect(creates()).toBe(3);
+    expect(w.claims.asked).toBe(0);
+    expect(w.c.output().split("Engine runners (sbx-sandbox) are held (host_path_mounted)").length - 1).toBe(1);
+
+    // Put right, and a check run by hand on the host: that one is the command's own; the running worker then
+    // makes its full check itself, unasked, sends it, and the hold lifts.
+    mac.extraMounts.length = 0;
+    const hand = cli(h, mac);
+    hand.io.home = w.c.io.home;
+    hand.io.sbx = w.c.io.sbx;
+    await main(["check"], hand.io);
+    expect(hand.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): every gate measured true`);
+    expect(hand.output()).toContain("The running worker was told of this check");
+    expect(creates()).toBe(5);
+    // The loop asks its method whether a check is owed every few seconds of its own clock; asking makes nothing.
+    mac.elapse(DUE_EVERY_MS + 1);
+    await until(() => w.c.output().includes("a full check, with one stand-in sandbox (a check was run by hand on this host)"));
+    await until(() => creates() === 7);
+    mac.holdSessions = true;
+    await until(async () => (await w.tick(), w.gate() === null));
+    await until(async () => (h.clock.advance(5_000), await w.tick(), mac.sessions.size === 1));
+    expect(w.claims.asked).toBeGreaterThan(0);
+    await w.report();
+    expect((await w.engineOffering()).engine!.validation).toMatchObject({ passed: 1, failed: 1, lastFailure: { code: "host_path_mounted" } });
+    await w.finish();
+  });
+
+  test("the one automatic re-check of a hold: five minutes on the worker makes one full check by itself; it passes, the hold lifts, the waiting job is served, and the dashboard says when it was made", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(() => w.gate() === null);
+    const creates = () => mac.sbxArgs().filter((args) => args[0] === "create").length;
+    mac.extraMounts.push("/Users/owner");
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.c.output().includes("did not pass validation")));
+    await until(() => mac.names().length === 0);
+    await until(async () => (await w.tick(), w.gate() === "offering_held"));
+    expect(creates()).toBe(3);
+    expect((await w.engineOffering()).engine!.validation).toMatchObject({ failed: 1, recheckAt: null });
+    // The cause goes away, and nobody runs anything on the host. Short of five minutes nothing is made …
+    mac.extraMounts.length = 0;
+    const AUTO = "the one automatic full check of the hold";
+    await w.report();
+    expect(creates()).toBe(3);
+    expect(w.c.output()).not.toContain(AUTO);
+    // … and once five minutes of this machine's own running time have passed since the hold began, one is.
+    mac.elapse(RECHECK_AFTER_MS + DUE_EVERY_MS + 1);
+    await until(() => w.c.output().includes(AUTO));
+    await until(() => creates() === 5);
+    mac.holdSessions = true;
+    await until(async () => (await w.tick(), w.gate() === null));
+    await until(async () => (h.clock.advance(5_000), await w.tick(), mac.sessions.size === 1));
+    expect(w.claims.asked).toBeGreaterThan(0);
+    await w.report();
+    const after = (await w.engineOffering()).engine!;
+    expect(after.hold).toBeNull();
+    expect(after.validation).toMatchObject({ passed: 1, failed: 1 });
+    expect(after.validation!.recheckAt).toBeGreaterThan(0);
+    // Said once, and made once: more time brings no other.
+    mac.elapse(RECHECK_AFTER_MS * 2);
+    await w.report();
+    expect(w.c.output().split(AUTO).length - 1).toBe(1);
+    expect(mac.sbxArgs().filter((args) => args[0] === "create" && /-probe-/.test(args[4] ?? "")).length).toBe(2);
+    await w.finish();
+  });
+
+  test("a sandbox that failed its validation and cannot be removed keeps its place and is removed as soon as it can be", async () => {
+    const w = await running();
+    const { h, mac } = w;
+    await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+    await w.report();
+    await until(() => w.gate() === null);
+    mac.sshAuthSock = "/run/host-services/ssh-auth.sock";
+    mac.rmFails = true;
+    expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
+    await until(async () => (await w.tick(), w.c.output().includes("could not be seen to be removed")));
+    const runner = listSlotRunners(h.db, w.host().id, LINUX_ARM64_SBX)[0] ?? null;
+    const name = mac.names().find((sandbox) => !/-probe-/.test(sandbox))!;
+    expect(w.c.output()).toContain("what was made for a runner it was then not given could not be seen to be removed");
+    expect(w.claims.asked).toBe(0);
+    const asked = () => mac.sbxArgs().filter((args) => args[0] === "rm" && args[2] === name).length;
+    const first = asked();
+    await until(() => asked() > first);
+    expect(mac.names()).toContain(name);
+    expect(mac.sbxCalls.some((call) => call.args.includes(LAUNCHER))).toBe(false);
+    mac.rmFails = false;
+    await until(() => !mac.names().includes(name));
+    await until(() => w.c.output().includes("what was made for a runner it was then not given is removed now."));
+    expect(runner === null || !mac.names().some((sandbox) => sandbox.includes(runner.id))).toBe(true);
+    await w.finish();
+  });
+
+  for (const max of [0, 2]) {
+    test(`no stand-in sandbox is made by the clock at a maximum of ${max}: across a simulated hour of reports and of the server's ticks, only the start's own check`, async () => {
+      const w = await running(() => {}, max);
+      const { h, mac } = w;
+      await until(() => w.checks.some((check) => check.offering === LINUX_ARM64_SBX));
+      await w.report();
+      const made = () => mac.sbxArgs().filter((args) => args[0] === "create" || args[0] === "run").length;
+      // (With the one named as a runner's: made and started like the others.)
+      const first = max > 1 ? 6 : 4;
+      expect(made()).toBe(first);
+      const checksBefore = w.checks.filter((check) => check.offering === LINUX_ARM64_SBX).length;
+      // An hour of the server's clock and the worker's, with the host in contact throughout: twenty seconds and
+      // a report at a time. (An old server would have asked twelve times, and an old worker made twelve tests.)
+      for (let step = 0; step < 180; step++) {
+        h.clock.advance(20_000);
+        mac.elapse(20_000);
+        await w.report();
+      }
+      expect(made()).toBe(first);
+      expect(mac.names()).toEqual([]);
+      // The host was asked for checks throughout (in this harness every step counts as the host coming back, and a
+      // host that comes back is asked for each kind again): it answered each, and made nothing for any of them.
+      // That the server does not ask by the clock is tests/integration/engine-kind.test.ts.
+      expect(w.checks.filter((check) => check.offering === LINUX_ARM64_SBX).length).toBeGreaterThan(checksBefore);
+      expect(w.checks.filter((check) => check.offering === LINUX_ARM64_SBX).every((check) => check.verification.measured.validates === "each" && check.verification.measured.hold === undefined)).toBe(true);
+      expect((await w.engineOffering()).engine).toMatchObject({ hold: null, validation: { passed: 0, failed: 0, lastFailure: null } });
+      await w.finish();
+    });
+  }
 
   for (const [how, refuse] of [["refuses it (409)", 409], ["cannot be reached", "unreachable"]] as const) {
     test(`a sandbox made ready for a claim the server ${how} is removed at once: nothing is left to hold a place`, async () => {
@@ -461,7 +636,7 @@ describe("the owner's commands", () => {
     expect(mac.verbs()).not.toContain("run");
   });
 
-  test("`check` by hand makes the test with two sandboxes and says every gate; refusals of `enable` change nothing", async () => {
+  test("`check` by hand makes the test — with one sandbox at a maximum of one or none, with two above that — and says every gate; refusals of `enable` change nothing", async () => {
     const { mac, c } = await paired();
     expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0"], c.io)).toBe(EXIT.refused);
     expect(await main(["engine", "sbx", "enable", "--sbx-path", "/nonexistent/sbx"], c.io)).toBe(EXIT.refused);
@@ -472,12 +647,29 @@ describe("the owner's commands", () => {
     c.out.length = 0;
     await main(["check", "--json"], c.io);
     const json = JSON.parse(c.out.join("\n"));
-    expect(json.engineRunners).toMatchObject({ offering: LINUX_ARM64_SBX, held: false, hold: null, max: 0, licence: LICENCE_CONSTRAINT, measured: { "sep.control": "reached", cpus: "4", memory_mb: "8192" } });
-    // Three starts: the stand-in named as a runner's, then the two of the test.
-    expect(mac.verbs().filter((verb) => verb === "run")).toHaveLength(3);
+    // Changed with #189: at the default maximum (0) one sandbox can run at a time at most, so ONE is made, and
+    // the neighbour's finding is "not applicable" — which holds nothing.
+    expect(json.engineRunners).toMatchObject({ offering: LINUX_ARM64_SBX, held: false, hold: null, max: 0, licence: LICENCE_CONSTRAINT, measured: { "sep.control": "reached", "sep.peer": "not_applicable", validates: "each", cpus: "4", memory_mb: "8192" } });
+    // (Two starts: the one named as a runner's sandbox is, then the test's own.)
+    expect(mac.verbs().filter((verb) => verb === "run")).toHaveLength(2);
     expect(mac.names()).toEqual([]);
     c.out.length = 0;
     await main(["check"], c.io);
+    expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): every gate measured true`);
+    expect(c.output()).toContain("PASS  one test sandbox (one sandbox at a time: there is no neighbour to test): made");
+    expect(c.output()).toContain("PASS  data from inside does not reach this host: The control arrived before and after; nothing else did (1 test). Another sandbox: not applicable, one sandbox at a time.");
+    expect(c.output()).not.toContain("neighbouring sandbox");
+    expect(c.output()).toContain("This was the full check, with one stand-in sandbox (one sandbox at a time: there is no neighbour to test), made and removed. Every sandbox made for a job is tested again by itself before it is given its runner");
+    expect(c.output()).toContain("The running worker was told of this check");
+    // The command leaves the time of the check for the running worker, and nothing it found.
+    expect(Object.keys(JSON.parse(readFileSync(join(engineRoot(c.io.home), "..", "engine-sbx-asked.json"), "utf8")))).toEqual(["at"]);
+
+    // Two at once: the neighbour is tested, between two stand-ins.
+    expect(await main(["limit", "--offering", LINUX_ARM64_SBX, "2"], c.io)).toBe(EXIT.ok);
+    mac.sbxCalls.length = 0;
+    c.out.length = 0;
+    await main(["check"], c.io);
+    expect(mac.verbs().filter((verb) => verb === "run")).toHaveLength(3);
     expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): every gate measured true`);
     expect(c.output()).toContain("PASS  data from inside does not reach this host or the neighbouring sandbox");
     // Which program listened inside the neighbouring sandbox, and where its address was read, is said.
@@ -518,7 +710,7 @@ describe("the owner's commands", () => {
     expect(stored().templateImage).toEqual({ id: "sha256:t1", digest: "sha256:d-sha256:t1" });
     // Recorded with it: the runner it holds. The image the tool made meanwhile is the tool's own: not recorded.
     expect(stored().templateRunner).toEqual({ version: "2.339.1", sha256: SHA });
-    expect(stored().templateKit).toBeNull();
+    expect(stored().templateKit).toBeUndefined();
     // One sandbox of this host's own, from the stock image, with no folder; gone afterwards.
     const made = mac.sbxArgs().find((args) => args[0] === "create")!;
     expect(made[4]).toMatch(/^rm-[0-9a-f]{8}-template-\d+$/);
@@ -542,8 +734,9 @@ describe("the owner's commands", () => {
     c.out.length = 0;
     await main(["check"], c.io);
     expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): every gate measured true`);
+    // (One, at this host's maximum of none: changed with #189 — it was two.)
     const creates = mac.sbxArgs().filter((args) => args[0] === "create");
-    expect(creates).toHaveLength(3);
+    expect(creates).toHaveLength(2);
     for (const args of creates) expect(args.slice(-5)).toEqual(["--pull", "never", "--template", "running-man-runner:2.339.1", "shell"]);
     expect(mac.sbxArgs().some((args) => args.at(-3) === "bash")).toBe(false);
     expect(mac.sbxArgs().flat()).not.toContain("release-assets.githubusercontent.com");
@@ -561,7 +754,7 @@ describe("the owner's commands", () => {
     c.err.length = 0;
     expect(await main(["engine", "sbx", "template", "--remove"], c.io)).toBe(EXIT.ok);
     expect(mac.sbxArgs().filter((args) => args[0] === "template" && args[1] === "rm")).toEqual([["template", "rm", "running-man-runner:2.339.1", "--force"]]);
-    expect([mac.templates, mac.kits, stored().template, stored().templateRunner, stored().templateKit, stored().templateImage]).toEqual([[], [{ name: KIT, id: "sha256:k2" }], null, null, null, null]);
+    expect([mac.templates, mac.kits, stored().template, stored().templateRunner, stored().templateKit, stored().templateImage]).toEqual([[], [{ name: KIT, id: "sha256:k2" }], null, null, undefined, null]);
     expect(c.output()).toContain("Removed from the tool: running-man-runner:2.339.1.");
     expect(c.output()).toContain(`The tool lists 1 \`sandbox-kit-assembled\` image(s): docker.io/library/${KIT}. Such an image is the tool's own, not something this worker saved, so this command removes none.`);
     expect(c.err.join("\n")).not.toContain("sbx template rm");
@@ -576,7 +769,7 @@ describe("the owner's commands", () => {
       const { mac, c } = await paired(prepare);
       expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
       expect(await main(["engine", "sbx", "template"], c.io)).toBe(EXIT.ok);
-      expect(stored(c).templateKit).toBeNull();
+      expect(stored(c).templateKit).toBeUndefined();
       // A record of such an image left by an earlier release is not acted on either.
       const kits = mac.kits.map((kit) => ({ ...kit }));
       if (kits.length > 0) writeFileSync(join(c.io.home, ".config", "running-man", "engine-sbx.json"), JSON.stringify({ ...stored(c), templateKit: { name: kits.at(-1)!.name, id: kits.at(-1)!.id } }));
@@ -663,7 +856,7 @@ describe("the owner's commands", () => {
     expect(said).toContain("remove them: `sbx template rm sbx.example/templates/running-man-runner:2.339.1` (a `sandbox-kit-assembled` image is the tool's own: leave it).");
     expect(said).not.toContain("sbx template rm docker.io/library/sandbox-kit-assembled");
     expect(c.output()).not.toContain("Saved ");
-    expect([stored(c).template, stored(c).templateRunner, stored(c).templateKit, stored(c).templateImage]).toEqual([null, null, null, null]);
+    expect([stored(c).template, stored(c).templateRunner, stored(c).templateKit, stored(c).templateImage]).toEqual([null, null, undefined, null]);
     // The worker removed nothing it could not name as its own, and its own sandbox is gone.
     expect(mac.sbxArgs().filter((args) => args[0] === "template" && args[1] === "rm")).toEqual([]);
     expect(mac.names()).toEqual([]);
@@ -705,12 +898,12 @@ describe("the owner's commands", () => {
     expect([stored().template, stored().templateRunner, stored().runner]).toEqual([null, null, { version: "2.339.1", sha256: "c".repeat(64) }]);
     expect(c.output()).toContain("The template running-man-runner:2.339.1 was saved with another Actions runner than the one recorded now, so sandboxes are no longer made from it.");
     // No image of the tool's own is recorded.
-    expect(stored().templateKit).toBeNull();
+    expect(stored().templateKit).toBeUndefined();
     expect(stored().templateImage).toBeNull();
     // A check now tests sandboxes that download the runner: none is made from the old template.
     mac.sbxCalls.length = 0;
     await main(["check"], c.io);
-    expect(mac.sbxArgs().filter((args) => args[0] === "create").length).toBe(3);
+    expect(mac.sbxArgs().filter((args) => args[0] === "create").length).toBe(2);
     expect(mac.sbxArgs().flat()).not.toContain("--template");
   });
 
@@ -812,7 +1005,7 @@ describe("the owner's commands", () => {
       expect(kept.said).not.toContain("sbx template rm");
       expect(kept.said).not.toContain("nothing is left of this run");
       // Nothing is recorded, and no template is there.
-      expect([kept.stored.template, kept.stored.templateKit, kept.stored.templateImage, kept.mac.templates]).toEqual([null, null, null, []]);
+      expect([kept.stored.template, kept.stored.templateKit, kept.stored.templateImage, kept.mac.templates]).toEqual([null, undefined, null, []]);
       // The owner is asked to report only where the failure was an answer of the tool's own.
       expect([step, kept.said.includes(ASK)]).toEqual([step, !["mounts", "download", "elf", "rule kept"].includes(step)]);
 
@@ -877,7 +1070,7 @@ describe("the owner's commands", () => {
     expect([live.code, live.said, live.stored.template]).toEqual([EXIT.ok, "", "running-man-runner:2.339.1"]);
     expect(live.mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "check")).toHaveLength(2);
     // The image the tool made when the sandbox was made is the tool's own: not recorded, and still there.
-    expect(live.stored.templateKit).toBeNull();
+    expect(live.stored.templateKit).toBeUndefined();
     expect(live.mac.kits).toHaveLength(1);
     expect(live.removals).toEqual([]);
   });

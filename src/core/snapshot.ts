@@ -60,7 +60,7 @@ import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, isSingle, placeOfTarget, targetStatus } from "./targets";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
-import { engineHold, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
+import { engineHold, engineHoldNote, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
 import { checkOf, checkOffering, GATE_SENTENCES, gateSentence, hostGate, launchGate, preflight } from "./reconcile";
 import { leftAtGitHubView } from "./scale-set-off";
 import { scaleSetsView } from "./scale-set-view";
@@ -278,8 +278,8 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
     offeringMax: reported.offeringMax,
     source: reported.source,
     capacity: state.known === null ? null : capacityView(core, host, state, share),
-    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(state.key, engineHold(core.db, host, state))) } : {}),
-    ...(state.known?.kind === "guest" ? { guest: { hold: heldView(state.key, engineHold(core.db, host, state)), lines: macosLines(reported.measured) } } : {}),
+    ...(state.known?.kind === "engine" ? { engine: engineView(reported.measured, heldView(core, host, state)) } : {}),
+    ...(state.known?.kind === "guest" ? { guest: { hold: heldView(core, host, state), lines: macosLines(reported.measured) } } : {}),
     // A host with several kinds keeps a check per kind, and its list may cover one kind and not another (issue #59):
     // each kind says its own. With one kind the host's `lastCheck` and `counts` are that kind's, and nothing is added.
     ...(several && state.known !== null
@@ -295,9 +295,11 @@ function offeringView(core: Core, host: Host, state: OfferingState, share: numbe
 }
 
 /** A hold of an engine offering, in words: what it is, and the command that puts it right. */
-function heldView(offering: string, hold: OfferingHold | null): EngineView["hold"] {
+function heldView(core: Core, host: Host, state: OfferingState): EngineView["hold"] {
+  const hold = engineHold(core.db, host, state);
   if (hold === null) return null;
-  const { sentence, fix } = holdTextOf(offering, hold.code);
+  // With the note the host sent, as the worker says it: one note means the test passed and only its clean-up did not.
+  const { sentence, fix } = holdTextOf(state.key, hold.code, engineHoldNote(state, hold));
   return { code: hold.code, sentence, fix, detail: hold.detail };
 }
 
@@ -397,7 +399,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const gate = launchGate(core, host, key);
   const outdated = gate === "worker_update_required";
   // An engine kind the host holds: said with its own reason and the command that puts it right, never as "reconciling".
-  const held = gate === "offering_held" ? heldView(key, engineHold(core.db, host, state)) : null;
+  const held = gate === "offering_held" ? heldView(core, host, state) : null;
   const remedy = refusal ? remedyOf(core, refusal) : null;
   const action = refusal
     ? needsAction(refusal, slots, remedy!)

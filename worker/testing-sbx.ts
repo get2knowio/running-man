@@ -98,8 +98,6 @@ export class FakeSbxMac extends FakeMac {
    * Which step really makes it was not seen.
    */
   kitAt: "save" | "create" = "save";
-  /** `template rm` of such an image says it worked and removes nothing. */
-  kitStays = false;
   /** A tool that makes no second image at a save. */
   noKit = false;
   /** The next listings of the sandboxes answer `[]` although sandboxes are there: a daemon that is coming back. */
@@ -177,6 +175,8 @@ export class FakeSbxMac extends FakeMac {
   allowFails: string | null = null;
   downloadFails = false;
   elf = " b7 00\n";
+  /** What `uname -m` says inside a sandbox. */
+  uname = "aarch64";
   /** What the session a runner runs in ends with. It says nothing about the job. */
   sessionExit = 0;
   sessionError = "";
@@ -292,7 +292,7 @@ export class FakeSbxMac extends FakeMac {
           // earlier run, that without a terminal the removal needs it. The words of that refusal were not reported.
           if (!args.includes("--force") && !args.includes("-f")) return this.fail("error: confirmation required, and standard input is not a terminal (use --force)");
           this.templates = this.templates.filter((template) => template.name !== args[2]);
-          if (!this.kitStays) this.kits = this.kits.filter((kit) => kit.name !== args[2]);
+          this.kits = this.kits.filter((kit) => kit.name !== args[2]);
           return this.ok();
         }
         return this.fail("unknown template command");
@@ -448,7 +448,7 @@ export class FakeSbxMac extends FakeMac {
       case "elf":
         return this.ok(`elf=${sandbox.hasRunner ? this.elf.replace(/\s/g, "") : ""}\nend=elf\n`);
       case "machine":
-        return this.ok("uname=aarch64\npage=4096\nkernel=6.12.0-sbx\nend=machine\n");
+        return this.ok(`uname=${this.uname}\npage=4096\nkernel=6.12.0-sbx\nend=machine\n`);
       case "engine": {
         if (this.innerEngine === "unreadable") return this.fail("exec: the sandbox did not answer");
         if (this.innerEngine === "missing") return this.ok("docker_host=\ndocker_cli=1\nengine_os=\nengine_id=\nend=engine\n");
@@ -484,11 +484,13 @@ export class FakeSbxMac extends FakeMac {
         return this.ok(`http=${this.openEgress || sandbox.rules.has(host) ? "200" : "403"}\n`);
       }
       case "send":
-      case "sendDirect": {
+      case "sendDirect":
+      case "sendShort":
+      case "sendDirectShort": {
         // The command itself fails: nothing was sent, and the script's own line is not printed.
         if (this.sendFailsIn.some((end) => name.endsWith(end)) || (this.sendFailsOnceRuleRemoved && this.ruleRemovedIn.has(name))) return this.fail("exec: the sandbox did not answer", 125);
         this.sentUrls.push(line);
-        await this.send(name, sandbox, new URL(line), which === "sendDirect");
+        await this.send(name, sandbox, new URL(line), which === "sendDirect" || which === "sendDirectShort");
         return this.ok("curl=52\n");
       }
       case "alive":

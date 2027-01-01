@@ -8,8 +8,9 @@ import { join } from "path";
 import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
 import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
-import { PROBE_MAX_AGE_MS, sandboxName } from "../../worker/methods/sbx";
-import { INNER_ADDRESS_SOURCES, namedProbeId, runnerRest, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS } from "../../worker/methods/sbx-env";
+import { FULL_READ_EVERY_MS, RECHECK_AFTER_MS, sandboxName, STATIC_EVERY_MS } from "../../worker/methods/sbx";
+import { INNER_ADDRESS_SOURCES, namedProbeId, runnerRest, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
+import { VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "../../worker/methods/sbx-probe";
 import { HOLD_NOTES } from "../../shared/separation";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
 
@@ -332,8 +333,33 @@ describe("engine runners in the documents (013, increment B)", () => {
     // What the documents say of the code is what the code has.
     expect(SCRIPTS.alive.script).toContain("pgrep -x Runner.Listener");
     expect(SCRIPTS.launcher.script).toContain("export ACTIONS_RUNNER_INPUT_JITCONFIG");
-    expect(PROBE_MAX_AGE_MS).toBe(15 * 60_000);
-    expect(text).toContain("less than fifteen minutes");
+    // Every sandbox is validated before it is given a runner (the owner's decision of 2027-01-01, #189): no age
+    // of a test is promised any more, and the numbers the guide gives are the code's.
+    expect(text).not.toContain("less than fifteen minutes");
+    expect(text).toContain("## Every sandbox is validated before it is given a runner");
+    expect(text).toContain("It is **not** made by the clock");
+    // The one automatic re-check of a hold (the owner's "Yes to all", 2027-01-01): once, at five minutes, above a maximum of 0.
+    expect(RECHECK_AFTER_MS).toBe(5 * 60_000);
+    expect(text).toContain("the worker makes **one** full check of such a hold by itself: five minutes or more after the hold");
+    expect(text).toContain("**nothing more is tried by itself** for that hold");
+    expect(read("specs/013-engine-runners/spec.md")).toContain('"Do you want that retry?" — of "one automatic full check per hold, no sooner than five minutes after it, and only while the kind\'s maximum is above 0". → A (**Owner**): "Yes to all".');
+    expect([STATIC_EVERY_MS, FULL_READ_EVERY_MS]).toEqual([60_000, 5 * 60_000]);
+    expect(text).toContain("about every 60 seconds");
+    expect(text).toContain("about every 5 minutes");
+    expect([SHORT_CURL_SECONDS, VALIDATE_STEP_MS, VALIDATE_WINDOW_MS]).toEqual([2, 15_000, 135_000]);
+    expect(text).toContain("Each request inside is cut off after 2 seconds and each command after 15, so the test by data waits at most 8 seconds for the four values that must not arrive");
+    expect(text).toContain("(135 seconds is only their ceiling)");
+    expect(text).toContain("has not been measured** (acceptance row B-58)");
+    expect(SCRIPTS.sendShort.script).toContain(`--max-time ${SHORT_CURL_SECONDS} `);
+    for (const path of ["specs/013-engine-runners/spec.md", "specs/013-engine-runners/contracts/launch-method.md", "specs/013-engine-runners/contracts/sbx-method.md", "specs/013-engine-runners/evidence/acceptance-sbx-mac.md"]) {
+      expect([path, flat(read(path)).toLowerCase().includes("every sandbox is validated before it is given a runner") || flat(read(path)).toLowerCase().includes("every instance is validated before it is given a runner")]).toEqual([path, true]);
+    }
+    // The owner's words, where the decision is recorded.
+    expect(read("specs/013-engine-runners/spec.md")).toContain('"Can we not build those checks into sandbox creation and validate before we hand it over as a runner?"');
+    expect(read("specs/013-engine-runners/spec.md")).toContain('"yes, build it that way after 0.14.1"');
+    expect(seam).toContain("within **2 s**");
+    expect(seam).toContain("**135 s**");
+    expect(seam).not.toContain("no job's sandbox ever gets such a rule");
     expect(githubAllowList({ wildcards: "none" })).toHaveLength(11);
     expect(githubAllowList({ wildcards: "actions" })).toHaveLength(6);
     expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(30);
@@ -892,11 +918,29 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(read("worker/engine-cli.ts")).not.toContain("and nothing was changed");
   });
 
-  test("the check at maximum 0 is left as the spec has it, and the number reported is with the deferred item that owns it", () => {
+  // Changed with the owner's decision of 2027-01-01 (#189). This test read: "the check at maximum 0 is left as the
+  // spec has it" — the deferred item ended "— #189", and the guide said the check is made "also while the kind's
+  // maximum on the host is 0". The report stands as it was written; the item is built; the guide says the opposite.
+  test("the check at maximum 0, which the report left to the owner, was decided: the report stands, the deferred item is marked built with its numbers, and the guide says no check is made by the clock", () => {
     expect(live).toContain("That is a change of what the spec promises, so it was not made here. It belongs with deferred item 24 (#189)");
+    expect(live).toContain("**Answered by the owner the same day, after 0.14.1**");
     const item = read("specs/013-engine-runners/tasks.md").split("\n").find((line) => line.startsWith("24. "))!;
     expect(item).toContain("Reported from the first live run (2027-01-01)");
-    expect(item.trimEnd().endsWith("— #189")).toBe(true);
-    expect(guide).toContain("also while the kind's maximum on the host is 0 and nothing can be started");
+    expect(item).toContain("— #189 — **built, 2027-01-01, by the owner's decision of that day**");
+    expect(item).toContain("a check of 54 s; two test sandboxes for about thirty seconds about every five minutes");
+    expect(guide).not.toContain("also while the kind's maximum on the host is 0 and nothing can be started");
+    expect(flat(guide)).toContain("It is **not** made by the clock — not every five minutes, and never while the maximum is 0 and nothing can start.");
+    // The row that was to measure the timer's cost is closed with what was reported, not left pending.
+    const closed = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n").find((line) => line.startsWith("| B-16a |"))!;
+    expect(closed).toContain("**CLOSED AS OVERTAKEN, 2027-01-01**");
+    expect(closed).toContain("**54 seconds**");
+    expect(closed).toContain("two test sandboxes about every five minutes, for about thirty seconds each time");
+    // The four rows the report named are reworded, and say that they were.
+    for (const id of ["B-05", "B-18", "B-38", "B-47"]) {
+      const row = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n").find((line) => line.startsWith(`| ${id} |`))!;
+      expect([id, /\*\(Reworded 2027-01-01[^)]*issue #189/.test(row)]).toEqual([id, true]);
+    }
+    // And what is not known of the new rule is a row of its own, pending.
+    expect(read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md")).toMatch(/^\| B-58 \| \*\*What validating each sandbox adds to a job's start\.\*\*.*\*\*Not measured on a real machine by anybody\.\*\*.*\| \*\*LIVE VALIDATION PENDING\*\* \|$/m);
   });
 });

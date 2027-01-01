@@ -160,7 +160,8 @@ running-man-worker check
 - `limit --offering linux/arm64/sbx-sandbox <0-8>` is the most engine runners at once on this Mac.
   It is **0 until you set it**, so turning the kind on starts nothing. It counts inside the host's
   own maximum (`running-man-worker limit`), never on top of it. `--clear` removes it.
-- `check` then makes the test described below, with two sandboxes, and says what it found.
+- `check` then makes the full check described below, with stand-in sandboxes (one; two where your
+  maximum for the kind is above 1), and says what it found.
 
 Then, on the dashboard, the Mac's card shows a second kind, "Linux ARM64 engine runner (Docker
 Sandboxes)", with its own Start, Drain and number wanted.
@@ -171,55 +172,147 @@ sum with the Mac's memory or with what its container runners are given: that is 
 
 ## Held: why nothing starts, and what to do
 
-An engine offering is **held** whenever one of its gates was not measured true at the last check.
-Held means: shown, with the reason, and no job is ever given a runner of it. The host's container
+An engine offering is **held** whenever one of its gates was not measured true: at the last full
+check, in what the worker reads of the tool every minute, or in a sandbox it made for a job. Held means: shown, with the reason, and no job is ever given a runner of it. The host's container
 runners are not affected.
 
 | Shown as | What it means | What you do, on the Mac |
 | --- | --- | --- |
 | `host_agent_forwarded` | SSH agent forwarding is on, a socket path is set, `SBX_SSH_AGENT_SOCK` is in the worker's environment, or a setting could not be read (no output is not "off") | `sbx settings set ssh.agentForwardingEnabled false`, then `sbx daemon restart`; leave `ssh.agentSocketPath` unset |
-| `host_agent_reachable` | inside a test sandbox the agent's variable was set, or a socket was found whose name looks like an agent's, or one that answers as an agent — on any filesystem of the sandbox, `/run`, `/tmp` and `/dev/shm` included | do not use this kind on this host; report what `check` says |
+| `host_agent_reachable` | inside a sandbox under test the agent's variable was set, or a socket was found whose name looks like an agent's, or one that answers as an agent — on any filesystem of the sandbox, `/run`, `/tmp` and `/dev/shm` included | do not use this kind on this host; report what `check` says |
 | `host_credential_injectable` | a credential is stored in the tool — for all sandboxes or for one, which this release cannot tell apart yet — or the list could not be read | `sbx secret ls --global` and `sbx secret ls`; remove each |
-| `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test, no program to listen with was found inside a test sandbox or its own address could not be read there, the rule a test sandbox was given for one port of this Mac could not be seen to be taken away again (or that sandbox is still there) — or the last test is older than fifteen minutes | `running-man-worker check` says which step did not succeed |
-| `separation_failed` | data sent from inside a test sandbox arrived where it must not | do not use this kind on this host; report it |
+| `separation_not_measured` | the test did not prove anything — its control did not arrive before or again after, an answer from inside a sandbox could not be read, the listener could not have received a test, no program to listen with was found inside a test sandbox of a full check or its own address could not be read there, the rule a sandbox was given for one port of this Mac during its test could not be seen to be taken away again (or a test sandbox is still there), or the runner program in a sandbox is not ARM64's | `running-man-worker check` says which step did not succeed |
+| `separation_failed` | data sent from inside a sandbox under test arrived where it must not | do not use this kind on this host; report it |
 | `engine_tool_missing`, `engine_tool_too_old`, `engine_tool_not_usable` | `sbx` is not where it was recorded (or is not a program only you can change), is too old, or what it prints cannot be read | install or update it, `sbx diagnose`, then `running-man-worker engine sbx enable` |
 | `engine_daemon_down` | the Docker Sandboxes daemon is not running for the worker's account | `sbx daemon start` — the worker never starts it for you |
 | `engine_sign_in_needed` | `sbx` is not signed in | `sbx login` |
 | `engine_policy_not_set` | no network policy is set, or it could not be read | `sbx policy init deny-all` |
-| `engine_egress_not_limited` | the policy does not deny by default on the network; or it holds another network rule than `default-deny-all` and those of this host's own sandboxes (a rule of your own for all sandboxes); or an entry that is neither a network nor a filesystem one, or whose sort cannot be read; or a name on no list answered from a test sandbox; or that could not be measured | `sbx policy ls` shows every rule; the preset must be the one `sbx policy init deny-all` sets, and a rule of your own for all sandboxes has to go (`sbx policy --help` gives the command) or the kind stays held |
+| `engine_egress_not_limited` | the policy does not deny by default on the network; or it holds another network rule than `default-deny-all` and those of this host's own sandboxes (a rule of your own for all sandboxes); or an entry that is neither a network nor a filesystem one, or whose sort cannot be read; or a name on no list answered from a sandbox under test; or that could not be measured | `sbx policy ls` shows every rule; the preset must be the one `sbx policy init deny-all` sets, and a rule of your own for all sandboxes has to go (`sbx policy --help` gives the command) or the kind stays held |
 | `virtualisation_unavailable` | the account cannot use hardware virtualisation | `sbx diagnose` |
 | `template_missing` | no Actions runner is named, or the recorded template is not among the tool's | `engine sbx enable --runner-sha256 …`; `engine sbx template` |
-| `inner_engine_missing`, `host_engine_reachable`, `host_path_mounted`, `secret_channel_unavailable` | found by the test in a sandbox | `running-man-worker check` says what was seen |
+| `inner_engine_missing`, `host_engine_reachable`, `host_path_mounted`, `secret_channel_unavailable` | found by the test in a sandbox under test | `running-man-worker check` says what was seen |
 | `launches_failing` | three launches of an engine runner in a row failed on this host | `running-man-worker service logs` says what the last one met; then `running-man-worker check` |
 | `label_collision` | a host — any host — carries `linux-sandbox`, `sbx-sandbox`, `proxmox-vm` or a label ending in `-sandbox`: its ordinary runners would be given jobs that ask for an engine runner. Held on every host until it is gone | drain the host that is named, then edit it: take the label out of its extra labels, or give it another label of its own |
 
 You can run `running-man-worker check` by hand while the service runs: the service leaves a test
 sandbox alone until it is five minutes old, and removes an older one as cut short.
 
-The dashboard and `running-man-worker check` give the reason and the command in full. After you
-change something, `running-man-worker check` measures again at once; otherwise the worker reads the
-settings again about every 60 seconds, and the server asks for a whole new check of the kind
-every 5 minutes, held or not — also while the kind's maximum on the host is 0 and nothing can be
-started (reported from a Mac, 2027-01-01: two test sandboxes for about half a minute, about every
-five minutes): a job is started only on a test that is less than fifteen minutes
-old, and the settings and the network policy are read again at the launch itself. Beside a reason
-the dashboard shows only fixed sentences; what a tool actually printed, and paths of your Mac, stay
-in the worker's log on the Mac (`running-man-worker service logs`) and in `check`'s output.
-A hold is also noticed *between* checks: if you turn forwarding back on while the
-kind is serving, the next report holds it, and a runner that was about to start is refused before
-anything is registered at GitHub. A job that is already running is not stopped by that.
+The dashboard and `running-man-worker check` give the reason and the command in full. Beside a
+reason the dashboard shows only fixed sentences; what a tool actually printed, and paths of your
+Mac, stay in the worker's log on the Mac (`running-man-worker service logs`) and in `check`'s
+output.
+
+The sentences speak of "a sandbox under test". That is either of two: a stand-in sandbox of a full
+check, or a sandbox that was made for a job, tested before it was given its runner. Which it was,
+the dashboard's line "Each sandbox, before its runner" says: a finding made in a job's own sandbox
+is counted there as failed, with its reason and its time; one that is not counted there was made by
+a full check. Three things are only ever said of "a test sandbox", which is a full check's stand-in
+and never a job's: that one could not be made, that one of an earlier check is still there, and
+what was found of the listener started inside one (nothing of the worker's is started inside a
+sandbox a job runs in).
+
+## Every sandbox is validated before it is given a runner
+
+Nothing a job runs in is taken on trust from an earlier test. (Until 0.14.1 it was: stand-in
+sandboxes were tested every five minutes, and a job was started in a *different* sandbox on a test
+up to fifteen minutes old. The owner's decision of 2027-01-01 replaced that.)
+
+**What happens when a job starts.** The worker makes the sandbox for that job and, before it asks
+the server for the one-job configuration — so before anything is registered at GitHub — measures
+*that* sandbox:
+
+1. the machine: ARM64, and its page size;
+2. the container engine inside: there, usable, and not this Mac's own;
+3. what is shared into it: nothing of this Mac's but `/etc/resolv.conf`, read-only;
+4. no SSH agent: not in the environment, and no socket that is or answers as one;
+5. that a value handed over on standard input arrives whole (the way the configuration will go in);
+6. that a runner in it can be asked about;
+7. **by data, that there is no way back to this Mac**: a control value that must arrive, sent first
+   and again last, and between them values that must not — at a port of the Mac's loopback that no
+   rule allows, and at the Mac's own network address with and without the proxy. For the control
+   the sandbox is allowed one port of this Mac's loopback for a moment; that rule is taken away
+   with `--force` and *seen* to be gone — the tool says so, and a value sent afterwards does not
+   arrive — before anything else is allowed or fetched;
+8. the runner program: present, and ARM64's, read where it will run;
+9. with its whole allow list in place: a name on the list answers, and a name on no list does not.
+
+Only a sandbox for which every one of these is as required is claimed for and handed its
+configuration. Each request inside is cut off after 2 seconds and each command after 15, so the
+test by data waits at most 8 seconds for the four values that must not arrive; its listeners are
+closed the moment the last one was read (135 seconds is only their ceiling). **How much this adds
+to a job's start on a real Mac has not been measured** (acceptance row B-58).
+
+**What a failure looks like.** The sandbox is removed — seen to be gone, and tried again until it
+is — and was handed nothing. GitHub was asked for nothing, so the job simply stays queued there.
+The kind is held on this Mac with the finding's own reason (the table above), the worker's log says
+once what was found (`running-man-worker service logs`), and the dashboard shows it:
+
+```text
+Each sandbox, before its runner   tested: 41 passed, 1 failed since the worker started. The last
+                                  that failed, <time> (host_path_mounted), was removed and given
+                                  no runner; nothing was asked of GitHub for it.
+```
+
+It stays held until a full check has passed. No timer lifts it, because no timer makes sandboxes:
+find out what was wrong, then run `running-man-worker check` on the Mac. The running service sees
+that and makes its own full check within seconds; if that passes, the kind opens and the queued job
+is served. Three launches in a row that fail for another reason — a sandbox that cannot be made, a
+download that fails — hold it the same way (`launches_failing`), and are lifted the same way.
+
+**One automatic re-check.** So that a fault that has passed does not leave jobs waiting for you,
+the worker makes **one** full check of such a hold by itself: five minutes or more after the hold
+began (counted in the Mac's running time, not while it sleeps), and only while the kind is turned on
+and its maximum is above 0. This covers a hold that began with a sandbox that failed its validation,
+with `launches_failing`, or with a test sandbox that could not be removed. If it passes, the kind
+opens and the queued job is served. If it does not, the kind stays held and **nothing more is tried
+by itself** for that hold — not at ten minutes, not ever: run `running-man-worker check` once the
+cause is put right. The log says it once ("this is the one automatic full check of the hold"), and
+the dashboard's line adds "One automatic re-check of a hold was made, <time>; no other is made for
+that hold." A hold that comes later, after this one was lifted, has one of its own.
+
+**When the full check runs.** The full check is the one with stand-in sandboxes, made and removed.
+It measures everything above in a stand-in and, where your maximum for the kind is above 1, also
+whether one sandbox can send data to another — between *two* stand-ins, because measuring it needs
+a listener started inside the other sandbox, and nothing of the worker's is ever started inside a
+sandbox a job runs in. With a maximum of 1 (or 0) there is no neighbour: one stand-in is made and
+"Another job's sandbox" reads **not applicable: one sandbox at a time**, which holds nothing. The
+full check is made:
+
+- when the worker starts (so also after every update of the worker);
+- when the kind is turned on (`engine sbx enable`), also again;
+- when you run `running-man-worker check` (the command makes its own, and the running service then
+  makes one too);
+- when the version of `sbx` changes, the template or the runner you recorded changes, or the
+  maximum crosses between 1 and 2;
+- when anything the worker reads of the tool changes, for the better or the worse.
+
+- once for a hold, five minutes or more after it began, as said above ("One automatic re-check").
+
+It is **not** made by the clock — not every five minutes, and never while the maximum is 0 and
+nothing can start. What the worker reads without making anything stays on its timers: the tool's
+settings, network policy and stored credentials about every 60 seconds, and the tool's version,
+daemon, `diagnose`, sandboxes and template about every 5 minutes. Anything among them that turns
+unsafe holds the kind at the next report, and a runner that was about to start is refused before
+anything is registered at GitHub; the settings and the policy are read again at the launch itself.
+A hold of this sort lifts by itself once the reading is good again (the worker then makes a full
+check). A job that is already running is not stopped by a hold.
+
+A host whose worker is 0.14.1 or older keeps the earlier rule — stand-ins every five minutes, no
+job on a test older than fifteen — and the dashboard says so on its card until it is updated.
 
 ## What is measured, and what is not
 
-At every check the worker makes two test sandboxes and removes them again. `sbx` answers every
+At a full check the worker makes its stand-in sandboxes — two where two may run at once, else one —
+and removes them again; the same test by data is made in every job's own sandbox, without the
+parts that need the other sandbox. `sbx` answers every
 network connection a sandbox opens, including to destinations it blocks, so "the connection opened"
 proves nothing. The test therefore sends **data**:
 
 - a value that **must arrive** at a listener the worker opened for the purpose (the control) —
   sent first, and sent again last;
-- values that **must not arrive**: at a port of the Mac's loopback address that no rule allows, at
-  the port that only the *other* test sandbox was allowed, and at a listener inside the other test
-  sandbox; and
+- values that **must not arrive**: at a port of the Mac's loopback address that no rule allows —
+  and, between two stand-ins, at the port that only the *other* test sandbox was allowed and at a
+  listener inside the other test sandbox; and
 - two more, at the Mac's own network address with and without a proxy. No control can be sent to
   that address, so nothing arriving there proves nothing; these two can only show that data *did*
   cross.
@@ -248,7 +341,8 @@ closed, or kept busy by something else, says "cannot tell". If a control does no
 listener cannot tell, nothing was proved, the finding reads **not measured**, and the kind is held.
 
 The dashboard shows each finding as one of three values — not reached, reached, not measured — and
-never rounds "not measured" up.
+never rounds "not measured" up. (The neighbour has a fourth, "not applicable: one sandbox at a
+time", on a host whose maximum for the kind is 1 or 0. Raise the maximum and it is measured.)
 
 **Not measured, and said so:**
 
@@ -375,7 +469,7 @@ is held when the worker sees that one of them does not:
   kind: the worker does not interpret them, see below. How the tool lists a rule of one sandbox was never reported to this
   project, so a rule in a shape this release does not recognise holds too — say so in an issue if
   it holds a host that has only its own;
-- a name on no list was seen not to answer from a test sandbox (measured at every check);
+- a name on no list was seen not to answer from a sandbox under test (measured at every full check, and in every job's own sandbox before its runner);
 - the tool matches a name as the connection claims it. A job can reach any address that an allowed
   name shares, and whoever answers under an allowed name; and what it does with other protocols
   than the ones its proxy carries was not measured by this project.
@@ -460,7 +554,7 @@ it. Whether the job passed is what GitHub says, shown as the job's result.
   empty, readable only by the worker's account, inside the worker's own state directory, deleted
   once the sandbox is seen to be gone.
 - A rule the worker takes away from a sandbox — the two download rules of the sandbox a template is
-  made in, and the one rule each of a check's two test sandboxes is given for a port of this Mac — is removed with `sbx policy rm network --sandbox <name> --resource <target> --force` (without `--force` the tool keeps
+  made in, and the one rule each sandbox is given for a port of this Mac during its test (a check's stand-ins, and every job's own sandbox before it is given its runner) — is removed with `sbx policy rm network --sandbox <name> --resource <target> --force` (without `--force` the tool keeps
   the rule when there is no terminal; and with the target as a bare word `sbx` 0.57.0 refuses the command, as reported on 2027-01-01 — worker 0.14.1 and before sent it so) and then asked about with `sbx policy check network … --json`.
   Only the tool's explicit "not allowed" counts as removed: its JSON answer with `"allowed": false`,
   at exit status 0 or 1. (The tool was reported, 2027-01-01, to exit with 1 when the answer is "not

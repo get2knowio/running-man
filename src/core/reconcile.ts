@@ -37,7 +37,7 @@ import type { ListedRunner } from "../github/client";
 import { applyLocalMaximum } from "./capacity";
 import { AppError, securityEvent, type Core } from "./context";
 import { applyVerdict } from "./hold";
-import { archOfOffering, engineHold, isLaunchable, judge, offeringState, offeringStates, primaryOffering } from "./offerings";
+import { archOfOffering, checksItself, engineHold, isLaunchable, judge, offeringState, offeringStates, primaryOffering } from "./offerings";
 import { markInterrupted } from "./interrupted";
 import {
   applyWorkerReport,
@@ -142,14 +142,15 @@ export const checkArrived = (core: Core, hostId: string, offering: string): void
 export function offeringToCheck(core: Core, host: Host): string {
   const checks = offeringStates(core.db, host.id)
     .filter(isLaunchable)
-    .map((state) => ({ key: state.key, check: preflight(core, host, state.key), at: checkOf(core, host, state.key)?.at ?? 0 }));
+    .map((state) => ({ key: state.key, check: preflight(core, host, state.key), at: checkOf(core, host, state.key)?.at ?? 0, unasked: checksItself(state, checkOf(core, host, state.key)?.facts.measured) }));
   const unchecked = checks.find((entry) => !entry.check?.current);
   if (unchecked) return unchecked.key;
   const wanted = checks.find((entry) => core.sent.has(wantedKey(host.id, entry.key)));
   if (wanted) return wanted.key;
-  // A kind whose separation is measured is measured again every few minutes, passing or held: the one longest ago first.
+  // A kind whose separation is measured by stand-ins on a timer is measured again every few minutes, passing or held: the one longest ago first.
   const now = core.clock.now();
-  const due = checks.filter((entry) => hasOwnGates(entry.key) && now - entry.at >= ENGINE_CHECK_EVERY_MS).sort((a, b) => a.at - b.at)[0];
+  // (Not one whose host tests every sandbox before it is given a runner: that host sends its check when it has made one.)
+  const due = checks.filter((entry) => hasOwnGates(entry.key) && !entry.unasked && now - entry.at >= ENGINE_CHECK_EVERY_MS).sort((a, b) => a.at - b.at)[0];
   if (due) return due.key;
   const failed = checks.filter((entry) => !entry.check!.verdict.pass).sort((a, b) => a.at - b.at)[0];
   return failed?.key ?? primaryOffering(core.db, host.id);

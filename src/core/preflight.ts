@@ -12,7 +12,7 @@ import { getSettings } from "../db/settings";
 import { AppError, type Core } from "./context";
 import { applyVerdict, isImageUnread, noteCheckPassed, noteUnreadImage } from "./hold";
 import { hasOwnGates, isKnown } from "../../shared/offerings";
-import { judge, offeringState, offeringStates, primaryOffering } from "./offerings";
+import { checksItself, judge, offeringState, offeringStates, primaryOffering } from "./offerings";
 import { checkArrived, checkOf, checkOffering, methodUnable, noteHostOs, othersUnchecked } from "./reconcile";
 
 export function recordCheck(core: Core, host: Host, body: Record<string, unknown>): void {
@@ -44,16 +44,20 @@ export function recordCheck(core: Core, host: Host, body: Record<string, unknown
   // A failure that may pass by itself is asked about again.
   const reason = verdict.reasons[0];
   let again: number | null = null;
+  // A host that tests every sandbox before it is given a runner (a worker after 0.14.1) is not asked again by
+  // the clock, held or passing: it makes its full check when something changes, and sends it unasked.
+  const unasked = checksItself(state, facts.measured);
   if (reason && isImageUnread(reason) && offered) again = noteUnreadImage(core, host.id, offering, reason, facts.image.id);
   // A held kind is measured again by itself, seldom: its check may make and remove test machines.
-  else if (reason && reason.code === "offering_held") again = now + HELD_CHECK_RESEND_MS;
+  else if (reason && reason.code === "offering_held") again = unasked ? null : now + HELD_CHECK_RESEND_MS;
   else if (reason && classify(reason.code) === "transient") again = now + CHECK_RESEND_MS;
-  // A kind whose separation is measured is measured again by itself while it passes too: a job is started only
-  // on a test a few minutes old (the host holds the kind once its last test is older than fifteen).
-  else if (!reason && offered && hasOwnGates(offering)) again = now + ENGINE_CHECK_EVERY_MS;
+  // A kind whose separation is measured by stand-ins on a timer (an older worker's, and a macOS guest's) is
+  // measured again by itself while it passes too: a job is started only on a test a few minutes old (such a
+  // host holds the kind once its last test is too old).
+  else if (!reason && offered && hasOwnGates(offering) && !unasked) again = now + ENGINE_CHECK_EVERY_MS;
   // The check of another kind that is measured again by itself stays due when this one asks for nothing, or for later.
   for (const state of offeringStates(core.db, host.id)) {
-    const other = state.key !== offering && hasOwnGates(state.key) ? checkOf(core, host, state.key) : null;
+    const other = state.key !== offering && hasOwnGates(state.key) && !checksItself(state) ? checkOf(core, host, state.key) : null;
     if (other) again = Math.min(again ?? Infinity, other.at + ENGINE_CHECK_EVERY_MS);
   }
   // The latest check of each other offering is kept beside this one; of what the host has never offered, nothing is.

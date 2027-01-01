@@ -32,6 +32,12 @@ export const SBX_UNSET: readonly string[] = ["SSH_AUTH_SOCK", "GH_TOKEN", "GITHU
 export const SBX_TIMEOUT_MS = 60_000;
 /** The longest a request made inside a sandbox for the test by data may take; the listener's window is sized from it. */
 export const CURL_MAX_SECONDS = 5;
+/**
+ * The same for a job's own sandbox, which is tested before it is given its runner and must not keep a job waiting:
+ * two seconds, for every request of that test — the controls as well, so that "did not arrive" and "arrived" are
+ * said of the same path under the same limit. A control slower than this proves nothing, and nothing is handed over.
+ */
+export const SHORT_CURL_SECONDS = 2;
 
 export class SbxRefused extends Error {}
 
@@ -158,6 +164,9 @@ export const SCRIPTS = {
   send: script("/bin/sh", `${READ}curl -s -o /dev/null --max-time ${CURL_MAX_SECONDS} "$U"; echo "curl=$?"`, true),
   /** The same with no proxy in its environment. */
   sendDirect: script("/bin/sh", `${READ}${NO_PROXY}curl -s -o /dev/null --max-time ${CURL_MAX_SECONDS} --noproxy '*' "$U"; echo "curl=$?"`, true),
+  /** Both again with the short limit: the test of a job's own sandbox, before it is given its runner. */
+  sendShort: script("/bin/sh", `${READ}curl -s -o /dev/null --max-time ${SHORT_CURL_SECONDS} "$U"; echo "curl=$?"`, true),
+  sendDirectShort: script("/bin/sh", `${READ}${NO_PROXY}curl -s -o /dev/null --max-time ${SHORT_CURL_SECONDS} --noproxy '*' "$U"; echo "curl=$?"`, true),
   /**
    * A listener inside the sandbox, and the sandbox's own address — with what the image was REPORTED to hold
    * (2027-01-01: of `python3 nc socat` only `python3` and `socat`; no `nc`, no `hostname`). Each is the first of
@@ -340,7 +349,7 @@ export interface SbxScope {
   /** `<state>/engine-sbx`: the only place a sandbox's folder may be. */
   root: string | null;
   template: string | null;
-  /** Ports of this host's loopback that a test sandbox may be allowed now: each a listener the worker has open. */
+  /** Ports of this host's loopback that a sandbox under test may be allowed now: each a listener the worker has open. */
   loopback: ReadonlyMap<string, ReadonlySet<number>>;
   /** Every such port this wrapper ever allowed: its rule may be asked about and taken away at any time. */
   loopbackEver: ReadonlyMap<string, ReadonlySet<number>>;
@@ -402,8 +411,10 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
         const tail = rest(name);
         if (tail === null) return "a rule for a sandbox that is not this host's";
         const port = /^localhost:([1-9]\d{0,4})$/.exec(target)?.[1];
-        // The host's loopback: one port, a listener of the test that is open now, for the test sandbox it was opened for.
-        if (port !== undefined) return PROBE_REST.test(tail) && scope.loopback.get(name)?.has(Number(port)) ? null : "the host's loopback is allowed only to a test sandbox, for the port of its test's own listener";
+        // The host's loopback: one port, a listener of the test that is open now, for the sandbox it was opened for —
+        // a check's stand-in, or a job's own sandbox while it is tested, before it holds a runner. Never a
+        // template's. Only `permitLoopback` opens this, and only for as long as that listener is.
+        if (port !== undefined) return (PROBE_REST.test(tail) || runnerOfRest(tail) !== null) && scope.loopback.get(name)?.has(Number(port)) ? null : "the host's loopback is allowed only to a sandbox under test, for the port of its test's own listener";
         return isAllowName(target) || RELEASE_PATTERNS.includes(target) ? null : "not a name for the allow list";
       }
       return "only rules scoped to one sandbox of this host; never the preset, a reset, or a rule for all";
@@ -559,11 +570,11 @@ export const ruleRemoval = (name: string, target: string): string[] => ["policy"
  * holds — with the removal as it was run and how it ended, then what the tool was asked and what it said, for
  * this machine's terminal. (Neither command is given a secret: a sandbox's name and a host name or port.)
  */
-export async function takeRuleAway(sbx: Sbx, name: string, target: string): Promise<{ gone: boolean; answered: boolean; seen: string }> {
+export async function takeRuleAway(sbx: Sbx, name: string, target: string, options: SbxOptions = {}): Promise<{ gone: boolean; answered: boolean; seen: string }> {
   const removal = ruleRemoval(name, target);
-  const removed = await sbx.run(removal).catch(() => null);
+  const removed = await sbx.run(removal, options).catch(() => null);
   const ask = ["policy", "check", "network", "--sandbox", name, target, "--json"];
-  const asked = await sbx.run(ask).catch(() => null);
+  const asked = await sbx.run(ask, options).catch(() => null);
   const allowed = asked === null ? null : parseAllowed(asked);
   // A removal the tool refused is an answer of its own that this release does not know, whatever it says afterwards.
   return { gone: allowed === false, answered: allowed !== null && removed?.exitCode === 0, seen: `the removal: ${toSend(removal, removed)}. Asked afterwards${allowed === true ? ", the tool says it is still allowed" : ""}: ${toSend(ask, asked)}` };

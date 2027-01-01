@@ -125,6 +125,13 @@ export interface LaunchMethod {
   sweep?(cause: ReconcileCause): Promise<void>;
   /** With a check that passed: whether runners here can reach each other, where the method measures it. */
   isolation?(measurement: Measurement): Promise<Isolation | undefined>;
+  /**
+   * Whether a check of this method is owed now although nobody asked for one: something it watches has changed,
+   * and what its last check found no longer speaks for it. The loop then makes one, as if the server had asked,
+   * for the image and offering of that method's last check. It must cost nothing to ask (no instance is made),
+   * and must answer "no" again once the check was tried: it is not a timer. Absent: only the server asks.
+   */
+  due?(): Promise<boolean>;
   /** After a check has been measured, before it is sent: anything to say on this machine about it. */
   checked?(imageRef: string, measurement: Measurement): Promise<void>;
   /** What is behind this image name now; null when it cannot be told. Without it the image is not watched for changes. */
