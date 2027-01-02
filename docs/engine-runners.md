@@ -263,19 +263,32 @@ closed the moment the last one was read (135 seconds is only their ceiling).
 <runner>: sandbox step: runner can be asked about, 0.3 s
 <runner>: sandbox step: data to this host, 9.0 s
 <runner>: sandbox step: runner program read, 0.3 s
-<runner>: sandbox step: 46 of 46 allow rule(s), 22.0 s
+<runner>: sandbox step: 46 of 46 allowed name(s), 4 command(s), 2.0 s
 <runner>: sandbox step: outgoing connections, 2.5 s
-<runner>: its sandbox passed validation: 11 steps, 39.0 s in all. The launch is claimed now.
+<runner>: its sandbox passed validation: 11 steps, 19.0 s in all. The launch is claimed now.
 ```
 
 The numbers above are an illustration of the form, not a measurement. What was **reported** from
-the first real jobs (2027-01-01, not verified by this project): from launch to "Verified" 36.5
-seconds without a template and 33.6 with one, of which the allow rules — one command for each
-name — took about 12 for the 25 names the list then had. **The list has 46 since** (below), so
-expect the rules to take nearer 22 seconds until it is known whether the tool takes several
-names in one command. Those jobs ran before these lines existed; per step, nothing has been
-measured on a real Mac yet (acceptance row B-58). Without a template there are two more lines:
-the two rules the download needs, and "runner downloaded and verified".
+real jobs (not verified by this project): on 2027-01-01, from launch to "Verified", 36.5 seconds
+without a template and 33.6 with one; on 2027-01-02 (worker 0.15.1, four launches with a
+template), all the steps of making a sandbox ready took 36.0 to 37.6 seconds, of which the 46
+names of the allow list — then one command for each name — took 18.6 to 20.8 seconds, and
+the "ssh agent" step 6.4 seconds every time (acceptance row B-58).
+
+**The allow list is made in few commands since.** The tool's help was reported to say that one
+`sbx policy allow network` takes "a comma-separated list" of names, so the worker gives it up to
+40 names in one command — two commands for the default list — and asks the tool after each
+whether the last name of it is allowed. **Nobody has run that form on a real Mac yet**, and how
+long it takes is not known. If the tool does not take it — it refuses the command, or does not
+say afterwards that the name is allowed — the worker allows each name by a command of its own,
+as before, for that launch and every later one until it starts again or a full check finds
+otherwise; the line above then reads `46 command(s)` or more, and the log says once what the
+tool did, beginning "Engine runners (sbx-sandbox): the tool did not take several names of the
+allow list in one command" and ending with the exact text to report. `running-man-worker check`
+tries the form on its stand-in and says what it found in a line of its own ("a job's allow list
+is made with several names in one command"); a FAIL there holds nothing. Without a template
+there are two more lines: the two names the download needs, a command each, and "runner
+downloaded and verified".
 
 **What a failure looks like.** The sandbox is removed — seen to be gone, and tried again until it
 is — and was handed nothing. GitHub was asked for nothing, so the job simply stays queued there.

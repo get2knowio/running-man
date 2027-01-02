@@ -9,7 +9,7 @@ import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
 import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
 import { FULL_READ_EVERY_MS, RECHECK_AFTER_MS, sandboxName, STATIC_EVERY_MS } from "../../worker/methods/sbx";
-import { INNER_ADDRESS_SOURCES, namedProbeId, runnerRest, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
+import { ALLOW_CHUNK, INNER_ADDRESS_SOURCES, namedProbeId, runnerRest, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
 import { VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "../../worker/methods/sbx-probe";
 import { ownSandboxOf } from "../../worker/methods/sbx-check";
 import { HOLD_NOTES } from "../../shared/separation";
@@ -351,7 +351,11 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect([SHORT_CURL_SECONDS, VALIDATE_STEP_MS, VALIDATE_WINDOW_MS]).toEqual([2, 15_000, 135_000]);
     expect(text).toContain("Each request inside is cut off after 2 seconds and each command after 15, so the test by data waits at most 8 seconds for the four values that must not arrive");
     expect(text).toContain("(135 seconds is only their ceiling)");
-    expect(text).toContain("per step, nothing has been measured on a real Mac yet (acceptance row B-58)");
+    // Per step: what was reported from four launches; and the form the list is made in since, which nobody has run.
+    expect(text).toContain("the \"ssh agent\" step 6.4 seconds every time (acceptance row B-58)");
+    expect(ALLOW_CHUNK).toBe(40);
+    expect(text).toContain("the worker gives it up to 40 names in one command — two commands for the default list — and asks the tool after each whether the last name of it is allowed. **Nobody has run that form on a real Mac yet**");
+    expect(flat(read("specs/013-engine-runners/contracts/sbx-method.md"))).toContain("**up to 40 names in one command, as ONE argument with a comma between them and no space**");
     expect(SCRIPTS.sendShort.script).toContain(`--max-time ${SHORT_CURL_SECONDS} `);
     for (const path of ["specs/013-engine-runners/spec.md", "specs/013-engine-runners/contracts/launch-method.md", "specs/013-engine-runners/contracts/sbx-method.md", "specs/013-engine-runners/evidence/acceptance-sbx-mac.md"]) {
       expect([path, flat(read(path)).toLowerCase().includes("every sandbox is validated before it is given a runner") || flat(read(path)).toLowerCase().includes("every instance is validated before it is given a runner")]).toEqual([path, true]);
@@ -916,7 +920,7 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(ownSandboxOf({ scope: "global", applies_to: "all" })).toBeNull();
     for (const text of [read("specs/013-engine-runners/contracts/sbx-method.md"), read("SECURITY.md"), read("docs/engine-runners.md")]) expect(text.replace(/\s+/g, " ")).toContain("the plain name in `sandbox_id`");
     // The lines a launch says of its steps are in the guide in the worker's own form.
-    expect(read("docs/engine-runners.md")).toContain("<runner>: sandbox step: 46 of 46 allow rule(s), 22.0 s");
+    expect(read("docs/engine-runners.md")).toContain("<runner>: sandbox step: 46 of 46 allowed name(s), 4 command(s), 2.0 s");
   });
 
   test("the fifth run — the first real jobs that pass — is recorded as reported: what was not received is said, and the rows follow", () => {

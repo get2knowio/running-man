@@ -21,8 +21,8 @@ import { methodsOf, METHODS, sbxSandbox, dockerContainer } from "./index";
 import { listen, MAX_CONNECTIONS, type Listen, type ProbeListener } from "./probe-listener";
 import { RUNNER_ID_PATTERN } from "../../shared/labels";
 import { createSbxMethod, FULL_READ_EVERY_MS, LAUNCHER, markOf, RECHECK_AFTER_MS, sandboxName, STATIC_EVERY_MS, type SbxMeasurement, type SbxOptions } from "./sbx";
-import { parseSandboxes, staticCheck, storedCount, toolProblem } from "./sbx-check";
-import { answer, clip, createSbx, createArgs, execArgs, NAMED_PROBE_ID, namedProbeId, runnerOfRest, runnerRest, SANDBOX_NAME, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, isAllowName, makeArgs, parseAllowed, PYTHON_LISTENER, pythonLine, removeRule, ruleRemoval, startArgs, takeRuleAway, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, SHORT_CURL_SECONDS, type SbxScope } from "./sbx-env";
+import { parseSandboxes, readPolicy, staticCheck, storedCount, toolProblem } from "./sbx-check";
+import { ALLOW_CHUNK, allowArgs, allowNames, answer, clip, createSbx, createArgs, execArgs, NAMED_PROBE_ID, namedProbeId, runnerOfRest, runnerRest, SANDBOX_NAME, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, isAllowName, makeArgs, parseAllowed, PYTHON_LISTENER, pythonLine, removeRule, ruleRemoval, startArgs, takeRuleAway, SBX_TIMEOUT_MS, SBX_UNSET, SbxRefused, sbxRefusal, SCRIPTS, SHORT_CURL_SECONDS, type SbxScope } from "./sbx-env";
 import { assertWorkspace, FolderRefused, makeRoot, makeWorkspace, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, innerProblem, LISTEN_WINDOW_MS, readInner, sharedMounts, VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "./sbx-probe";
 
@@ -852,6 +852,7 @@ describe("a job", () => {
     const measurement = await check();
     mac.sbxCalls.length = 0;
     mac.ruleOrder.length = 0;
+    mac.allowCommands.length = 0;
     mac.holdSessions = true;
     const running = start(method, measurement);
     const name = sandboxName(MARK, RUNNER);
@@ -887,7 +888,13 @@ describe("a job", () => {
     expect(order.indexOf("mounts")).toBeLessThan(order.indexOf("policy allow"));
     // The control's rule is gone — asked of the tool — before the runner is fetched, and before anything of the list is allowed.
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("download"));
-    expect(order.filter((step) => step === "policy allow").length).toBe(47);
+    // The control's rule; the two names the runner is fetched through, a command each; then the other 44 in two
+    // commands — forty names in one argument, then four (issue #324) — each asked about afterwards by its last name.
+    expect(order.filter((step) => step === "policy allow").length).toBe(5);
+    expect(mac.allowCommands.map((names) => names.length)).toEqual([1, 1, 1, ALLOW_CHUNK, 4]);
+    const several = mac.sbxArgs().filter((args) => args[1] === "allow" && args[5]!.includes(","));
+    for (const args of several) expect(args).toEqual(["policy", "allow", "network", "--sandbox", name, expect.stringMatching(/^[a-z0-9.*-]+(,[a-z0-9.*-]+)+$/)]);
+    expect(mac.sbxArgs().filter((args) => args[1] === "check").map((args) => args[5])).toEqual([rules_in_order[0]!, rules_in_order[2 + 2 + ALLOW_CHUNK - 1]!, rules_in_order.at(-1)!]);
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("policy allow", order.indexOf("policy allow") + 1));
     expect(order.indexOf("download")).toBeLessThan(order.lastIndexOf("policy allow"));
     expect(order.lastIndexOf("policy allow")).toBeLessThan(order.indexOf("session"));
@@ -2231,10 +2238,12 @@ describe("what the second review found", () => {
 
   test("the rules of this host's own sandboxes never hold the kind, at any moment of a job's life, a check's or a template's build (reported shape and the older one)", async () => {
     const template = "running-man-runner:2.330.0";
-    for (const shape of ["reported", "plain"] as const) {
+    // Also whichever way the tool keeps several names that one command allowed: a rule for each, or one rule that holds them all.
+    for (const [shape, kept] of [["reported", "several"], ["plain", "several"], ["reported", "one"]] as const) {
       for (const over of [{}, { template, templateRunner: { version: "2.330.0", sha256: "a".repeat(64) } }] as Array<Partial<SbxConfig>>) {
         const { mac, method, check, launchMeasure, advance } = await setUp(over, (m) => {
           m.scopedRuleShape = shape;
+          m.commaList = kept;
           if (over.template) m.templates = [{ name: template }];
         });
         // After EVERY command the worker gives the tool, the cheap read the 60-second report makes is made — as if
@@ -2250,7 +2259,10 @@ describe("what the second review found", () => {
             advance(STATIC_EVERY_MS + 1);
             const [offered] = (await method.offerings({} as never))!;
             const full = await staticCheck(createSbx({ run: original } as never, { path: mac.sbxPath, mark: MARK }), config(mac, over), "light", {});
-            const rules = JSON.parse((await original([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules.length - 3;
+            // Counted by the names the entries hold, so that it is the same count however the tool keeps them.
+            const entries = JSON.parse((await original([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules as Array<{ resources: string[] }>;
+            const rules = entries.slice(3).reduce((sum, entry) => sum + entry.resources.length, 0);
+            if (kept === "one" && rules > ALLOW_CHUNK) expect(entries.length - 3).toBeLessThan(rules);
             seen.push({ after: argv.slice(1, 3).join(" "), rules, hold: offered!.evidence!.hold_detail, full: full.hold?.note ?? null });
           } finally {
             looking = false;
@@ -2268,8 +2280,12 @@ describe("what the second review found", () => {
         const running = start(method, await launchMeasure());
         await until(() => mac.sessions.size === 1);
         const listed = allowList(config(mac, over)).length;
-        // Every count of rules from none to the whole list was looked at, and the whole list while the job ran.
-        expect([...new Set(seen.map((look) => look.rules))].sort((a, b) => a - b)).toEqual(Array.from({ length: listed + 1 }, (_, index) => index));
+        // Looked at with no rule, with the control's one, after each command that allowed names of the list (one or
+        // two names, or up to forty at once), and with the whole list while the job ran.
+        const counts = [...new Set(seen.map((look) => look.rules))].sort((a, b) => a - b);
+        expect(counts.slice(0, 2)).toEqual([0, 1]);
+        expect(counts.at(-1)).toBe(listed);
+        expect(counts.length).toBeGreaterThan(3);
         advance(STATIC_EVERY_MS + 1);
         expect((await method.offerings({} as never))![0]!.evidence!.hold).toBeUndefined();
         mac.endSession(sandboxName(MARK, RUNNER));
@@ -2312,14 +2328,15 @@ describe("what the second review found", () => {
         "standard input",
         "runner can be asked about",
         "data to this host",
-        ...(over.template ? [] : [`${DOWNLOAD_RULES.length} of ${DOWNLOAD_RULES.length} allow rule(s)`, "runner downloaded and verified"]),
+        ...(over.template ? [] : [`${DOWNLOAD_RULES.length} of ${DOWNLOAD_RULES.length} allowed name(s), 2 command(s)`, "runner downloaded and verified"]),
         "runner program read",
-        over.template ? `${listed} of ${listed} allow rule(s)` : `${listed - DOWNLOAD_RULES.length} of ${listed - DOWNLOAD_RULES.length} allow rule(s)`,
+        // Forty names in one command and the rest in another, each asked about once: four commands (issue #324).
+        over.template ? `${listed} of ${listed} allowed name(s), 4 command(s)` : `${listed - DOWNLOAD_RULES.length} of ${listed - DOWNLOAD_RULES.length} allowed name(s), 4 command(s)`,
         "outgoing connections",
       ]);
-      // Each is a duration, and the rules' is what their commands took: one command for each name.
+      // Each is a duration, and the names' is what their commands took: four commands, not one for each name.
       for (const line of steps) expect(line).toMatch(/, \d+\.\d s$/);
-      expect(steps.at(-2)).toEndWith(`, ${((over.template ? listed : listed - DOWNLOAD_RULES.length) * 0.5).toFixed(1)} s`);
+      expect(steps.at(-2)).toEndWith(", 2.0 s");
       expect(log.filter((line) => line.includes("passed validation"))).toEqual([expect.stringMatching(new RegExp(`^rm-${RUNNER}: its sandbox passed validation: ${names.length} steps, \\d+\\.\\d s in all\\. The launch is claimed now\\.$`))]);
       // Nothing of the launch secret, and nothing a tool printed, is in any of it.
       expect(log.join("\n")).not.toMatch(/JIT-|s3cr3t/);
@@ -2331,7 +2348,7 @@ describe("what the second review found", () => {
     log.length = 0;
     mac.allowFails = "api.github.com";
     expect((await start(method, await launchMeasure())).unready).toContain("could not be allowed");
-    expect(log.some((line) => /sandbox step: \d+ of \d+ allow rule\(s\) \(not all\), /.test(line))).toBe(true);
+    expect(log.some((line) => /sandbox step: \d+ of \d+ allowed name\(s\), \d+ command\(s\) \(not all\), /.test(line))).toBe(true);
     expect(log.some((line) => line.includes("passed validation"))).toBe(false);
   });
 
@@ -3086,5 +3103,217 @@ describe("what the third run on a real machine found: a sandbox's name (reported
     mac.sbxCalls.length = 0;
     expect((await start(method, measurement, `rnr_${"a".repeat(26)}`)).unready).toBe("the runner's id gives no name a sandbox may have");
     expect(mac.sbxArgs().filter((args) => args[0] !== "ls")).toEqual([]);
+  });
+});
+
+describe("a job's allow list in as few commands as the tool takes (issue #324)", () => {
+  const template = "running-man-runner:2.330.0";
+  const withTemplate: Partial<SbxConfig> = { template, templateRunner: { version: "2.330.0", sha256: "a".repeat(64) } };
+  const up = (prepare: (mac: FakeSbxMac) => void = () => {}) =>
+    setUp(withTemplate, (m) => {
+      m.templates = [{ name: template }];
+      prepare(m);
+    });
+  const scope = { mark: MARK, root: null, template: null, loopback: new Map<string, Set<number>>(), loopbackEver: new Map<string, Set<number>>() };
+  const ours = sandboxName(MARK, RUNNER);
+  const several = (mac: FakeSbxMac) => mac.sbxArgs().filter((args) => args[1] === "allow" && args[5]!.includes(","));
+  const REFUSED_LINE = /the tool did not take several names of the allow list in one command/;
+
+  test("the command: one argument with commas, each part a name of the list by itself; nothing else passes the guard", () => {
+    expect(allowArgs(ours, ["github.com", "api.github.com"])).toEqual(["policy", "allow", "network", "--sandbox", ours, "github.com,api.github.com"]);
+    expect(allowArgs(ours, ["github.com"])).toEqual(["policy", "allow", "network", "--sandbox", ours, "github.com"]);
+    const guard = (target: string, at = ours) => sbxRefusal(["policy", "allow", "network", "--sandbox", at, target], scope);
+    // The whole default list in chunks, and the one pattern among names.
+    const list = allowList(config(new FakeSbxMac()));
+    for (let at = 0; at < list.length; at += ALLOW_CHUNK) expect(guard(list.slice(at, at + ALLOW_CHUNK).join(","))).toBeNull();
+    expect(guard("github.com,*.actions.githubusercontent.com")).toBeNull();
+    for (const target of [
+      "github.com, api.github.com", // a space
+      "github.com,,api.github.com", // an empty part
+      ",github.com",
+      "github.com,",
+      "github.com,*", // a pattern that is not this release's
+      "github.com,*.blob.core.windows.net",
+      "github.com,localhost",
+      "github.com,localhost:40123", // the host's loopback is never one of several
+      "localhost:40123,github.com",
+      "github.com,10.0.0.1",
+      "github.com,10.0.0.0/8",
+      "github.com,printer.local",
+      "github.com,GitHub.com",
+      "github.com,github.com", // a name twice
+      "github.com;api.github.com",
+      "github.com,--sandbox",
+    ]) {
+      expect([target, guard(target) !== null]).toEqual([target, true]);
+    }
+    // No more than a chunk in one command; and never for a sandbox that is not this host's.
+    const many = Array.from({ length: ALLOW_CHUNK + 1 }, (_, number) => `n${number}.example.com`);
+    expect(guard(many.slice(0, ALLOW_CHUNK).join(","))).toBeNull();
+    expect(guard(many.join(","))).toBe(`at most ${ALLOW_CHUNK} names of the allow list in one command`);
+    expect(guard("github.com,api.github.com", "somebody-elses")).toBe("a rule for a sandbox that is not this host's");
+    // With a listener open for this sandbox, its port is still allowed only by a command of its own.
+    const testing = { ...scope, loopback: new Map([[ours, new Set([40123])]]), loopbackEver: new Map([[ours, new Set([40123])]]) };
+    expect(sbxRefusal(["policy", "allow", "network", "--sandbox", ours, "localhost:40123"], testing)).toBeNull();
+    expect(sbxRefusal(["policy", "allow", "network", "--sandbox", ours, "localhost:40123,github.com"], testing)).not.toBeNull();
+    // Asked about and taken away one at a time, always: never a list.
+    expect(sbxRefusal(["policy", "check", "network", "--sandbox", ours, "github.com,api.github.com", "--json"], scope)).not.toBeNull();
+    expect(sbxRefusal(ruleRemoval(ours, "github.com,api.github.com"), scope)).not.toBeNull();
+    expect(ALLOW_CHUNK).toBe(40);
+  });
+
+  test("a job: the whole list in two commands, each asked about by its last name; the same names allowed whether the tool keeps a rule for each or one for all", async () => {
+    for (const kept of ["several", "one"] as const) {
+      const { mac, method, check, launchMeasure, log } = await up((m) => (m.commaList = kept));
+      expect((await check()).hold).toBeNull();
+      mac.sbxCalls.length = 0;
+      mac.allowCommands.length = 0;
+      mac.holdSessions = true;
+      const running = start(method, await launchMeasure());
+      await until(() => mac.sessions.size === 1);
+      const list = allowList(config(mac, withTemplate));
+      expect(list).toHaveLength(46);
+      // The control's rule by itself, then 40 and 6.
+      expect(mac.allowCommands.map((names) => names.length)).toEqual([1, ALLOW_CHUNK, list.length - ALLOW_CHUNK]);
+      expect(mac.allowCommands.slice(1).flat()).toEqual(list);
+      expect(mac.allowCommands[0]![0]).toMatch(/^localhost:\d+$/);
+      // Every name of the list is allowed — each asked of the tool by itself here — and nothing else is.
+      expect([...mac.sandboxes.get(ours)!.rules].sort()).toEqual([...list].sort());
+      const sbx = createSbx(mac, { path: mac.sbxPath, mark: MARK });
+      for (const allowed of list.filter((entry) => !entry.includes("*"))) expect([allowed, parseAllowed(await sbx.run(["policy", "check", "network", "--sandbox", ours, allowed, "--json"]))]).toEqual([allowed, true]);
+      expect(parseAllowed(await sbx.run(["policy", "check", "network", "--sandbox", ours, "example.com", "--json"]))).toBe(false);
+      // How the tool lists them: 46 entries, or two that hold 40 and 6 names. The reading of the policy is the same.
+      const listed = (JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules as Array<{ resources: string[] }>).slice(3);
+      expect(listed.map((entry) => entry.resources.length)).toEqual(kept === "one" ? [ALLOW_CHUNK, list.length - ALLOW_CHUNK] : list.map(() => 1));
+      expect(readPolicy((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout, MARK)).toMatchObject({ denies: true, foreign: 0, unread: 0 });
+      expect((await launchMeasure()).hold).toBeNull();
+      expect(log.some((line) => REFUSED_LINE.test(line))).toBe(false);
+      expect(log.some((line) => line.endsWith(`sandbox step: 46 of 46 allowed name(s), 4 command(s), 0.0 s`))).toBe(true);
+      // Nothing of the list is ever taken away by name: the rules go with the sandbox, whichever way they are kept.
+      expect(mac.sbxArgs().filter((args) => args[1] === "rm").map((args) => args[6])).toEqual([mac.allowCommands[0]![0]!]);
+      mac.endSession(ours);
+      expect((await running).unready).toBeNull();
+      expect((await method.remove(RUNNER)).removed).toBe(true);
+      expect(mac.names()).toEqual([]);
+      expect((JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules as unknown[]).length).toBe(3);
+    }
+  });
+
+  test("a tool that refuses several names in one command: said once with the command and how it ended, one name to a command for that launch, and not tried again by the next", async () => {
+    const { mac, method, launchMeasure, check, log } = await up();
+    expect((await check()).hold).toBeNull();
+    // From here on the tool refuses a comma (as if the check had been made by an earlier version of it).
+    mac.commaList = "refused";
+    const list = allowList(config(mac, withTemplate));
+    log.length = 0;
+    mac.sbxCalls.length = 0;
+    mac.allowCommands.length = 0;
+    expect((await start(method, await launchMeasure(), "rnr_a")).unready).toBeNull();
+    // One command with several names was tried, and refused; then every name by itself — the whole list is there.
+    expect(several(mac)).toHaveLength(1);
+    expect(mac.allowCommands.map((names) => names.length)).toEqual([1, ...list.map(() => 1)]);
+    expect(mac.allowCommands.slice(1).flat()).toEqual(list);
+    const said = log.filter((line) => REFUSED_LINE.test(line));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("Please report it with exactly this: the tool refused it: `sbx policy allow network --sandbox ");
+    expect(said[0]).toContain(`${list[0]},…,${list[ALLOW_CHUNK - 1]}\` exited 1; it printed: (nothing); and on standard error: (assumed, not reported) error: invalid resource`);
+    expect(said[0]).toContain(`(${ALLOW_CHUNK} names in that one argument, with a comma between them and no space)`);
+    expect(said[0]!.length).toBeLessThan(1500);
+    expect(log.some((line) => line.endsWith(`sandbox step: 46 of 46 allowed name(s), 47 command(s), 0.0 s`))).toBe(true);
+    // The next launch of this worker does not try the form again, and says nothing more of it.
+    await method.remove("rnr_a");
+    log.length = 0;
+    mac.sbxCalls.length = 0;
+    mac.allowCommands.length = 0;
+    expect((await start(method, await launchMeasure(), "rnr_b")).unready).toBeNull();
+    expect(several(mac)).toEqual([]);
+    expect(mac.allowCommands.slice(1).flat()).toEqual(list);
+    expect(log.some((line) => REFUSED_LINE.test(line))).toBe(false);
+    expect(log.some((line) => line.endsWith(`sandbox step: 46 of 46 allowed name(s), 46 command(s), 0.0 s`))).toBe(true);
+  });
+
+  test("a tool that says yes to several names and allowed only the first, or kept the text as one name: found by asking, not by the outgoing test; every name is then made by itself", async () => {
+    for (const kept of ["first", "literal"] as const) {
+      const { mac, method, launchMeasure, check, log } = await up();
+      expect((await check()).hold).toBeNull();
+      mac.commaList = kept;
+      const list = allowList(config(mac, withTemplate));
+      log.length = 0;
+      expect((await start(method, await launchMeasure())).unready).toBeNull();
+      const rules = mac.sandboxes.get(ours)!.rules;
+      for (const allowed of list) expect([allowed, rules.has(allowed)]).toEqual([allowed, true]);
+      const said = log.filter((line) => REFUSED_LINE.test(line));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain("exited 0; it printed: Added rule");
+      expect(said[0]).toContain(`and then said that the last name of it is not allowed: \`sbx policy check network --sandbox ${ours} ${list[ALLOW_CHUNK - 1]} --json\` exited 1`);
+    }
+  });
+
+  test("a name the tool takes neither way fails the launch as before, and says nothing about the form", async () => {
+    const { mac, method, launchMeasure, check, log } = await up();
+    expect((await check()).hold).toBeNull();
+    mac.allowFails = "api.github.com";
+    log.length = 0;
+    expect((await start(method, await launchMeasure(), "rnr_a")).unready).toBe("a name of the allow list could not be allowed for the sandbox");
+    expect(log.some((line) => REFUSED_LINE.test(line))).toBe(false);
+    // Nothing was remembered: with the cause gone, the next launch makes its list in two commands again.
+    mac.allowFails = null;
+    await method.remove("rnr_a");
+    mac.sbxCalls.length = 0;
+    expect((await start(method, await launchMeasure(), "rnr_b")).unready).toBeNull();
+    expect(several(mac)).toHaveLength(2);
+  });
+
+  test("a full check tries the form on a stand-in and says what it found in a line of its own; refused holds nothing, and is what the worker then knows", async () => {
+    const { mac, method, check, launchMeasure, log, byHand } = await up();
+    const WHAT = "a job's allow list is made with several names in one command";
+    const first = await check();
+    expect(first.hold).toBeNull();
+    // The stand-in was given `github.com` for the outgoing test already: the other 45 names, in two commands, each asked about.
+    expect(first.lines.find((line) => line.what === WHAT)).toEqual({ what: WHAT, ok: true, observed: "45 names in 4 commands, each command asked about afterwards" });
+    expect(mac.names()).toEqual([]);
+    // A tool that refuses it: the check says so, with what to send; nothing is held; nothing is made one by one for a stand-in.
+    mac.commaList = "refused";
+    await byHand();
+    log.length = 0;
+    mac.allowCommands.length = 0;
+    const second = await check();
+    expect(second.hold).toBeNull();
+    const line = second.lines.find((entry) => entry.what === WHAT)!;
+    expect(line.ok).toBe(false);
+    expect(line.observed).toContain("not taken by the tool, so each name is allowed by a command of its own: a launch is slower, and nothing is held for it. This release does not know that answer. Please report it with exactly this: the tool refused it: `sbx policy allow network --sandbox ");
+    expect(mac.allowCommands.every((names) => names.length === 1)).toBe(true);
+    expect(mac.allowCommands.length).toBeLessThan(6);
+    expect(log.filter((entry) => REFUSED_LINE.test(entry))).toHaveLength(1);
+    // The launch after it goes straight to one name for each command.
+    mac.sbxCalls.length = 0;
+    expect((await start(method, await launchMeasure(), "rnr_a")).unready).toBeNull();
+    expect(several(mac)).toEqual([]);
+    await method.remove("rnr_a");
+    // And a later full check that finds the form taken is what the worker knows from then on.
+    mac.commaList = "several";
+    await byHand();
+    expect((await check()).lines.find((entry) => entry.what === WHAT)!.ok).toBe(true);
+    mac.sbxCalls.length = 0;
+    expect((await start(method, await launchMeasure(), "rnr_b")).unready).toBeNull();
+    expect(several(mac)).toHaveLength(2);
+  });
+
+  test("allowNames: two names or fewer are a command each; a stop ends it; one rule that holds several names is not taken apart by the worker", async () => {
+    const mac = new FakeSbxMac();
+    mac.commaList = "one";
+    const sbx = createSbx(mac, { path: mac.sbxPath, mark: MARK });
+    await mac.run([mac.sbxPath, ...createArgs({ cpus: 2, memoryMb: 4096, template: null }, ours)]);
+    const memory = { refused: null };
+    expect(await allowNames(sbx, ours, ["github.com", "api.github.com"], memory)).toEqual({ done: 2, commands: 2, failed: null, refusedNow: null, stopped: false });
+    expect(await allowNames(sbx, ours, ["ghcr.io", "pypi.org", "crates.io"], memory)).toEqual({ done: 3, commands: 2, failed: null, refusedNow: null, stopped: false });
+    expect(mac.allowCommands).toEqual([["github.com"], ["api.github.com"], ["ghcr.io", "pypi.org", "crates.io"]]);
+    const stop = new AbortController();
+    stop.abort();
+    expect(await allowNames(sbx, ours, ["registry.npmjs.org", "proxy.golang.org", "sum.golang.org"], memory, { stopped: stop.signal })).toMatchObject({ done: 0, commands: 0, stopped: true });
+    // What this stand-in ASSUMES of a tool that keeps one rule for several names: one of them cannot be taken away
+    // by itself. Nothing in the worker asks for that — a name allowed among several is never taken away by name.
+    expect((await sbx.run(ruleRemoval(ours, "pypi.org"))).exitCode).toBe(1);
+    expect((await sbx.run(ruleRemoval(ours, "github.com"))).exitCode).toBe(0);
   });
 });
