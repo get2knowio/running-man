@@ -1147,3 +1147,39 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md")).toMatch(/^\| B-58 \| \*\*What validating each sandbox adds to a job's start\.\*\*.*\*\*Not measured on a real machine by anybody\*\* beyond the two totals in this row's status\..*\| \*\*REPORTED by the operator, 2027-01-01; not verified by us\*\*: .*The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/m);
   });
 });
+
+describe("check S-21 on 0.15.2 is recorded as reported, and nothing is claimed beyond the Drain button", () => {
+  const run = read("specs/011-scale-sets/evidence/live-run-2027-01-02-s21.md");
+  const evidence = read("specs/011-scale-sets/evidence/README.md");
+
+  test("the record says whose account it is, and names no run, host or address", () => {
+    expect(run).toContain("**Status: REPORTED by the operator, 2027-01-02; not verified by us. No row of [README.md](./README.md) changes its status because of this file.**");
+    expect(run).not.toMatch(/rm-[0-9a-f]{8}-|actions\/runs\/\d|https?:\/\//);
+    for (const figure of [
+      "**0, sent 14:30:03.704**",
+      "**3 minutes 31 seconds at a number of 0.**",
+      "**assigned at 14:34:51.632**",
+      "\"Listening, and no host that offers this kind can start a runner now.\"",
+      "**Neither has an annotation**",
+      "**Not an update of a worker**",
+      "**The operator filled no acceptance row**",
+    ]) {
+      expect([figure, run.includes(figure)]).toEqual([figure, true]);
+    }
+  });
+
+  test("the row says what was reported and stays pending; the update's drain is not claimed", () => {
+    const row = evidence.split("\n").find((line) => line.startsWith("| S-21 |"))!;
+    expect(row).toContain("**LIVE VALIDATION PENDING** — **REPORTED by the operator, 2027-01-02; not verified by us** ([live-run-2027-01-02-s21.md](./live-run-2027-01-02-s21.md)");
+    expect(row).toContain("The rest of this row: **LIVE VALIDATION PENDING** — the same with an update of the host's worker in place of the button was not run");
+    for (const id of ["S-09", "S-10"]) {
+      const other = evidence.split("\n").find((line) => line.startsWith(`| ${id} |`))!;
+      expect([id, other.includes("**LIVE VALIDATION PENDING**"), other.includes("s21")]).toEqual([id, true, false]);
+    }
+    const spec = read("specs/011-scale-sets/spec.md");
+    expect(spec).toContain("is met for the **Drain** button, on one organization and one host. The variant with the update button was not run, and the row stays LIVE VALIDATION PENDING.");
+    const guide = flat(read("docs/scale-sets.md"));
+    expect(guide).toContain("S-21 has been reported for the **Drain** button only (2027-01-02; not verified by us): make it once more with **Update**.");
+    expect(guide).toContain("*Not measured:* that the same holds for the drain of an update (check S-21);");
+  });
+});
