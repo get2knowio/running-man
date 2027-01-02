@@ -142,12 +142,13 @@ describe("a minimum of runners for one repository of a runner group", () => {
 
 /**
  * The status of a live row of the `sbx` checklist. A row is pending, or it carries what the operator reported from
- * the first run of the built worker (2027-01-01) and stays pending for the rest. No row reads passed.
+ * a run of the built worker (2027-01-01, or 2027-01-02 for a row the fifth run was the first to answer) and stays
+ * pending for the rest. No row reads passed.
  */
 const SBX_ROW_PENDING = "| **LIVE VALIDATION PENDING** |";
-const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-01; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
-/** The rows the two reports of 2027-01-01 answered in whole or in part: these, and no others. */
-const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19", "S-08", "S-25", "S-37", "B-20", "B-21", "B-22", "B-33a", "B-33b", "B-40", "B-53", "B-58"];
+const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-0[12]; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
+/** The rows the reports of 2027-01-01 and 2027-01-02 answered in whole or in part: these, and no others. */
+const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19", "S-08", "S-25", "S-37", "B-20", "B-21", "B-22", "B-33a", "B-33b", "B-40", "B-53", "B-58", "B-34", "B-43", "B-52"];
 function sbxRowStatus(row: string): "pending" | "reported" | "other" {
   const line = row.trimEnd();
   if (/PASSED|VERIFIED BY US|\bACCEPTED\b/.test(line.slice(line.lastIndexOf("| **")))) return "other";
@@ -916,6 +917,30 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     for (const text of [read("specs/013-engine-runners/contracts/sbx-method.md"), read("SECURITY.md"), read("docs/engine-runners.md")]) expect(text.replace(/\s+/g, " ")).toContain("the plain name in `sandbox_id`");
     // The lines a launch says of its steps are in the guide in the worker's own form.
     expect(read("docs/engine-runners.md")).toContain("<runner>: sandbox step: 46 of 46 allow rule(s), 22.0 s");
+  });
+
+  test("the fifth run — the first real jobs that pass — is recorded as reported: what was not received is said, and the rows follow", () => {
+    const fifth = read("specs/013-engine-runners/evidence/live-run-2027-01-02-fifth.md");
+    expect(fifth).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-02; not verified by us\.\*\*/m);
+    expect(fifth).toContain("This project observed none of it.");
+    expect(fifth).toContain("the operator's full report has not.");
+    expect(fifth).toContain("**none of that was run against a real `sbx` either.**");
+    expect(fifth).not.toMatch(/\b[Ww]e (saw|observed|measured|verified)\b|\bPASSED\b|\bVERIFIED BY US\b/);
+    for (const heading of ["## As reported", "### Reported as not run", "### Reported as not shown", "## Read from the code (this project's own reading; nothing here was observed on a Mac)", "## What the build did with it (none of it run against a real `sbx` by this project)", "## To learn next"]) {
+      expect([heading, fifth.includes(heading)]).toEqual([heading, true]);
+    }
+    // No mark of a real host: it is written `<mark>` wherever it is written at all.
+    expect(fifth).not.toMatch(/rm-[0-9a-f]{8}-/);
+    // The figures, as they were reported.
+    for (const figure of ["18.6 s | 20.8 s | 19.3 s | 19.2 s", "36.9 s | 37.6 s | 37.0 s | 36.0 s", "6.4 s | 6.4 s | 6.4 s | 6.4 s", "`productionresultssa30.blob.core.windows.net`", "numbers **0 to 19, 30 to 49 and 100 to 199**", "`memory.swap.max` reads **`max`**, not `0`", "**The form with several names was not tried.**"]) {
+      expect([figure, fifth.includes(figure)]).toEqual([figure, true]);
+    }
+    expect(read("specs/013-engine-runners/evidence/README.md")).toContain("[live-run-2027-01-02-fifth.md](./live-run-2027-01-02-fifth.md) | **REPORTED by the operator, 2027-01-02; not verified by us**");
+    const rows = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n");
+    for (const id of ["S-08", "S-25", "S-26", "S-37", "B-03", "B-13", "B-19", "B-20", "B-21", "B-22", "B-33a", "B-34", "B-40", "B-41", "B-43", "B-47", "B-52", "B-53", "B-58"]) {
+      const row = rows.find((line) => line.startsWith(`| ${id} |`))!;
+      expect([id, row.includes("**The fifth run** (2027-01-01 and 02, server and workers 0.15.1; [live-run-2027-01-02-fifth.md](./live-run-2027-01-02-fifth.md); REPORTED by the operator — the full report has not been received; not verified by us)"), /The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/.test(row)]).toEqual([id, true, true]);
+    }
   });
 
   test("the shapes of the third run are recorded as reported, in a file of their own: what was not captured is said, and the rows and the documents follow", () => {
