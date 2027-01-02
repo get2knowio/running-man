@@ -972,6 +972,15 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(guide).toContain("**The worker never removes it**");
   });
 
+  test("the guide says, as reported, that the sandbox's engine enforces no swap limit, and what that means for a job", () => {
+    const guide = flat(read("docs/engine-runners.md"));
+    expect(guide).toContain("as reported by the operator from a workflow that probes the engine inside a sandbox (2027-01-02, `sbx` 0.57.0; not verified by us)");
+    expect(guide).toContain("the sandbox's engine does not enforce a swap limit.**");
+    expect(guide).toContain("a container's `memory.swap.max` reads `max`, not `0`");
+    expect(guide).toContain("The sandbox has no swap at all (`/proc/swaps` is empty)");
+    expect(guide).toContain("**a job that asserts that `memory.swap.max` is `0` fails there**");
+  });
+
   test("the shapes of the third run are recorded as reported, in a file of their own: what was not captured is said, and the rows and the documents follow", () => {
     const shapes = read("specs/013-engine-runners/evidence/live-run-2027-01-01-third-shapes.md");
     expect(shapes).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);

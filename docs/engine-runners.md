@@ -44,6 +44,18 @@ there. The sandbox is made for one runner, serves one job and is removed.
 
 The server never talks to `sbx`, to any container engine or to a hypervisor. Only the worker on the Mac does.
 
+**What a job gets in there**, as reported by the operator from a workflow that probes the engine
+inside a sandbox (2027-01-02, `sbx` 0.57.0; not verified by us): `runc`, cgroup v2 with a private
+cgroup namespace, seccomp and no-new-privileges in a container, and memory limits that work as set —
+a container over its `--memory` is killed (`OOMKilled`, in under a second), and its `memory.max`
+reads what was asked for. A container with no network, a read-only root, every capability dropped,
+a limit of processes and another user runs; an image is built offline and runs. **One thing is not
+as on an ordinary Docker host: the sandbox's engine does not enforce a swap limit.** With
+`--memory 64m --memory-swap 64m` a container's `memory.swap.max` reads `max`, not `0`, and
+`docker info` warns "No swap limit support". The sandbox has no swap at all (`/proc/swaps` is
+empty), so nothing is swapped and the memory limit is the whole limit; but **a job that asserts
+that `memory.swap.max` is `0` fails there**. Nothing in Running Man sets or changes this.
+
 ## Routing a job to one
 
 ```yaml
