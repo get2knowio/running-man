@@ -10,11 +10,14 @@
 > they then stand. Until they are, do not use this kind that way. The terms can change without Running
 > Man changing. Your own use is yours to judge against the terms as you read them.
 
-> **Not validated live.** Everything in this chapter was built and tested against a scripted
-> stand-in for `sbx`. What `sbx` really does is taken from one operator's report of version 0.57.0 on
-> one Mac. The checks that decide whether a job may start are made on your Mac, by your worker, every
-> time — and while any of them has not been measured true there, nothing is started. The by-hand
-> checklist is `specs/013-engine-runners/evidence/acceptance-sbx-mac.md`; every row of it is pending.
+> **Experimental. Not validated live.** Everything in this chapter was built and tested against a
+> scripted stand-in for `sbx`. What `sbx` really does is taken from one operator's reports of version
+> 0.57.0 on one Mac. There, on 0.15.1, real jobs were reported to run to their end and pass in a
+> sandbox (2027-01-01 and 02) — reported, and not observed by this project. The checks that decide
+> whether a job may start are made on your Mac, by your worker, every time — and while any of them
+> has not been measured true there, nothing is started. The by-hand checklist is
+> `specs/013-engine-runners/evidence/acceptance-sbx-mac.md`: no row of it is accepted; the rows a
+> report answers say so, and the rest of each, and every other row, is pending.
 
 ## What it is, and when you want it
 

@@ -947,6 +947,24 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     }
   });
 
+  test("after the fifth run no document says that no job ran on a real machine, and none says more than was reported", () => {
+    const guide = flat(read("docs/engine-runners.md"));
+    expect(guide).toContain("> **Experimental. Not validated live.** Everything in this chapter was built and tested against a");
+    expect(guide).toContain("real jobs were reported to run to their end and pass in a");
+    expect(guide).toContain("(2027-01-01 and 02) — reported, and not observed by this project.");
+    expect(guide).toContain("no row of it is accepted; the rows a");
+    const security = flat(read("SECURITY.md"));
+    expect(security).toContain("**This kind is experimental and has not been validated live.**");
+    expect(security).toContain("this project observed none of it, and no row of the by-hand checklist is accepted.");
+    // The two statements of how log storage is listed no longer contradict each other, and the known gap is said.
+    expect(security).not.toContain("the one name a run recorded");
+    expect(security).toContain("log storage is allowed by exact names only (which, and how many: the next paragraph)");
+    expect(security).toContain("**That is known not to be all of them**");
+    const notes = flat(read("docs/deploy/standalone.md"));
+    for (const text of [guide, security, notes, flat(read("README.md"))]) expect(text).not.toMatch(/has not run a job on a real machine|not yet run on a real machine/);
+    expect(notes).toContain("The kind is still experimental and not validated live. Real jobs were reported by the operator to pass in a sandbox on this release, on one Mac");
+  });
+
   test("the shapes of the third run are recorded as reported, in a file of their own: what was not captured is said, and the rows and the documents follow", () => {
     const shapes = read("specs/013-engine-runners/evidence/live-run-2027-01-01-third-shapes.md");
     expect(shapes).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);
