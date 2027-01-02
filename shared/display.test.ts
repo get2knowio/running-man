@@ -40,6 +40,28 @@ describe("poolStatus", () => {
     expect(result.sentence).toContain(words);
   });
 
+  test("ready is compared with the standing runners that are asked for, not with the slots the kind may hold (issue #323)", () => {
+    // As reported: a maximum of 1 on what is served, two slots on the host, one runner idle. Nothing is starting.
+    const one = { actual: { starting: 0, idle: 1, busy: 0 }, asked: 1 };
+    expect(poolStatus(pool(one))).toEqual({
+      status: "idle",
+      sentence: "Idle — 1 ready. What is served asks for 1 of the 2 wanted here, by the maximum of each repository or organization: the other slot is left free, and nothing more is started.",
+    });
+    expect(poolStatus(pool({ ...one, scaleSets: true })).sentence).toContain("the other slot is left free for a scale set's job, and nothing more is started.");
+    expect(poolStatus(pool({ ...one, target: 4, effective: 4 })).sentence).toContain("asks for 1 of the 4 wanted here, by the maximum of each repository or organization: the other 3 slots are left free");
+    // The one that is asked for is not there yet: starting, of what is asked for.
+    expect(poolStatus(pool({ actual: { starting: 1, idle: 0, busy: 0 }, asked: 1, holdSentence: "Waiting." }))).toEqual({ status: "starting", sentence: "Starting — 0 of 1 ready. Waiting." });
+    // Busy is said as before: a job may be a scale set's, in a slot no standing runner is asked for.
+    expect(poolStatus(pool({ actual: { starting: 0, idle: 0, busy: 1 }, asked: 1 })).sentence).toBe("Busy — 1 of 2 running a job.");
+    // Asked for as many as the kind may hold, more, or not said: every sentence as it always was.
+    for (const asked of [2, 5, null, undefined]) {
+      expect(poolStatus(pool({ actual: { starting: 1, idle: 1, busy: 0 }, asked })).sentence).toBe("Starting — 1 of 2 ready.");
+      expect(poolStatus(pool({ asked })).sentence).toBe("Idle — 2 ready.");
+    }
+    // Nothing is asked for at all (every target at a maximum of 0, or none served): idle, and it says so.
+    expect(poolStatus(pool({ actual: { starting: 0, idle: 0, busy: 0 }, asked: 0 })).sentence).toContain("Idle — 0 ready. What is served asks for 0 of the 2 wanted here");
+  });
+
   test("a silent Mac is never shown as stopped or drained", () => {
     for (const extra of [{ enabled: false, everEnabled: false, occupied: 0 }, { enabled: false, drainedConfirmedAt: 1 }]) {
       expect(poolStatus(pool({ inContact: false, ...extra })).status).toBe("offline");
@@ -138,6 +160,14 @@ describe("recovery words", () => {
     [{ containers: 1 }, "pending"],
     [{ containers: null }, "pending"],
   ] as const)("agreement %o is %s", (change, expected) => expect(agreement({ ...match, ...change })).toBe(expected));
+
+  test("where fewer standing runners are asked for than the kind may hold, the host agrees from that many up to what it may hold (issue #323)", () => {
+    const fewer = { ...match, wanted: 1, most: 2 };
+    expect([0, 1, 2, 3].map((containers) => agreement({ ...fewer, containers }))).toEqual(["pending", "confirmed", "confirmed", "pending"]);
+    // Without it, exactly what is wanted, as before; and a `most` below `wanted` changes nothing.
+    expect([1, 2, 3].map((containers) => agreement({ ...match, containers }))).toEqual(["pending", "confirmed", "pending"]);
+    expect([1, 2, 3].map((containers) => agreement({ ...match, most: 1, containers }))).toEqual(["pending", "confirmed", "pending"]);
+  });
 
   test("a missing or stale count is null and never substituted", () => {
     const base = { active: 2, changedAt: 10, now: 30 };

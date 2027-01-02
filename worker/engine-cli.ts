@@ -38,6 +38,7 @@ import {
   githubAllowList,
   parseBlockedLog,
   BUILD_GROUPS,
+  RESULTS_STORAGE,
   SBX_OFFERING,
   writeSbxConfig,
   type SbxConfig,
@@ -165,7 +166,7 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
   }
   const wildcards = values.wildcards ?? kept?.wildcards ?? "actions";
   if (wildcards !== "none" && wildcards !== "actions") {
-    io.err("--wildcards is actions (the one pattern, for GitHub's Actions service) or none (those names written out). There is no pattern for log storage. Nothing was changed.");
+    io.err("--wildcards is actions (the two patterns: GitHub's Actions service and GitHub's results storage) or none (those names written out). Nothing was changed.");
     return REFUSED;
   }
   const runner = version !== undefined ? { version, sha256: sha! } : (kept?.runner ?? back?.templateRunner ?? null);
@@ -211,7 +212,11 @@ async function enable(io: Io, platform: Platform, values: EngineValues): Promise
       ? "Sandboxes are made with no folder of this Mac's. Every check, and every sandbox before its runner starts, reads from inside that nothing is shared but /etc/resolv.conf, read-only."
       : "Sandboxes are each given an empty folder of their own (--empty-folder)."
   );
-  io.out(config.wildcards === "actions" ? "The allow list uses one pattern, for GitHub's Actions service. GitHub's storage for logs, artifacts and caches is on it by twenty exact names (productionresultssa0 to 19) and no pattern: `running-man-worker engine blocked` shows what a job was not allowed to reach." : "The allow list is written out by name (--wildcards none): a name GitHub adds is not on it.");
+  io.out(
+    config.wildcards === "actions"
+      ? "The allow list uses two patterns: *.actions.githubusercontent.com, for GitHub's Actions service, and *.blob.core.windows.net, for GitHub's storage of logs, artifacts and caches. The second covers every storage account of that cloud, not GitHub's alone: a job can send data to any of them (the owner's decision of 2027-01-02; SECURITY.md). `--wildcards none` lists GitHub's names one by one instead."
+      : `The allow list is written out by name (--wildcards none): a name GitHub adds is not on it. That holds for its storage too, listed as ${RESULTS_STORAGE.length} exact names (productionresultssa0 to 19, 30 to 49 and 100 to 199): a job GitHub sends to another passes and loses its log, and \`running-man-worker engine blocked\` shows the name.`
+  );
   io.out(`Besides GitHub, every job can reach Docker Hub, GitHub's container registry, the common package registries and the sandbox image's own package source (${BUILD_GROUPS.reduce((count, group) => count + group.names.length, 0)} names, each written out): \`running-man-worker engine allow --list\` shows them.`);
   const fixed = await staticCheck(createSbx(io.runner, { path: sbxPath, mark }), config, "full", io.env);
   for (const line of fixed.lines) io.out(lineOf(line));

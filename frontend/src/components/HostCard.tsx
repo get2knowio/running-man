@@ -115,7 +115,8 @@ export default function HostCard({ host, defaultOpen = false }: { host: HostView
   const busy = count((actual) => actual.busy)
   const idle = count((actual) => actual.idle)
   const starting = count((actual) => actual.starting)
-  const wanted = capacities.reduce((sum, capacity) => sum + (capacity.enabled ? capacity.target : 0), 0)
+  // A slot is drawn as wanted only where a standing runner is asked for: not one that what is served leaves free (issue #323).
+  const wanted = capacities.reduce((sum, capacity) => sum + (capacity.enabled ? (capacity.asked ?? capacity.target) : 0), 0)
   const slots = Math.max(host.maximum.value, busy + idle + starting)
   const said = (actual: { starting: number; idle: number; busy: number }) => `${actual.starting > 0 ? `${actual.starting} starting, ` : ''}${actual.busy} busy, ${actual.idle} idle`
   /** A host with more than one kind of runner says each kind's own share of its one maximum (issue #59); with one kind, nothing changes. */

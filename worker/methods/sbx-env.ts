@@ -5,8 +5,8 @@
  *
  * It is an ALLOW list. A command is run only if it is, argument for argument, one of the commands this file
  * builds: the reads of the installation; one sandbox made in exactly the shape of `createArgs` (or `makeArgs`);
- * one of the fixed scripts of `SCRIPTS` run in a sandbox; a rule scoped to one sandbox, made, asked about or
- * taken away; one sandbox removed; the worker's own template saved or removed. Every sandbox named
+ * one of the fixed scripts of `SCRIPTS` run in a sandbox; a rule scoped to one sandbox, made (for one target, or
+ * for several names of the allow list in one command), asked about or taken away; one sandbox removed; the worker's own template saved or removed. Every sandbox named
  * must carry THIS host's mark exactly. Everything else is refused before any process is started — also a flag
  * nobody thought of — so a mistake elsewhere in the worker cannot become a mount, a variable, a second name, a
  * rule for all, or an act on somebody else's sandbox.
@@ -297,12 +297,23 @@ export const LOCAL_ENDINGS: readonly string[] = [".localhost", ".local", ".inter
 export const isAllowName = (name: string): boolean =>
   name.length <= 253 && HOST_NAME.test(name) && /^[a-z][a-z0-9-]*$/.test(name.split(".").at(-1)!) && !LOCAL_ENDINGS.some((ending) => name.endsWith(ending));
 /**
- * The only pattern there is: this release's own, under a domain that is GitHub's. Reported accepted and matching
- * (P-SBX-21); its `*` stands for one label and never for a dot. The owner adds names, never patterns. There is
- * deliberately no pattern for log storage: `productionresultssa*.blob.core.windows.net` would also match a
- * storage account that anybody registered under such a name.
+ * The only patterns there are: this release's own two (worker/engine-config.ts `ACTIONS_PATTERN`,
+ * `STORAGE_PATTERN`). The first is under a domain that is GitHub's alone, and was reported accepted and matching
+ * (P-SBX-21). The second — GitHub's results storage, by the owner's decision of 2027-01-02 — covers every
+ * storage account of that cloud, and was NOT reported tried. A `*` stands for one label and never for a dot.
+ * A pattern is run only when it is exactly one of these, and only in a command of its own: never as one of
+ * several (whether the tool takes a pattern inside a comma list is not known). The owner adds names, never patterns.
  */
-export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent.com"];
+export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent.com", "*.blob.core.windows.net"];
+/**
+ * How many names of the allow list one `policy allow` command carries at most (`allowNames`, below). The tool's
+ * help was REPORTED (2027-01-02, sbx 0.57.0; not seen by this project, and the form was not tried) to say
+ * "RESOURCES is a comma-separated list"; how long a list it takes was not said. Forty is a choice, not a limit
+ * that anybody measured: forty names are one argument of under 2 KB as the list stands and of 10 KB at the very
+ * most (a host name is at most 253 characters) — far below what a command line may carry — while a command that
+ * the tool refuses, or that did not do what it said, costs at most forty names made again one by one.
+ */
+export const ALLOW_CHUNK = 40;
 /** What a template's name may be: checked where the configuration is read AND where a command is built from it. */
 export const TEMPLATE_NAME = /^[a-z0-9][a-z0-9._/-]{0,100}(:[A-Za-z0-9._-]{1,100})?$/;
 
@@ -413,9 +424,20 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
         const port = /^localhost:([1-9]\d{0,4})$/.exec(target)?.[1];
         // The host's loopback: one port, a listener of the test that is open now, for the sandbox it was opened for —
         // a check's stand-in, or a job's own sandbox while it is tested, before it holds a runner. Never a
-        // template's. Only `permitLoopback` opens this, and only for as long as that listener is.
+        // template's. Only `permitLoopback` opens this, and only for as long as that listener is. Always a command
+        // of its own: it is never one of several.
         if (port !== undefined) return (PROBE_REST.test(tail) || runnerOfRest(tail) !== null) && scope.loopback.get(name)?.has(Number(port)) ? null : "the host's loopback is allowed only to a sandbox under test, for the port of its test's own listener";
-        return isAllowName(target) || RELEASE_PATTERNS.includes(target) ? null : "not a name for the allow list";
+        // One name or pattern of the list; or several in ONE argument, with a comma between them (`allowArgs`; the
+        // tool's help, REPORTED 2027-01-02: "RESOURCES is a comma-separated list of hostnames, domains, IP addresses,
+        // or CIDR prefixes"). A single target is a whole host name or exactly one of this release's own patterns.
+        // Of several, each part is a whole host name — so no space, no empty part, no address, no port, no
+        // `localhost` — and NEVER a pattern: a pattern goes in a command of its own. No part twice, and no more
+        // parts than `ALLOW_CHUNK`.
+        const parts = target.split(",");
+        if (parts.length > 1 && parts.some((part) => part.includes("*"))) return "a pattern is allowed by a command of its own, never as one of several";
+        if (parts.length > ALLOW_CHUNK) return `at most ${ALLOW_CHUNK} names of the allow list in one command`;
+        if (new Set(parts).size !== parts.length) return "a name twice in one command";
+        return parts.every((part) => isAllowName(part) || RELEASE_PATTERNS.includes(part)) ? null : "not a name for the allow list";
       }
       return "only rules scoped to one sandbox of this host; never the preset, a reset, or a rule for all";
     }
@@ -557,6 +579,114 @@ export const toSend = (args: readonly string[], result: CommandResult | null): s
   `\`sbx ${args.join(" ")}\` ${result === null ? "could not be run" : `exited ${result.exitCode}; it printed: ${clip(result.stdout)}; and on standard error: ${clip(result.stderr)}`}`;
 /** The sentence that asks for it. */
 export const PLEASE_SEND = "This release does not know that answer. Please report it with exactly this";
+
+/** One `policy allow` for one sandbox: one target, or several names of the list with a comma between them, as ONE argument. */
+export const allowArgs = (name: string, targets: readonly string[]): string[] => ["policy", "allow", "network", "--sandbox", name, targets.join(",")];
+
+/** What this process has learned of the form with several names: null, or what the tool did with it, in the words to send. */
+export interface AllowMemory {
+  refused: string | null;
+}
+export interface Allowed {
+  /** Names the tool took. */
+  done: number;
+  /** Commands run for it, the questions asked afterwards included. */
+  commands: number;
+  /** The name that could not be allowed by a command of its own, and how that command ended. */
+  failed: { target: string; result: CommandResult } | null;
+  /** Set when THIS call found the tool not to take several names in one command: what it did, for this machine's log. */
+  refusedNow: string | null;
+  stopped: boolean;
+}
+
+/**
+ * Allows names of the allow list to one sandbox, in as few commands as the tool takes (issue #324): at most
+ * `ALLOW_CHUNK` names in one `policy allow`, as one argument with commas — the form its help documents. That form
+ * was never reported tried, so nothing is taken on trust:
+ *
+ *  - a command with several names that exits non-zero is "refused";
+ *  - one that exits 0 is asked about: `policy check` for the LAST name it carried, and only the tool's
+ *    explicit "allowed" counts. A tool that kept the first name only, or kept the whole text as one name, would
+ *    otherwise pass the outgoing test (which asks for `github.com`, the first name of the list) with most of the
+ *    list missing. The question reads the same whether the tool keeps one rule with several resources or several
+ *    rules: it asks what is allowed, not how it is stored.
+ *
+ * Either way the names of that command are then allowed one by one, as every release before this did, and so is
+ * everything after them. If they are taken that way, the form is remembered as refused (`memory`) — for as long
+ * as the caller keeps the memory: later launches do not try it again — and what the tool did is handed back once
+ * (`refusedNow`) for this machine's log. If a name is not taken by a command of its own either, that is a failure
+ * of the launch as it always was, and nothing is remembered: it says nothing about the form.
+ *
+ * A PATTERN of the list is never one of several: each goes first, in a command of its own.
+ *
+ * `fallback: false` (a full check's stand-in, which needs no list): the form is tried and judged, and no name is
+ * made one by one; the patterns are, as for a job, so that a tool which refuses one is found by a check.
+ */
+export async function allowNames(sbx: Sbx, name: string, names: readonly string[], memory: AllowMemory, options: SbxOptions & { fallback?: boolean; stopped?: AbortSignal } = {}): Promise<Allowed> {
+  const { fallback, stopped, ...ask } = options;
+  const out: Allowed = { done: 0, commands: 0, failed: null, refusedNow: null, stopped: false };
+  /** One command for each; false when it did not get through them all. */
+  const single = async (targets: readonly string[]): Promise<boolean> => {
+    for (const target of targets) {
+      if (stopped?.aborted) {
+        out.stopped = true;
+        return false;
+      }
+      const result = await sbx.run(allowArgs(name, [target]), ask);
+      out.commands += 1;
+      if (result.exitCode !== 0) {
+        out.failed = { target, result };
+        return false;
+      }
+      out.done += 1;
+    }
+    return true;
+  };
+  // Patterns first, each by a command of its own, whatever is known of the form: whether the tool takes a pattern
+  // as one of several was never reported, and one of the two (`*.blob.core.windows.net`) was never reported
+  // tried at all — so a tool that refuses it fails here, at once, with its own words (`failed`).
+  if (!(await single(names.filter((target) => target.includes("*"))))) return out;
+  const plain = names.filter((target) => !target.includes("*"));
+  for (let at = 0; at < plain.length; at += ALLOW_CHUNK) {
+    if (memory.refused !== null) {
+      await single(plain.slice(at));
+      return out;
+    }
+    const chunk = plain.slice(at, at + ALLOW_CHUNK);
+    // Asked about afterwards by its last name.
+    const witness = chunk.at(-1)!;
+    // Two names or fewer are as many commands either way, so they are made as they always were.
+    if (chunk.length <= 2) {
+      if (!(await single(chunk))) return out;
+      continue;
+    }
+    if (stopped?.aborted) return { ...out, stopped: true };
+    const args = allowArgs(name, chunk);
+    const result = await sbx.run(args, ask);
+    out.commands += 1;
+    // As it is shown: the first and the last name, and how many — the names between are the list's own, in its order.
+    const shown = [...args.slice(0, 5), `${chunk[0]},…,${chunk.at(-1)}`];
+    const sent = `${toSend(shown, result)} (${chunk.length} names in that one argument, with a comma between them and no space)`;
+    let why: string | null = null;
+    if (result.exitCode !== 0) why = `the tool refused it: ${sent}`;
+    else {
+      const question = ["policy", "check", "network", "--sandbox", name, witness, "--json"];
+      const asked = await sbx.run(question, ask).catch(() => null);
+      out.commands += 1;
+      const allowed = asked === null ? null : parseAllowed(asked);
+      if (allowed !== true) why = `the tool took it — ${sent} — and then ${allowed === false ? "said that the last name of it is not allowed" : "did not say whether the last name of it is allowed"}: ${toSend(question, asked)}`;
+    }
+    if (why === null) {
+      out.done += chunk.length;
+      continue;
+    }
+    if (stopped?.aborted) return { ...out, stopped: true };
+    if (fallback === false) return { ...out, refusedNow: (memory.refused = why) };
+    if (!(await single(chunk))) return out;
+    out.refusedNow = memory.refused = why;
+  }
+  return out;
+}
 
 /** The one form a rule is taken away in. REPORTED 2027-01-01 (sbx 0.57.0; not seen by this project): exit 0, the rule gone. */
 export const ruleRemoval = (name: string, target: string): string[] => ["policy", "rm", "network", "--sandbox", name, "--resource", target, "--force"];

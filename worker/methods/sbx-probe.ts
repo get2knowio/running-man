@@ -22,9 +22,9 @@
  */
 import { createHash, randomBytes } from "crypto";
 import { HOLD_NOTES, judgeProbe, type Arrivals, type HoldNote, type Measured } from "../../shared/separation";
-import { DOWNLOAD_ONLY, type SbxConfig } from "../engine-config";
+import { allowList, DOWNLOAD_ONLY, type SbxConfig } from "../engine-config";
 import { held, parseSandboxes, type CheckLine, type Held } from "./sbx-check";
-import { answer, createArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, makeArgs, namedProbeId, PLEASE_SEND, runnerRest, said, SBX_TIMEOUT_MS, SOCKETS_MAX, startArgs, takeRuleAway, tokens, toSend, type Sbx } from "./sbx-env";
+import { allowNames, answer, createArgs, INNER_ADDRESS_SOURCES, INNER_LISTENERS, INNER_PORT, makeArgs, namedProbeId, PLEASE_SEND, runnerRest, said, SBX_TIMEOUT_MS, SOCKETS_MAX, startArgs, takeRuleAway, tokens, toSend, type Sbx } from "./sbx-env";
 import type { CommandResult } from "../exec";
 import { makeWorkspace, removeWorkspace } from "./sbx-folder";
 import { sendTo, type Listen, type ProbeListener } from "./probe-listener";
@@ -70,6 +70,11 @@ export interface ProbeResult {
   lines: CheckLine[];
   /** True where a test sandbox of this check could not be seen to be gone afterwards. */
   left: boolean;
+  /**
+   * What the tool did with several names of the allow list in one command, tried on a stand-in: `refused` null
+   * where it took them, else what it did, in the words to send. Null: not tried (the check ended before it).
+   */
+  batch: { refused: string | null } | null;
 }
 
 const nonce = () => randomBytes(16).toString("hex");
@@ -530,6 +535,7 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
   const measured: Measured = {};
   let hold: Held | null = null;
   let anyLeft = false;
+  let batch: ProbeResult["batch"] = null;
   const holdWith = (found: Held | null) => void (hold ??= found);
   const take = (found: Found) => {
     Object.assign(measured, found.measured);
@@ -597,6 +603,35 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
     take(data);
 
     take(await egressOf(sbx, names.a, true));
+
+    // ── The form a job's allow list is made in (issue #324) ────────────────────────────────
+    // Several names in one command, as the tool's help was reported to document and nobody was reported to have
+    // tried: tried here, on a stand-in that is removed, with the names of a job's list that this stand-in was
+    // not given already — so a tool that does not take it is found by a check, and said, before a job pays for
+    // it. It holds nothing either way: a job's list is then made one name to a command, as before.
+    if (hold === null) {
+      const given = new Set(["github.com", ...(config.template === null && config.runner !== null && deps.knownElf == null ? DOWNLOAD_RULES : [])]);
+      const list = allowList(config).filter((allowed) => !given.has(allowed));
+      const tried = await allowNames(sbx, names.a, list, { refused: null }, { fallback: false });
+      batch = { refused: tried.refusedNow };
+      // A pattern goes first, in a command of its own. One the tool does not take is what every launch will fail
+      // at, with these same words: said here in a line of its own, so that a check finds it before a job does.
+      const patterns = list.filter((allowed) => allowed.includes("*"));
+      const refusedPattern = tried.failed !== null && tried.failed.target.includes("*") ? tried.failed : null;
+      if (patterns.length > 0 && (refusedPattern !== null || tried.failed === null))
+        lines.push(
+          refusedPattern === null
+            ? { what: "the tool takes the patterns of a job's allow list", ok: true, observed: `${patterns.join(", ")}: each by a command of its own` }
+            : { what: "the tool takes the patterns of a job's allow list", ok: false, observed: `\`${refusedPattern.target}\` was not taken: ${said(refusedPattern.result)}. Every launch fails at it, with these words, until the tool takes it: \`engine sbx enable --wildcards none\` lists names in its place. ${PLEASE_SEND}.` }
+        );
+      if (refusedPattern === null)
+        lines.push(
+          tried.refusedNow === null && tried.done === list.length
+            ? { what: "a job's allow list is made with several names in one command", ok: true, observed: `${tried.done - patterns.length} names in ${tried.commands - patterns.length} commands, each command asked about afterwards` }
+            : { what: "a job's allow list is made with several names in one command", ok: false, observed: tried.refusedNow === null ? `not tried to its end (${tried.failed === null ? "stopped" : said(tried.failed.result)})` : `not taken by the tool, so each name is allowed by a command of its own: a launch is slower, and nothing is held for it. ${PLEASE_SEND}: ${tried.refusedNow}` }
+        );
+      if (tried.refusedNow === null && tried.done !== list.length) batch = null;
+    }
   };
 
   try {
@@ -636,5 +671,5 @@ export async function probe(deps: ProbeDeps): Promise<ProbeResult> {
       }
     }
   }
-  return { measured, hold, lines, left: anyLeft };
+  return { measured, hold, lines, left: anyLeft, batch };
 }

@@ -118,7 +118,11 @@ sandbox kind changes, after its first real jobs:
   `engine sbx template --replace`).
 - Each step of making a job's sandbox ready is logged with its time.
 
-The kind is still experimental. See [engine runners](../engine-runners.md).
+The kind is still experimental and not validated live. Real jobs were
+reported by the operator to pass in a sandbox on this release, on one Mac
+(2027-01-01 and 02); this project observed none of it, and most rows of the
+kind's by-hand checklist are still pending. See
+[engine runners](../engine-runners.md).
 
 ### Upgrading to 0.15.0
 
@@ -132,8 +136,9 @@ No stored-data change. Update the server first, then every worker.
   changes, and on `running-man-worker check`. After a hold from a failed
   launch or measurement the worker makes one full check by itself, five
   minutes on, and no more. On a host that has the kind on, run
-  `running-man-worker check` after the update. The kind is still experimental
-  and has not run a job on a real machine. See
+  `running-man-worker check` after the update. The kind is still experimental:
+  when this release was made no job had run in a sandbox on a real machine
+  (the first that passed were reported on 0.15.1). See
   [engine runners](../engine-runners.md).
 - **Scale sets** (only with `SCALE_SETS=true`). A host that is draining, held
   or out of contact no longer counts toward what a scale set offers, so a job
@@ -154,7 +159,8 @@ a prompt, and never removes the tool's own cached image. Update the server,
 then the worker of every host that has the kind on; on such a host run
 `running-man-worker engine sbx template` and `running-man-worker check` again.
 A host that never turned the kind on is served as by 0.14.1. The kind is still
-experimental and has not run a job on a real machine. See
+experimental: when this release was made no job had run in a sandbox on a
+real machine (the first that passed were reported on 0.15.1). See
 [engine runners](../engine-runners.md).
 
 ### Upgrading to 0.14.1
@@ -166,8 +172,9 @@ programs the stock image lacks, and removes what a failed
 `engine sbx template` made. Update the server, then the worker of every host
 that has the kind on; on such a host run `running-man-worker engine sbx
 template` and `running-man-worker check` again. A host that never turned the
-kind on is served as by 0.14.0. The kind is still experimental and has not run
-a job on a real machine. See [engine runners](../engine-runners.md).
+kind on is served as by 0.14.0. The kind is still experimental: when this release
+was made no job had run in a sandbox on a real machine (the first that passed
+were reported on 0.15.1). See [engine runners](../engine-runners.md).
 
 ### Upgrading to 0.14.0
 
@@ -175,7 +182,7 @@ No stored-data change: 0.13.1 opens a database 0.14.0 has opened. Upgrade the
 server first, then the workers.
 
 - **The sandbox kind** (experimental, off until you turn it on on a host, and
-  not yet run on a real machine by the project) has a new label:
+  never run on a real machine by the project itself) has a new label:
   `linux-sandbox` for the kind and `<host label>-sandbox` for one host, in
   place of `linux-engine` and `<host label>-engine`. A workflow asks for it
   with `runs-on: linux-sandbox`. The old labels are ordinary labels again. A

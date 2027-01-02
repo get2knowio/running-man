@@ -48,7 +48,7 @@ import {
 import type { Instance, LaunchMethod, Measurement, MethodContext, MethodFactory, Offered } from "../method";
 import { listen as realListen, type Listen } from "./probe-listener";
 import { held, KITS_LINE, parseSandboxes, staticCheck, type CheckLine, type Held, type StaticCheck } from "./sbx-check";
-import { answer, createSbx, NAMED_PROBE_ID, namedProbeId, runnerOfRest, runnerRest, said, SANDBOX_NAME, SCRIPTS, tokens, type Sbx } from "./sbx-env";
+import { allowNames, answer, createSbx, NAMED_PROBE_ID, namedProbeId, PLEASE_SEND, runnerOfRest, runnerRest, said, SANDBOX_NAME, SCRIPTS, tokens, type Allowed, type AllowMemory, type Sbx } from "./sbx-env";
 import { listWorkspaces, removeWorkspace } from "./sbx-folder";
 import { DOWNLOAD_RULES, elfOf, makeSandbox, probe } from "./sbx-probe";
 import { validateBefore, validateOutgoing, type ValidateDeps } from "./sbx-validate";
@@ -175,6 +175,16 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
   /** Sandboxes this process is making now: their folders are not leftovers. */
   const making = new Set<string>();
   let heldSaid: string | null = null;
+  /**
+   * Whether the tool was found not to take several names of the allow list in one command (`allowNames`): kept
+   * for as long as this worker runs, so that a launch after the first does not try the form again and pay for it
+   * twice. A full check tries the form on a stand-in and is what speaks then, either way. Never read from a file.
+   */
+  const batching: AllowMemory = { refused: null };
+  const sayBatchRefused = (seen: string) =>
+    context.log(
+      `Engine runners (sbx-sandbox): the tool did not take several names of the allow list in one command, as its help was reported to say it does. Each name is allowed by a command of its own instead — a launch is slower by that, and nothing else changes — until a full check finds otherwise or this worker starts again. ${PLEASE_SEND}: ${seen}`
+    );
 
   const config = async (): Promise<SbxConfig | null | { problem: string }> => {
     if (!onMac || home === undefined) return null;
@@ -453,6 +463,11 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
           // A full check that was made is what speaks now: the hold of a sandbox that failed before it is lifted —
           // and replaced by this check's own, where it found something.
           validationHold = null;
+          // What this check saw of the form with several names is what is known of it now, either way.
+          if (result.batch !== null) {
+            if (result.batch.refused !== null && batching.refused === null) sayBatchRefused(result.batch.refused);
+            batching.refused = result.batch.refused;
+          }
           if (result.hold === null) failures = 0;
           // Held, with a test sandbox still there: the hold that has one full check of its own, later, to remove it and measure.
           if (result.hold !== null && result.left) holdBegan();
@@ -568,19 +583,19 @@ export function createSbxMethod(context: MethodContext, options: SbxOptions = {}
         step(typeof what === "string" ? what : what(result), forward() - at);
         return result;
       };
-      /** One command for each name: whether the tool takes several in one was never reported (see the fourth live run). */
+      /**
+       * The names in as few commands as the tool takes (`allowNames`, issue #324), and one by one where it takes
+       * no more than one. The line says how many names and how many commands, so the log shows which it was.
+       */
       const allow = (names: readonly string[]): Promise<string | null> => {
-        let done = 0;
+        let out: Allowed = { done: 0, commands: 0, failed: null, refusedNow: null, stopped: false };
         return timed(
-          (problem) => `${done} of ${names.length} allow rule(s)${problem === null ? "" : " (not all)"}`,
+          (problem) => `${out.done} of ${names.length} allowed name(s), ${out.commands} command(s)${problem === null ? "" : " (not all)"}`,
           async () => {
-            for (const allowed of names) {
-              if (stopped.aborted) return STOPPED;
-              const rule = await sbx.run(["policy", "allow", "network", "--sandbox", name, allowed]);
-              if (rule.exitCode !== 0) return fail("a name of the allow list could not be allowed for the sandbox", `${allowed}: ${said(rule)}`);
-              done += 1;
-            }
-            return null;
+            out = await allowNames(sbx, name, names, batching, { stopped });
+            if (out.refusedNow !== null) sayBatchRefused(out.refusedNow);
+            if (out.stopped) return STOPPED;
+            return out.failed === null ? null : fail("a name of the allow list could not be allowed for the sandbox", `${out.failed.target}: ${said(out.failed.result)}`);
           }
         );
       };

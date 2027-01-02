@@ -7,12 +7,12 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { labelsOf, LINUX_ARM64, LINUX_ARM64_SBX } from "../../shared/offerings";
 import { ENGINE_HOLDS } from "../../shared/reasons";
-import { BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
+import { RESULTS_STORAGE, RESULTS_STORAGE_RANGES, BUILD_GROUPS, DEFAULT_RUNNER_VERSION, githubAllowList, LICENCE_CONSTRAINT, releaseAllowList } from "../../worker/engine-config";
 import { FULL_READ_EVERY_MS, RECHECK_AFTER_MS, sandboxName, STATIC_EVERY_MS } from "../../worker/methods/sbx";
-import { INNER_ADDRESS_SOURCES, namedProbeId, runnerRest, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
+import { ALLOW_CHUNK, INNER_ADDRESS_SOURCES, namedProbeId, runnerRest, INNER_LISTENERS, parseAllowed, RELEASE_PATTERNS, ruleRemoval, SBX_UNSET, SCRIPTS, SHORT_CURL_SECONDS } from "../../worker/methods/sbx-env";
 import { VALIDATE_STEP_MS, VALIDATE_WINDOW_MS } from "../../worker/methods/sbx-probe";
 import { ownSandboxOf } from "../../worker/methods/sbx-check";
-import { HOLD_NOTES } from "../../shared/separation";
+import { blockedSentence, HOLD_NOTES } from "../../shared/separation";
 import { ENGINE_USAGE } from "../../worker/engine-cli";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -142,12 +142,13 @@ describe("a minimum of runners for one repository of a runner group", () => {
 
 /**
  * The status of a live row of the `sbx` checklist. A row is pending, or it carries what the operator reported from
- * the first run of the built worker (2027-01-01) and stays pending for the rest. No row reads passed.
+ * a run of the built worker (2027-01-01, or 2027-01-02 for a row the fifth run was the first to answer) and stays
+ * pending for the rest. No row reads passed.
  */
 const SBX_ROW_PENDING = "| **LIVE VALIDATION PENDING** |";
-const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-01; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
-/** The rows the two reports of 2027-01-01 answered in whole or in part: these, and no others. */
-const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19", "S-08", "S-25", "S-37", "B-20", "B-21", "B-22", "B-33a", "B-33b", "B-40", "B-53", "B-58"];
+const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-0[12]; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
+/** The rows the reports of 2027-01-01 and 2027-01-02 answered in whole or in part: these, and no others. */
+const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19", "S-08", "S-25", "S-37", "B-20", "B-21", "B-22", "B-33a", "B-33b", "B-40", "B-53", "B-58", "B-34", "B-43", "B-52"];
 function sbxRowStatus(row: string): "pending" | "reported" | "other" {
   const line = row.trimEnd();
   if (/PASSED|VERIFIED BY US|\bACCEPTED\b/.test(line.slice(line.lastIndexOf("| **")))) return "other";
@@ -350,7 +351,11 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect([SHORT_CURL_SECONDS, VALIDATE_STEP_MS, VALIDATE_WINDOW_MS]).toEqual([2, 15_000, 135_000]);
     expect(text).toContain("Each request inside is cut off after 2 seconds and each command after 15, so the test by data waits at most 8 seconds for the four values that must not arrive");
     expect(text).toContain("(135 seconds is only their ceiling)");
-    expect(text).toContain("per step, nothing has been measured on a real Mac yet (acceptance row B-58)");
+    // Per step: what was reported from four launches; and the form the list is made in since, which nobody has run.
+    expect(text).toContain("the \"ssh agent\" step 6.4 seconds every time (acceptance row B-58)");
+    expect(ALLOW_CHUNK).toBe(40);
+    expect(text).toContain("the worker gives it up to 40 names in one command — one command for the 25 names of the default list — and asks the tool after each whether the last name of it is allowed. The two patterns of the list go first, each in a command of its own: whether the tool takes a pattern as one of several is not known. **Nobody has run that form on a real Mac yet**");
+    expect(flat(read("specs/013-engine-runners/contracts/sbx-method.md"))).toContain("**up to 40 names in one command, as ONE argument with a comma between them and no space**");
     expect(SCRIPTS.sendShort.script).toContain(`--max-time ${SHORT_CURL_SECONDS} `);
     for (const path of ["specs/013-engine-runners/spec.md", "specs/013-engine-runners/contracts/launch-method.md", "specs/013-engine-runners/contracts/sbx-method.md", "specs/013-engine-runners/evidence/acceptance-sbx-mac.md"]) {
       expect([path, flat(read(path)).toLowerCase().includes("every sandbox is validated before it is given a runner") || flat(read(path)).toLowerCase().includes("every instance is validated before it is given a runner")]).toEqual([path, true]);
@@ -361,10 +366,10 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect(seam).toContain("within **2 s**");
     expect(seam).toContain("**135 s**");
     expect(seam).not.toContain("no job's sandbox ever gets such a rule");
-    expect(githubAllowList({ wildcards: "none" })).toHaveLength(30);
-    expect(githubAllowList({ wildcards: "actions" })).toHaveLength(25);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(51);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(46);
+    expect(githubAllowList({ wildcards: "none" })).toHaveLength(150);
+    expect(githubAllowList({ wildcards: "actions" })).toHaveLength(6);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(171);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(27);
   });
 });
 
@@ -409,8 +414,9 @@ describe("what the operator reported from the Mac is recorded as reported, and t
   });
 
   test("the guide and the security page say the same as the code: the list, the template, the folder, --force, and what is unproven", () => {
-    expect(githubAllowList({ wildcards: "actions" })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", ...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`)]);
-    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(46);
+    expect(githubAllowList({ wildcards: "actions" })).toEqual(["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", "*.blob.core.windows.net"]);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(27);
+    // Every entry of the default list is in the guide by itself, the two patterns among them.
     for (const entry of releaseAllowList({ wildcards: "actions", template: null })) expect(read("docs/engine-runners.md")).toContain(`\n${entry}\n`);
     // What a build fetches (D11, the owner's decision of 2027-01-01): the guide shows the groups as the worker holds
     // them, in one block, every name; says of each name that was not observed that it is NOT VERIFIED; and says
@@ -427,7 +433,7 @@ describe("what the operator reported from the Mac is recorded as reported, and t
       "**Every job of this kind can reach every one of these hosts**",
       "**A job can therefore send data to them.**",
       "npm and PyPI accept a package from whoever holds a token",
-      "**Log storage stays exact.**",
+      "**Log storage is a pattern, and it is open too**",
       "**The list cannot be narrowed on one host.**",
       "**A private registry is added by its name**",
       "These names were not tried from inside a sandbox",
@@ -519,18 +525,48 @@ describe("what the second review corrected in the documents: no sentence promise
     expect(flat(read("specs/013-engine-runners/plan.md"))).toContain("**one on the machine's LAN address**");
   });
 
-  test("log storage has no pattern anywhere a reader would copy it from; the exact name and the owner's decision are said", () => {
-    expect(RELEASE_PATTERNS).toEqual(["*.actions.githubusercontent.com"]);
-    for (let number = 0; number < 20; number++) expect(guideRaw).toContain(`\nproductionresultssa${number}.blob.core.windows.net\n`);
-    expect(guideRaw).not.toContain("productionresultssa20");
-    expect(guideRaw).not.toContain("\n*.blob.core.windows.net\n");
+  test("log storage is one pattern by the owner's decision, and what it opens is said; exact names, which can go stale, only with --wildcards none", () => {
+    // DECIDED by the owner on 2027-01-02: log storage is ONE pattern on the default list, the second of the list's two.
+    expect(RELEASE_PATTERNS).toEqual(["*.actions.githubusercontent.com", "*.blob.core.windows.net"]);
+    expect(guideRaw).toContain("\n*.blob.core.windows.net\n");
+    expect(guide).toContain("two parts: 27 entries in all. The first is what GitHub itself needs, 6 entries — four names and two patterns");
+    expect(guide).toContain("**Log storage is on the list by one pattern, `*.blob.core.windows.net`** — the owner's decision of 2027-01-02 (\"Yes, use the wildcard\")");
+    // What it opens is said plainly, in the guide and on the security page; and that nobody saw the tool take it.
+    expect(guide).toContain("**What the pattern opens: every storage account of that cloud, anybody's.**");
+    expect(guide).toContain("nobody has reported this second pattern tried. If the tool refuses it, no job starts");
+    const security = flat(read("SECURITY.md"));
+    expect(security).toContain("is on the default list as one pattern, `*.blob.core.windows.net` — and that pattern is every storage account of that cloud, not GitHub's.**");
+    expect(security).toContain("Why it was accepted: the other entries already allow as much");
+    expect(security).toContain("only trusted workflows are to run on this kind; and logs were being lost");
+    expect(security).toContain("GitHub's own published guidance for self-hosted runners could not be read from where this was written, so nothing here was compared with it.");
+    expect(security).toContain("the tool was never reported to take this pattern (only `*.actions.githubusercontent.com`)");
+    // `--wildcards none`: the 140 exact names, from three ranges, 171 entries — and the guide says they can go stale
+    // and names the line to look for.
+    expect(RESULTS_STORAGE_RANGES).toEqual([[0, 19], [30, 49], [100, 199]]);
+    expect(RESULTS_STORAGE).toHaveLength(140);
+    expect(releaseAllowList({ wildcards: "none", template: null }).filter((name) => name.includes("*"))).toEqual([]);
+    expect(guide).toContain("its storage as 140 exact names: `productionresultssa<number>` for each number from 0 to 19, from 30 to 49 and from 100 to 199");
+    expect(guide).toContain("The list is then 171 entries. **These names can go stale**");
+    expect(guide).toContain("what looks like GitHub's log storage … blocked in the last jobs. A job's log may be missing.");
+    expect(blockedSentence({ logStorage: 1, actionsService: 0, other: 0 })).toContain("what looks like GitHub's log storage was blocked in the last jobs. A job's log may be missing.");
+    // No storage account is written out in the guide, and no other pattern for storage is offered to copy.
+    expect(guideRaw).not.toMatch(/\nproductionresultssa\d+\.blob\.core\.windows\.net\n/);
+    // The spec records the decision in the owner's words, and the one exception it makes.
+    const spec = flat(read("specs/013-engine-runners/spec.md"));
+    expect(spec).toContain('"Do you want the wildcard?"');
+    expect(spec).toContain('→ A (**Owner**, 2027-01-02, **DECIDED**): "Yes, use the wildcard and release 0.15.2". And of exact names: "It seems like we\'re playing whack-a-mole".');
+    expect(spec).toContain("**27 in all**");
+    expect(spec).toContain("**171 in all**");
+    expect(spec).toContain("**D16's \"exact names only\" for log storage now has this one exception, by the owner's choice.**");
+    expect(spec).not.toContain("PROPOSED, awaiting the owner");
+    expect(flat(read("specs/013-engine-runners/tasks.md"))).toContain("GitHub's published guidance could not be read by any session of this project");
     expect(guideRaw).not.toContain("\nproductionresultssa*.blob.core.windows.net\n");
-    expect(guide).toContain("There is deliberately **no pattern** for them");
+    expect(guide).toContain("Other patterns for storage, such as `productionresultssa*`, are not accepted in either mode.");
     expect(guide).toContain("It does not call such a name GitHub's and does not print the command to allow it");
     expect(guide).toContain("**`release-assets.githubusercontent.com` is on the list by the owner's decision**");
     expect(guide).toContain("a job can fetch any public release file of any repository");
     expect(security).toContain("is on a job's list by the owner's decision, by its exact name");
-    expect(security).toContain("There is no pattern for log storage on any list");
+    expect(security).toContain("The list has two patterns, both the release's own, and no command of the worker can allow any other (`productionresultssa*.blob.core.windows.net`, say, is refused)");
     expect(method).toContain("**`release-assets.githubusercontent.com` is on it — the owner's decision**");
     expect(method).toContain("**There is no pattern for log storage**");
     expect(read("specs/013-engine-runners/tasks.md")).toContain("30. (Decided by the owner, 2026-12-30: `release-assets.githubusercontent.com` is on the default list, by its exact name.)");
@@ -915,7 +951,65 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(ownSandboxOf({ scope: "global", applies_to: "all" })).toBeNull();
     for (const text of [read("specs/013-engine-runners/contracts/sbx-method.md"), read("SECURITY.md"), read("docs/engine-runners.md")]) expect(text.replace(/\s+/g, " ")).toContain("the plain name in `sandbox_id`");
     // The lines a launch says of its steps are in the guide in the worker's own form.
-    expect(read("docs/engine-runners.md")).toContain("<runner>: sandbox step: 46 of 46 allow rule(s), 22.0 s");
+    expect(read("docs/engine-runners.md")).toContain("<runner>: sandbox step: 27 of 27 allowed name(s), 4 command(s), 2.0 s");
+  });
+
+  test("the fifth run — the first real jobs that pass — is recorded as reported: what was not received is said, and the rows follow", () => {
+    const fifth = read("specs/013-engine-runners/evidence/live-run-2027-01-02-fifth.md");
+    expect(fifth).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-02; not verified by us\.\*\*/m);
+    expect(fifth).toContain("This project observed none of it.");
+    expect(fifth).toContain("the operator's full report has not.");
+    expect(fifth).toContain("**none of that was run against a real `sbx` either.**");
+    expect(fifth).not.toMatch(/\b[Ww]e (saw|observed|measured|verified)\b|\bPASSED\b|\bVERIFIED BY US\b/);
+    for (const heading of ["## As reported", "### Reported as not run", "### Reported as not shown", "## Read from the code (this project's own reading; nothing here was observed on a Mac)", "## What the build did with it (none of it run against a real `sbx` by this project)", "## To learn next"]) {
+      expect([heading, fifth.includes(heading)]).toEqual([heading, true]);
+    }
+    // No mark of a real host: it is written `<mark>` wherever it is written at all.
+    expect(fifth).not.toMatch(/rm-[0-9a-f]{8}-/);
+    // The figures, as they were reported.
+    for (const figure of ["18.6 s | 20.8 s | 19.3 s | 19.2 s", "36.9 s | 37.6 s | 37.0 s | 36.0 s", "6.4 s | 6.4 s | 6.4 s | 6.4 s", "`productionresultssa30.blob.core.windows.net`", "numbers **0 to 19, 30 to 49 and 100 to 199**", "`memory.swap.max` reads **`max`**, not `0`", "**The form with several names was not tried.**"]) {
+      expect([figure, fifth.includes(figure)]).toEqual([figure, true]);
+    }
+    expect(read("specs/013-engine-runners/evidence/README.md")).toContain("[live-run-2027-01-02-fifth.md](./live-run-2027-01-02-fifth.md) | **REPORTED by the operator, 2027-01-02; not verified by us**");
+    const rows = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n");
+    for (const id of ["S-08", "S-25", "S-26", "S-37", "B-03", "B-13", "B-19", "B-20", "B-21", "B-22", "B-33a", "B-34", "B-40", "B-41", "B-43", "B-47", "B-52", "B-53", "B-58"]) {
+      const row = rows.find((line) => line.startsWith(`| ${id} |`))!;
+      expect([id, row.includes("**The fifth run** (2027-01-01 and 02, server and workers 0.15.1; [live-run-2027-01-02-fifth.md](./live-run-2027-01-02-fifth.md); REPORTED by the operator — the full report has not been received; not verified by us)"), /The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/.test(row)]).toEqual([id, true, true]);
+    }
+  });
+
+  test("after the fifth run no document says that no job ran on a real machine, and none says more than was reported", () => {
+    const guide = flat(read("docs/engine-runners.md"));
+    expect(guide).toContain("> **Experimental. Not validated live.** Everything in this chapter was built and tested against a");
+    expect(guide).toContain("real jobs were reported to run to their end and pass in a");
+    expect(guide).toContain("(2027-01-01 and 02) — reported, and not observed by this project.");
+    expect(guide).toContain("no row of it is accepted; the rows a");
+    const security = flat(read("SECURITY.md"));
+    expect(security).toContain("**This kind is experimental and has not been validated live.**");
+    expect(security).toContain("this project observed none of it, and no row of the by-hand checklist is accepted.");
+    // The two statements of how log storage is listed no longer contradict each other, and the known gap is said.
+    expect(security).not.toContain("the one name a run recorded");
+    expect(security).toContain("what the second of them opens is in the next paragraph");
+    expect(security).toContain("two real jobs passed and lost their logs to accounts that were not listed (numbers 9 and 30, reported)");
+    const notes = flat(read("docs/deploy/standalone.md"));
+    for (const text of [guide, security, notes, flat(read("README.md"))]) expect(text).not.toMatch(/has not run a job on a real machine|not yet run on a real machine/);
+    expect(notes).toContain("The kind is still experimental and not validated live. Real jobs were reported by the operator to pass in a sandbox on this release, on one Mac");
+  });
+
+  test("the tool's own images that pile up are said to be the operator's to remove, and no command is given that nobody reported", () => {
+    const guide = flat(read("docs/engine-runners.md"));
+    expect(guide).toContain("**Each rebuild of the template was reported (2027-01-02) to leave one more of them**");
+    expect(guide).toContain("you may remove them by hand with the tool's own command if you wish. Which command that is has not been confirmed for these images — `sbx template rm <repository:tag> --force` was reported to work for the worker's own template only");
+    expect(guide).toContain("**The worker never removes it**");
+  });
+
+  test("the guide says, as reported, that the sandbox's engine enforces no swap limit, and what that means for a job", () => {
+    const guide = flat(read("docs/engine-runners.md"));
+    expect(guide).toContain("as reported by the operator from a workflow that probes the engine inside a sandbox (2027-01-02, `sbx` 0.57.0; not verified by us)");
+    expect(guide).toContain("the sandbox's engine does not enforce a swap limit.**");
+    expect(guide).toContain("a container's `memory.swap.max` reads `max`, not `0`");
+    expect(guide).toContain("The sandbox has no swap at all (`/proc/swaps` is empty)");
+    expect(guide).toContain("**a job that asserts that `memory.swap.max` is `0` fails there**");
   });
 
   test("the shapes of the third run are recorded as reported, in a file of their own: what was not captured is said, and the rows and the documents follow", () => {

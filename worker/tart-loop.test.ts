@@ -260,6 +260,8 @@ describe("the owner turns macOS guests on", () => {
     c.out.length = 0;
     await main(["status"], c.io);
     expect(c.output()).toContain("macOS guests: at most 1 at once; image running-man-macos; guests recorded: 0");
+    // And its kind is named where the machine says what it offers, after its containers.
+    expect(c.out.find((line) => line.startsWith("Offers: "))).toMatch(/^Offers: (linux\/arm64\/docker-container, )?macos\/arm64\/tart-vm/);
 
     // A guest of this worker is still recorded: disable allows no further one and keeps what is needed to remove it.
     await writePrivate(c.io.home, ledgerPath(c.io.home), { vms: [{ vmName: guestName("rnr_stillrunning001"), runnerId: "rnr_stillrunning001", hostId: null, createdAt: 1, startedAt: 2 }] });

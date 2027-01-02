@@ -94,7 +94,9 @@ running-man-worker check
 Each line shows one check and what was measured. After them come the user the
 image runs as, what each runner is given, and what this Mac offers
 (`Offers: linux/arm64/docker-container`), which is what it reports to the
-server; the last line is the verdict. It pulls the default runner
+server — followed by every kind you turned on here, such as
+`linux/arm64/sbx-sandbox` or `macos/arm64/tart-vm`, which is offered held
+or not; `status` prints the same line — and the last line is the verdict. It pulls the default runner
 image (Running Man's [runner image](./runner-image.md) of the worker's own
 version) if it is absent, so the first run takes a while. Do this before your first
 start: a start must be claimed within 2 minutes, including any pull.

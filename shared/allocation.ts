@@ -229,3 +229,24 @@ export function allocate(input: AllocationInput): Allocation {
 
   return { add, withdraw, want };
 }
+
+/**
+ * How many runners the targets ask of one host offering in all, once everything has settled: what `allocate`
+ * would hold there — busy and standing together — and so the number a pool's "ready" is to be compared with.
+ * A pool that may hold more than this is not starting anything for the rest: every target is at its maximum,
+ * and the slots beyond are free (for a scale set's job, where there is one).
+ *
+ * By the same rule as `allocate`: a target that is served and can be reached asks for as many as its maximum
+ * allows (no maximum: as many as there are), and never fewer than are running its jobs now; one that cannot be
+ * reached keeps what it holds; one that may not be served keeps only its running jobs. Never more than
+ * `capacity`. (A test holds the two to each other.)
+ */
+export function askedInAll(capacity: number, targets: ReadonlyArray<Pick<AllocationTarget, "serving" | "frozen" | "max" | "busy"> & { standing: number }>): number {
+  let asked = 0;
+  for (const target of targets) {
+    if (target.frozen) asked += target.busy + target.standing;
+    else if (!target.serving) asked += target.busy;
+    else asked += target.max === null ? Infinity : Math.max(target.max, target.busy);
+  }
+  return Math.max(0, Math.min(capacity, asked));
+}

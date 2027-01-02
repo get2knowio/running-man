@@ -23,6 +23,8 @@ interface Sandbox {
   /** The template it was made from; null: the stock kit. */
   from?: string | null;
   rules: Set<string>;
+  /** The names that were allowed together by ONE command, where the tool keeps such a command as one rule (`commaList` "one"). */
+  together?: string[][];
   /** The folder it was given, and the directory the command was run in. */
   ws: string | null;
   cwd: string | undefined;
@@ -181,6 +183,23 @@ export class FakeSbxMac extends FakeMac {
   lsFails = false;
   runFails: string | null = null;
   allowFails: string | null = null;
+  /**
+   * What the tool does with several names in ONE `policy allow`, as one argument with commas (issue #324). Its
+   * help was REPORTED (2027-01-02) to say "RESOURCES is a comma-separated list of hostnames, domains, IP
+   * addresses, or CIDR prefixes"; the form was not tried, and HOW such a command is kept was not reported:
+   *
+   *   "several"  a rule for each name, listed and taken away each by itself — THE DEFAULT HERE. Not because it is
+   *              the likelier (a listed rule has a `resources` list, and a removal prints `resources=`, which
+   *              would fit one rule as well): because it is what this stand-in has always listed, one entry for
+   *              each name, so every test written before keeps testing what it tested. Nobody has seen either.
+   *   "one"      one rule whose `resources` holds all of them. Asking about one name of it answers "allowed";
+   *              taking ONE of its names away is refused here (assumed — the worst case for a reader: nothing
+   *              in the worker may depend on it).
+   *   "refused"  the tool does not take a comma at all: exit 1, nothing allowed (the words are ours).
+   *   "first"    exit 0, and only the first name is allowed: a tool that says yes and did less.
+   *   "literal"  exit 0, and the whole text is kept as one name, which matches nothing.
+   */
+  commaList: "several" | "one" | "refused" | "first" | "literal" = "several";
   downloadFails = false;
   elf = " b7 00\n";
   /** What `uname -m` says inside a sandbox. */
@@ -202,6 +221,8 @@ export class FakeSbxMac extends FakeMac {
   listenerOutlivesSession = false;
   /** Every rule in the order it was made, as `<sandbox> <target>`; and the rules a sandbox had when it fetched its runner. */
   ruleOrder: string[] = [];
+  /** The names each `policy allow` that was accepted carried, one entry for each command. */
+  allowCommands: string[][] = [];
   rulesAtDownload: string[] = [];
 
   /** Whether a saved template holds the runner. */
@@ -330,7 +351,14 @@ export class FakeSbxMac extends FakeMac {
       }
       case "policy":
         if (second === "ls") {
-          const scoped = this.listsScopedRules ? [...this.sandboxes].flatMap(([sandbox, { rules }]) => [...rules].map((name) => ({ name, resource_type: "network", decision: "allow", resources: [name], actions: ["net:connect:tcp", "net:connect:udp"], ...(this.scopedRuleShape === "reported" ? { scope: `sandbox:${sandbox}`, applies_to: `sandbox:${sandbox}`, sandbox_id: sandbox } : { scope: "sandbox", applies_to: sandbox }), origin: "local", layer: "local", status: "active", editable: true }))) : [];
+          // One entry for each name; and one entry for all the names one command allowed together, where the tool
+          // keeps them so (`commaList` "one": its `name` is then a word of the tool's own, here the rule's id).
+          const entries = ({ rules, together = [] }: Sandbox): Array<{ name: string; resources: string[] }> => {
+            const kept = together.map((group) => group.filter((name) => rules.has(name))).filter((group) => group.length > 0);
+            const grouped = new Set(kept.flat());
+            return [...kept.map((group) => ({ name: RULE_ID, resources: group })), ...[...rules].filter((name) => !grouped.has(name)).map((name) => ({ name, resources: [name] }))];
+          };
+          const scoped = this.listsScopedRules ? [...this.sandboxes].flatMap(([sandbox, made]) => entries(made).map(({ name, resources }) => ({ name, resource_type: "network", decision: "allow", resources, actions: ["net:connect:tcp", "net:connect:udp"], ...(this.scopedRuleShape === "reported" ? { scope: `sandbox:${sandbox}`, applies_to: `sandbox:${sandbox}`, sandbox_id: sandbox } : { scope: "sandbox", applies_to: sandbox }), origin: "local", layer: "local", status: "active", editable: true }))) : [];
           return this.ok(blank("policy ls") ? "" : JSON.stringify(this.policyRaw ?? { rules: [...this.policy, ...scoped] }));
         }
         // As reported: an object whose `blocked` lists what was refused.
@@ -356,6 +384,8 @@ export class FakeSbxMac extends FakeMac {
           if (args[5] !== "--resource" || args[6] === undefined) return this.fail(`error: unexpected argument "${args[5]}": the sandbox name is no longer positional.\n  try: (a suggestion of the tool's; its words were not reported)`);
           if (this.rmRefused !== null) return this.fail(this.rmRefused);
           // Without `--force`, and with no terminal, the tool keeps the rule (reported; what it prints then was not).
+          // NOT reported, assumed: one name of a rule that holds several cannot be taken away by itself.
+          if (this.sandboxes.get(args[4]!)?.together?.some((group) => group.length > 1 && group.includes(args[6]!))) return this.fail(`(assumed, not reported) error: no rule with exactly resources=${args[6]}`);
           const removes = args.includes("--force") && !this.ruleStays;
           if (removes) this.sandboxes.get(args[4]!)?.rules.delete(args[6]!);
           this.ruleOrder.push(`${args[4]} -${args[6]}`);
@@ -367,9 +397,22 @@ export class FakeSbxMac extends FakeMac {
           const [name, target] = [args[4]!, args[5]!];
           const sandbox = this.sandboxes.get(name);
           if (!sandbox) return this.fail(`no sandbox named ${name}`);
-          if (this.allowFails !== null && target === this.allowFails) return this.fail(`cannot allow ${target}`);
+          const targets = target.split(",");
+          if (this.allowFails !== null && targets.includes(this.allowFails)) return this.fail(`cannot allow ${this.allowFails}`);
+          if (targets.length > 1) {
+            // Several names in one argument: the form of the tool's help, which nobody was reported to have tried.
+            if (this.commaList === "refused") return this.fail(`(assumed, not reported) error: invalid resource "${target}"`);
+            if (this.commaList === "literal") sandbox.rules.add(target);
+            else for (const one of this.commaList === "first" ? targets.slice(0, 1) : targets) sandbox.rules.add(one);
+            if (this.commaList === "one") (sandbox.together ??= []).push(targets);
+            for (const one of targets) this.ruleOrder.push(`${name} ${one}`);
+            this.allowCommands.push(targets);
+            // Not reported for several names: the line reported for one, with all of them.
+            return this.ok(`Added rule ${RULE_ID} to policy local (scope: sandbox:${name}): ${target} [tcp]\n`);
+          }
           sandbox.rules.add(target);
           this.ruleOrder.push(`${name} ${target}`);
+          this.allowCommands.push(targets);
           // Reported 2027-01-01: exit 0 and this line.
           return this.ok(`Added rule ${RULE_ID} to policy local (scope: sandbox:${name}): ${target} [tcp]\n`);
         }
@@ -398,7 +441,7 @@ export class FakeSbxMac extends FakeMac {
         const template = args.includes("--template") ? args[args.indexOf("--template") + 1]! : null;
         const last = args.at(-1)!;
         // `create` with no path shares no folder (reported); `run` with a path shares that folder.
-        this.sandboxes.set(name, { running: verb === "run", started: verb === "run", from: template, rules: new Set(), ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: template !== null && (this.saved.get(template) ?? true), listener: false, job: false, inner: null });
+        this.sandboxes.set(name, { running: verb === "run", started: verb === "run", from: template, rules: new Set(), together: [], ws: last === "shell" ? null : last, cwd: options.cwd, hasRunner: template !== null && (this.saved.get(template) ?? true), listener: false, job: false, inner: null });
         // The tool's cache of the stock kit (reported 2027-01-01): any sandbox made from the stock kit brings it
         // back, and it is one image however many are made.
         if (this.kitAt === "create" && template === null && !this.noKit && !this.kits.some((kit) => kit.id.startsWith("sha256:k"))) {
