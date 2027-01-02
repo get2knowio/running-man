@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { allocate, HYSTERESIS_MS, MAX_MOVES, type AllocationInput, type AllocationTarget, type Move } from "./allocation";
+import { allocate, askedInAll, HYSTERESIS_MS, MAX_MOVES, type AllocationInput, type AllocationTarget, type Move } from "./allocation";
 
 let serial = 0;
 const runners = (n: number, pending = false, createdAt = 0) =>
@@ -387,6 +387,49 @@ describe("properties over random pools", () => {
         expect(w.targets.map((t) => t.busy), `seed ${seed}`).toEqual(busyBefore);
         expect(occupied(w), `seed ${seed} round ${round}`).toBeLessThanOrEqual(Math.max(w.capacity, start));
       }
+    }
+  });
+});
+
+describe("how many runners the targets ask for in all (issue #323)", () => {
+  const asked = (capacity: number, targets: AllocationTarget[]) => askedInAll(capacity, targets.map((t) => ({ ...t, standing: t.standing.length })));
+
+  test("a maximum of 1 on two slots asks for one; no maximum asks for all there is", () => {
+    expect(asked(2, [target("a", 1, { max: 1, idle: 1 })])).toBe(1);
+    expect(asked(2, [target("a", 1, { max: 1 }), target("b", 2, { max: 1 })])).toBe(2);
+    expect(asked(4, [target("a", 1, { max: 1 }), target("b", 2, { max: 2 })])).toBe(3);
+    expect(asked(2, [target("a", 1, { max: 1 }), target("b", 2)])).toBe(2);
+    expect(asked(2, [target("a", 1, { max: 0 })])).toBe(0);
+    expect(asked(2, [])).toBe(0);
+  });
+
+  test("a target that is not served asks for nothing but its running jobs; one that cannot be reached keeps what it holds", () => {
+    expect(asked(4, [target("a", 1, { max: 2, serving: false, idle: 1, busy: 1 }), target("b", 2, { max: 1 })])).toBe(2);
+    expect(asked(4, [target("a", 1, { max: 3, frozen: true, idle: 1, busy: 1 }), target("b", 2, { max: 1 })])).toBe(3);
+    // More jobs running than a maximum that was lowered since: they are what it holds.
+    expect(asked(4, [target("a", 1, { max: 1, busy: 2 })])).toBe(2);
+  });
+
+  test("it is what the allocation itself settles at: busy, what is kept, and what each is to hold", () => {
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    for (let round = 0; round < 400; round++) {
+      const capacity = 1 + random(6);
+      const targets: AllocationTarget[] = [];
+      let room = capacity;
+      for (let i = 0; i < 1 + random(4); i++) {
+        const max = random(3) === 0 ? null : random(4);
+        const busy = Math.min(room, max === null ? random(2) : random(max + 1));
+        room -= busy;
+        const idle = Math.min(room, max === null ? random(3) : random(Math.max(1, max - busy + 1)));
+        room -= idle;
+        const state = random(6);
+        targets.push(target(`t${i}`, i, { max, busy, idle, min: random(3), waiting: random(3), oldestWaitingAt: 1, serving: state !== 0, frozen: state === 1 }));
+      }
+      const settled = allocate(input(capacity, targets));
+      const kept = targets.reduce((sum, t) => sum + t.busy + (t.frozen ? t.standing.length : 0), 0);
+      const want = [...settled.want.values()].reduce((sum, n) => sum + n, 0);
+      expect([round, asked(capacity, targets)]).toEqual([round, Math.min(capacity, kept + want)]);
     }
   });
 });

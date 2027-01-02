@@ -26,6 +26,14 @@ export interface PoolStatusInput {
   drainedConfirmedAt: number | null;
   target: number;
   effective: number;
+  /**
+   * How many runners of this kind what is served asks for here in all, by its maximums (`askedInAll`,
+   * shared/allocation.ts), when that is fewer than `effective`: the pool is then full at this number, and the
+   * slots beyond it are free and not "starting" (issue #323). Left out, or null: as many as `effective`.
+   */
+  asked?: number | null;
+  /** Whether scale sets are on: what a slot left free is said to be free for. */
+  scaleSets?: boolean;
   occupied: number;
   actual: { starting: number; idle: number; busy: number };
   nextLaunchAt: number | null;
@@ -91,11 +99,20 @@ export function poolStatus(pool: PoolStatusInput): { status: PoolStatus; sentenc
   }
   if (pool.actual.busy > 0) return { status: "busy", sentence: `Busy — ${pool.actual.busy} of ${pool.target} running a job.` };
   const ready = pool.actual.idle + pool.actual.busy;
-  if (ready < pool.effective) {
+  // What "ready" is compared with: the standing runners that are asked for — never the slots the kind may hold
+  // here when what is served asks for fewer. Where it asks for as many, the sentences are as they always were.
+  const fewer = pool.asked != null && pool.asked < pool.effective;
+  const wanted = fewer ? pool.asked! : pool.effective;
+  if (ready < wanted) {
     const held = pool.holdSentence ? ` ${pool.holdSentence}` : "";
-    return { status: "starting", sentence: `Starting — ${ready} of ${pool.target} ready.${held}` };
+    return { status: "starting", sentence: `Starting — ${ready} of ${fewer ? wanted : pool.target} ready.${held}` };
   }
-  return { status: "idle", sentence: `Idle — ${pool.target} ready.` };
+  if (!fewer) return { status: "idle", sentence: `Idle — ${pool.target} ready.` };
+  const free = pool.effective - wanted;
+  return {
+    status: "idle",
+    sentence: `Idle — ${ready} ready. What is served asks for ${wanted} of the ${pool.target} wanted here, by the maximum of each repository or organization: ${free === 1 ? "the other slot is" : `the other ${free} slots are`} left free${pool.scaleSets ? " for a scale set's job" : ""}, and nothing more is started.`,
+  };
 }
 
 export interface DisplayRunner {
@@ -150,10 +167,15 @@ export function agreement(input: {
   inventoryAt: number | null;
   containers: number | null;
   wanted: number;
+  /**
+   * The most the host may rightly list, where that is more than `wanted`: slots that no standing runner is
+   * asked for may hold a scale set's runner, or nothing (issue #323). Left out: exactly `wanted`.
+   */
+  most?: number;
 }): Agreement {
   if (!input.inContact || !input.reconciled) return "unconfirmed";
   if (input.inventoryAt === null || input.containers === null || input.inventoryAt <= input.desiredChangedAt) return "pending";
-  return input.containers === input.wanted ? "confirmed" : "pending";
+  return input.containers >= input.wanted && input.containers <= Math.max(input.wanted, input.most ?? input.wanted) ? "confirmed" : "pending";
 }
 
 /** The three counts, each from its own source; one that is missing or out of date is null, never substituted. */

@@ -206,6 +206,12 @@ export interface CapacityView {
   everEnabled: boolean;
   target: number;
   effective: number;
+  /**
+   * How many runners of this kind what is served asks for here in all, by the maximum of each repository or
+   * organization, when that is fewer than `effective` (issue #323): the pool is full at this number and starts
+   * nothing for the slots beyond it. Absent when it asks for as many as the pool may hold.
+   */
+  asked?: number;
   localMax: number;
   /**
    * Wanted runners that are not started for now because runners of the host's other kinds, which are finishing,

@@ -58,6 +58,8 @@ import { jobSeen } from "../db/jobs";
 import { getTarget, listRepositories, listTargets, reachedThrough, targetOfRepo } from "../db/targets";
 import { listActiveRunners } from "../db/runners";
 import { groupMoveOf, isPrimaryTarget, isSingle, placeOfTarget, targetStatus } from "./targets";
+import { askedInAll } from "../../shared/allocation";
+import { ofScaleSet } from "./scale-set-runners";
 import { placeOf, repoName } from "./lifecycle";
 import { placeKey, type ListedRunner, type Where } from "../github/client";
 import { engineHold, engineHoldNote, holdTextOf, hostMaximum, isLaunchable, offeringStates, sharesOf, toDemand, type OfferingState } from "./offerings";
@@ -391,6 +393,9 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
   const count = (...states: Runner["state"][]) => slots.filter((r) => states.includes(r.state)).length;
   const actual = { starting: count("requested", "verifying", "starting"), idle: count("waiting"), busy: count("busy") };
   const effective = launchable && capacity.enabled ? Math.min(capacity.target, share) : 0;
+  // What the standing runners are asked for, where that is fewer than the pool may hold (issue #323): read, never stored.
+  const inAll = effective > 0 ? askedOf(core, host, key, effective) : null;
+  const asked = inAll !== null && inAll < effective ? inAll : null;
   const waitingOnOthers = launchable && capacity.enabled ? heldBack(hostMaximum(host), offeringStates(core.db, host.id).map(toDemand), key) : null;
   // The most the operator may ask of this offering: its own maximum and the host's.
   const localMax = Math.min(hostMaximum(host), state.reported.offeringMax ?? hostMaximum(host));
@@ -491,6 +496,8 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     drainedConfirmedAt: capacity.drainedConfirmedAt,
     target: capacity.target,
     effective,
+    asked,
+    scaleSets: core.scaleSetPort !== null,
     occupied: slots.length,
     actual,
     nextLaunchAt: capacity.nextLaunchAt,
@@ -511,6 +518,7 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
     everEnabled: capacity.everEnabled,
     target: capacity.target,
     effective,
+    ...(asked === null ? {} : { asked }),
     localMax,
     ...(waitingOnOthers ? { heldBack: waitingOnOthers } : {}),
     occupied: slots.length,
@@ -536,9 +544,38 @@ export function capacityView(core: Core, host: Host, state: OfferingState, share
       desiredChangedAt: capacity.updatedAt,
       inventoryAt: host.inventoryReportedAt,
       containers,
-      wanted: effective,
+      // Where fewer standing runners are asked for than the pool may hold, the slots beyond may hold a scale set's runner, or nothing.
+      wanted: asked ?? effective,
+      most: effective,
     }),
   };
+}
+
+/**
+ * How many runners what is served asks of one host offering in all (`askedInAll`): from each target's maximum,
+ * whether it is served now, and what it holds here — the figures the pool's own step gives the allocation
+ * (`src/core/capacity.ts`). Null while there is one repository served on its own, which has no maximum.
+ */
+function askedOf(core: Core, host: Host, offering: string, capacity: number): number | null {
+  if (isSingle(core)) return null;
+  const now = core.clock.now();
+  const held = new Map<string, { busy: number; standing: number }>();
+  // A scale set's runner is nobody's standing runner, and one that has ended or is leaving holds nothing.
+  for (const runner of listSlotRunners(core.db, host.id, offering)) {
+    if (ofScaleSet(runner) || runner.targetId === null || isTerminal(runner.state) || runner.retireRequestedAt !== null) continue;
+    const mine = held.get(runner.targetId) ?? { busy: 0, standing: 0 };
+    if (runner.state === "busy") mine.busy++;
+    else mine.standing++;
+    held.set(runner.targetId, mine);
+  }
+  return askedInAll(
+    capacity,
+    listTargets(core.db).map((target) => {
+      const status = targetStatus(core, target);
+      const delayed = target.nextLaunchAt !== null && now < target.nextLaunchAt;
+      return { serving: status.serving || status.unknown, frozen: status.unknown || (status.serving && delayed), max: target.max, ...(held.get(target.id) ?? { busy: 0, standing: 0 }) };
+    })
+  );
 }
 
 /** A container the host lists counts for the offering its runner was started for; one with no record of this host, for each. */
@@ -786,7 +823,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     pool: {
       hosts: hosts.length,
       hostCeiling: HOST_CEILING,
-      runners: { wanted: sum((c) => c.effective), idle: sum((c) => c.actual.idle), busy: sum((c) => c.actual.busy) },
+      runners: { wanted: sum((c) => c.asked ?? c.effective), idle: sum((c) => c.actual.idle), busy: sum((c) => c.actual.busy) },
     },
     runners,
     recentRunners: listEndedRunners(core.db, RECENT_LIMIT).map((runner) => runnerView(core, runner)),
@@ -794,7 +831,7 @@ export function buildSnapshot(core: Core, operator: string): Snapshot {
     notServed: notServedView(core),
     ...(scaleSets ? { scaleSets } : {}),
     // The whole landscape, from the very hosts, runners and targets above: the header and the lists cannot disagree.
-    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.effective), ...(scaleSets ? { scaleSets } : scaleSetsLeft.length > 0 ? { scaleSetsLeft } : {}) }),
+    landscape: landscapeView(core, { hosts, runners, targets, cloud, lastRevocation: revocation, wanted: sum((c) => c.asked ?? c.effective), ...(scaleSets ? { scaleSets } : scaleSetsLeft.length > 0 ? { scaleSetsLeft } : {}) }),
   };
 }
 

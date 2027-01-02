@@ -87,6 +87,21 @@ describe('a host as one row', () => {
     expect(text.queryByRole('button')).toBeNull()
   })
 
+  // Issue #323: a slot that what is served asks no standing runner for is spare, not wanted — and the card says why in the server's own sentence.
+  it('a host of two slots whose targets ask for one: the second slot is drawn spare, and the card says it is idle', () => {
+    const sentence = "Idle — 1 ready. What is served asks for 1 of the 2 wanted here, by the maximum of each repository or organization: the other slot is left free for a scale set's job, and nothing more is started."
+    const capacity = { enabled: true, everEnabled: true, status: 'idle' as const, target: 2, effective: 2, sentence, actual: { starting: 0, idle: 1, busy: 0 } }
+    const marks = () => [...row('Build Mac').querySelector('.slots')!.children].map((slot) => slot.className.replace('slot ', '').trim())
+    show(snapshot({ hosts: [hostView({ maximum: { value: 2, setOn: 'host', known: true }, capacity: capacityView({ ...capacity, asked: 1 }) })] }))
+    expect(marks()).toEqual(['slot-idle', ''])
+    expect(within(row('Build Mac')).getByText('idle')).toHaveClass('status-success')
+    expect(screen.getByText(sentence)).toBeInTheDocument()
+    cleanup()
+    // Asked for both, and one is not there yet: the second is drawn as wanted, as before.
+    show(snapshot({ hosts: [hostView({ maximum: { value: 2, setOn: 'host', known: true }, capacity: capacityView({ ...capacity, status: 'starting', sentence: 'Starting — 1 of 2 ready.' }) })] }))
+    expect(marks()).toEqual(['slot-idle', 'slot-wanted'])
+  })
+
   // 0.8.1: the meter of slots is one track of filled segments, and what it shows is in words beside it and on it.
   it.each([1, 2, 4, 8])('a drained host of %i slots shows one meter of that many spare segments, none of them an outlined box, with the words beside it', (maximum) => {
     show(snapshot({ hosts: [hostView({ maximum: { value: maximum, setOn: 'host', known: true }, capacity: capacityView({ enabled: false, status: 'stopped', actual: { starting: 0, idle: 0, busy: 0 } }) })] }))
