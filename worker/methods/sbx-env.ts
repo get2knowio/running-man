@@ -297,12 +297,14 @@ export const LOCAL_ENDINGS: readonly string[] = [".localhost", ".local", ".inter
 export const isAllowName = (name: string): boolean =>
   name.length <= 253 && HOST_NAME.test(name) && /^[a-z][a-z0-9-]*$/.test(name.split(".").at(-1)!) && !LOCAL_ENDINGS.some((ending) => name.endsWith(ending));
 /**
- * The only pattern there is: this release's own, under a domain that is GitHub's. Reported accepted and matching
- * (P-SBX-21); its `*` stands for one label and never for a dot. The owner adds names, never patterns. There is
- * deliberately no pattern for log storage: `productionresultssa*.blob.core.windows.net` would also match a
- * storage account that anybody registered under such a name.
+ * The only patterns there are: this release's own two (worker/engine-config.ts `ACTIONS_PATTERN`,
+ * `STORAGE_PATTERN`). The first is under a domain that is GitHub's alone, and was reported accepted and matching
+ * (P-SBX-21). The second — GitHub's results storage, by the owner's decision of 2027-01-02 — covers every
+ * storage account of that cloud, and was NOT reported tried. A `*` stands for one label and never for a dot.
+ * A pattern is run only when it is exactly one of these, and only in a command of its own: never as one of
+ * several (whether the tool takes a pattern inside a comma list is not known). The owner adds names, never patterns.
  */
-export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent.com"];
+export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent.com", "*.blob.core.windows.net"];
 /**
  * How many names of the allow list one `policy allow` command carries at most (`allowNames`, below). The tool's
  * help was REPORTED (2027-01-02, sbx 0.57.0; not seen by this project, and the form was not tried) to say
@@ -427,10 +429,12 @@ export function sbxRefusal(args: readonly string[], scope: SbxScope): string | n
         if (port !== undefined) return (PROBE_REST.test(tail) || runnerOfRest(tail) !== null) && scope.loopback.get(name)?.has(Number(port)) ? null : "the host's loopback is allowed only to a sandbox under test, for the port of its test's own listener";
         // One name or pattern of the list; or several in ONE argument, with a comma between them (`allowArgs`; the
         // tool's help, REPORTED 2027-01-02: "RESOURCES is a comma-separated list of hostnames, domains, IP addresses,
-        // or CIDR prefixes"). Each part is judged by itself, exactly as a single target is: a whole host name or this
-        // release's own pattern — so no space, no empty part, no address, no port, no `localhost`. No part twice, and
-        // no more parts than `ALLOW_CHUNK`.
+        // or CIDR prefixes"). A single target is a whole host name or exactly one of this release's own patterns.
+        // Of several, each part is a whole host name — so no space, no empty part, no address, no port, no
+        // `localhost` — and NEVER a pattern: a pattern goes in a command of its own. No part twice, and no more
+        // parts than `ALLOW_CHUNK`.
         const parts = target.split(",");
+        if (parts.length > 1 && parts.some((part) => part.includes("*"))) return "a pattern is allowed by a command of its own, never as one of several";
         if (parts.length > ALLOW_CHUNK) return `at most ${ALLOW_CHUNK} names of the allow list in one command`;
         if (new Set(parts).size !== parts.length) return "a name twice in one command";
         return parts.every((part) => isAllowName(part) || RELEASE_PATTERNS.includes(part)) ? null : "not a name for the allow list";
@@ -601,7 +605,7 @@ export interface Allowed {
  * was never reported tried, so nothing is taken on trust:
  *
  *  - a command with several names that exits non-zero is "refused";
- *  - one that exits 0 is asked about: `policy check` for the LAST plain name it carried, and only the tool's
+ *  - one that exits 0 is asked about: `policy check` for the LAST name it carried, and only the tool's
  *    explicit "allowed" counts. A tool that kept the first name only, or kept the whole text as one name, would
  *    otherwise pass the outgoing test (which asks for `github.com`, the first name of the list) with most of the
  *    list missing. The question reads the same whether the tool keeps one rule with several resources or several
@@ -613,8 +617,10 @@ export interface Allowed {
  * (`refusedNow`) for this machine's log. If a name is not taken by a command of its own either, that is a failure
  * of the launch as it always was, and nothing is remembered: it says nothing about the form.
  *
- * `fallback: false` (a full check's stand-in, which needs no list): the form is tried and judged, and nothing is
- * made one by one.
+ * A PATTERN of the list is never one of several: each goes first, in a command of its own.
+ *
+ * `fallback: false` (a full check's stand-in, which needs no list): the form is tried and judged, and no name is
+ * made one by one; the patterns are, as for a job, so that a tool which refuses one is found by a check.
  */
 export async function allowNames(sbx: Sbx, name: string, names: readonly string[], memory: AllowMemory, options: SbxOptions & { fallback?: boolean; stopped?: AbortSignal } = {}): Promise<Allowed> {
   const { fallback, stopped, ...ask } = options;
@@ -636,16 +642,21 @@ export async function allowNames(sbx: Sbx, name: string, names: readonly string[
     }
     return true;
   };
-  for (let at = 0; at < names.length; at += ALLOW_CHUNK) {
+  // Patterns first, each by a command of its own, whatever is known of the form: whether the tool takes a pattern
+  // as one of several was never reported, and one of the two (`*.blob.core.windows.net`) was never reported
+  // tried at all — so a tool that refuses it fails here, at once, with its own words (`failed`).
+  if (!(await single(names.filter((target) => target.includes("*"))))) return out;
+  const plain = names.filter((target) => !target.includes("*"));
+  for (let at = 0; at < plain.length; at += ALLOW_CHUNK) {
     if (memory.refused !== null) {
-      await single(names.slice(at));
+      await single(plain.slice(at));
       return out;
     }
-    const chunk = names.slice(at, at + ALLOW_CHUNK);
-    // Asked about afterwards by a plain name: what the tool answers when asked about a pattern was never reported.
-    const witness = chunk.findLast((target) => isAllowName(target));
+    const chunk = plain.slice(at, at + ALLOW_CHUNK);
+    // Asked about afterwards by its last name.
+    const witness = chunk.at(-1)!;
     // Two names or fewer are as many commands either way, so they are made as they always were.
-    if (chunk.length <= 2 || witness === undefined) {
+    if (chunk.length <= 2) {
       if (!(await single(chunk))) return out;
       continue;
     }

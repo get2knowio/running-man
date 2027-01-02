@@ -180,7 +180,9 @@ running-man-worker check
   only. No `sbx` command has to be typed by hand for any of this. Without a template each sandbox downloads and verifies the runner
   itself before anything is registered at GitHub.
 - `--empty-folder` and `--wildcards none` bring back two earlier variants: a sandbox that is given
-  an empty folder of its own, and an allow list written out name by name.
+  an empty folder of its own, and an allow list written out name by name — with no pattern at
+  all, GitHub's storage as 140 exact names, which **can go stale**
+  ([below](#what-a-job-may-connect-to)).
 - `limit --offering linux/arm64/sbx-sandbox <0-8>` is the most engine runners at once on this Mac.
   It is **0 until you set it**, so turning the kind on starts nothing. It counts inside the host's
   own maximum (`running-man-worker limit`), never on top of it. `--clear` removes it.
@@ -278,9 +280,9 @@ closed the moment the last one was read (135 seconds is only their ceiling).
 <runner>: sandbox step: runner can be asked about, 0.3 s
 <runner>: sandbox step: data to this host, 9.0 s
 <runner>: sandbox step: runner program read, 0.3 s
-<runner>: sandbox step: 166 of 166 allowed name(s), 10 command(s), 5.0 s
+<runner>: sandbox step: 27 of 27 allowed name(s), 4 command(s), 2.0 s
 <runner>: sandbox step: outgoing connections, 2.5 s
-<runner>: its sandbox passed validation: 11 steps, 22.0 s in all. The launch is claimed now.
+<runner>: its sandbox passed validation: 11 steps, 19.0 s in all. The launch is claimed now.
 ```
 
 The numbers above are an illustration of the form, not a measurement. What was **reported** from
@@ -292,12 +294,13 @@ the "ssh agent" step 6.4 seconds every time (acceptance row B-58).
 
 **The allow list is made in few commands since.** The tool's help was reported to say that one
 `sbx policy allow network` takes "a comma-separated list" of names, so the worker gives it up to
-40 names in one command — five commands for the default list of 166 — and asks the tool after each
-whether the last name of it is allowed. **Nobody has run that form on a real Mac yet**, and how
+40 names in one command — one command for the 25 names of the default list — and asks the tool
+after each whether the last name of it is allowed. The two patterns of the list go first, each in
+a command of its own: whether the tool takes a pattern as one of several is not known. **Nobody has run that form on a real Mac yet**, and how
 long it takes is not known. If the tool does not take it — it refuses the command, or does not
 say afterwards that the name is allowed — the worker allows each name by a command of its own,
 as before, for that launch and every later one until it starts again or a full check finds
-otherwise; the line above then reads `166 command(s)` or more, and the log says once what the
+otherwise; the line above then reads `27 command(s)`, and the log says once what the
 tool did, beginning "Engine runners (sbx-sandbox): the tool did not take several names of the
 allow list in one command" and ending with the exact text to report. `running-man-worker check`
 tries the form on its stand-in and says what it found in a line of its own ("a job's allow list
@@ -423,8 +426,8 @@ time", on a host whose maximum for the kind is 1 or 0. Raise the maximum and it 
 ## What a job may connect to
 
 A job's sandbox is given rules for what is on its allow list and for nothing else. The list has
-two parts: 166 entries in all. The first is what GitHub itself needs, 145 entries — four names, one
-pattern, and 140 names of its storage for logs, artifacts and caches:
+two parts: 27 entries in all. The first is what GitHub itself needs, 6 entries — four names and
+two patterns, one for its Actions service and one for its storage of logs, artifacts and caches:
 
 ```
 github.com
@@ -432,9 +435,7 @@ api.github.com
 codeload.github.com
 release-assets.githubusercontent.com
 *.actions.githubusercontent.com
-productionresultssa<number>.blob.core.windows.net    for each <number> from 0 to 19,
-                                                    from 30 to 49 and from 100 to 199:
-                                                    140 names, each given to the tool in full
+*.blob.core.windows.net
 ```
 
 The second is **what a typical image build fetches**: Docker Hub, GitHub's container registry and
@@ -486,8 +487,8 @@ dhi.io
   container registries and crates.io. A job would have to hold such a token — its own, or one it
   was given as a secret — and anything a job can read it can then publish there. The list keeps a
   job from the rest of the internet; it does not keep a job's data in.
-- **Log storage stays exact.** Nothing of this changes it: 140 accounts, each by its whole
-  name, and no pattern (below).
+- **Log storage is a pattern, and it is open too** (below): `*.blob.core.windows.net` is every
+  storage account of that cloud, not GitHub's alone.
 - **The list cannot be narrowed on one host.** There is no setting that takes a name of the
   release off; `engine allow` only adds. If a host must not reach these, do not serve the kind
   from it.
@@ -560,26 +561,40 @@ test below for the paths it tries, and no test of this project decides it in gen
 
 **The `*`** stands for one label of a name — the part between two dots — and never for a dot: it
 covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`. Under
-that domain, which is GitHub's, it matches any such name, also ones GitHub has not made yet.
+that domain, which is GitHub's, it matches any such name, also ones GitHub has not made yet. The
+list has two patterns and takes no other; the second is not under a domain of GitHub's (next).
 
-**Log storage is on the list by 140 exact names**: `productionresultssa<number>` for each number
-from 0 to 19, from 30 to 49 and from 100 to 199 — the accounts GitHub's meta endpoint
-(`https://api.github.com/meta`) was reported by the operator to name on 2027-01-02. Its answer was
-not received, and this project compared nothing: compare it yourself. GitHub stores job logs, step
-summaries, artifacts and caches in storage accounts named
-`productionresultssa<number>.blob.core.windows.net`, and which one a job uses is GitHub's choice.
-Until the first real jobs the list held number 4 only; a job was given number 9, and its log never
-reached GitHub (reported, 2027-01-01), so numbers 0 to 19 were listed. A job of 200 seconds was
-then given number 30, passed, and had no log at GitHub (reported, 2027-01-02). The numbers between
-and beyond — 20 to 29, 50 to 99, 200 and up — are not listed, because GitHub was not reported to
-name them.
-There is deliberately **no pattern** for them: `productionresultssa*`, or
-`*.blob.core.windows.net`, would also match an account
-that anybody registered under such a name, and a job could send data there. So a job whose log
-goes to an account that is not among these passes **and has no log** (below). `running-man-worker engine blocked`
-shows the exact name that was blocked, as a plain host; compare it with
+**Log storage is on the list by one pattern, `*.blob.core.windows.net`** — the owner's decision
+of 2027-01-02 ("Yes, use the wildcard"). GitHub stores job logs, step summaries, artifacts and
+caches in storage accounts named `productionresultssa<number>.blob.core.windows.net`, and which
+one a job uses is GitHub's choice. The list held those accounts by exact name before, and kept
+going stale: it held number 4 only, and a job was given number 9 and lost its log (reported,
+2027-01-01); it then held 0 to 19, and a job of 200 seconds was given number 30, passed, and had
+no log at GitHub (reported, 2027-01-02).
+
+**What the pattern opens: every storage account of that cloud, anybody's.** `blob.core.windows.net`
+is not GitHub's alone; anyone can register an account there, and a job can connect to it and send
+data to it. That was accepted because `github.com`, the registries and npm on the same list are
+already as open a way out, and because this kind is for trusted workflows only. **Not seen:** the
+tool was reported to take `*.actions.githubusercontent.com`; nobody has reported this second
+pattern tried. If the tool refuses it, no job starts: each launch fails with "a name of the allow
+list could not be allowed for the sandbox" and the tool's own words in
+`running-man-worker service logs`, and `running-man-worker check` says so in a line of its own
+("the tool takes the patterns of a job's allow list"). Report it, and use the mode below meanwhile.
+
+**If you want it strict: `engine sbx enable --wildcards none`.** No pattern is then on the list.
+GitHub's Actions service is written out as six names, and its storage as 140 exact names:
+`productionresultssa<number>` for each number from 0 to 19, from 30 to 49 and from 100 to 199 — the
+accounts GitHub's meta endpoint (`https://api.github.com/meta`) was reported by the operator to
+name on 2027-01-02 (its answer was not received, and this project compared nothing: compare it
+yourself). The list is then 171 entries. **These names can go stale**: when GitHub sends a job to
+an account that is not among them, the job passes **and has no log** — or loses its artifacts or
+cache. The line to look for is on the Mac's card and in `running-man-worker check`: "Outgoing:
+… what looks like GitHub's log storage … blocked in the last jobs. A job's log may be missing."
+`running-man-worker engine blocked` then shows the exact name, as a plain host; compare it with
 [GitHub's own list](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github)
-and allow it by that exact name if it is there.
+and allow it with `engine allow` by that exact name if it is there. Other patterns for storage,
+such as `productionresultssa*`, are not accepted in either mode.
 
 **The filesystem policy is not interpreted.** The tool's own policy also holds **filesystem** rules, and by default — as reported from a Mac running 0.57.0 with nothing of Running Man's on it — they **allow every path, to read and to write** (`filesystem:read` and `filesystem:write`, resources `**`). The worker does not interpret them and holds nothing on them: `check` prints them as they are. They are not what keeps a job from this Mac's files. What does is that a sandbox is **given no folder** — the worker passes none when it makes one — and that this is then **read from inside**: the list of what is shared in, in a test sandbox at every check and in every job's sandbox before its runner starts, may hold only `/etc/resolv.conf`, read-only. If that list ever shows anything else, nothing is started.
 
@@ -608,8 +623,8 @@ elsewhere afterwards — allow only names whose owner you trust with that. Other
 network gives this Mac are not recognised by the command. A rule is always scoped to one sandbox of the worker's own: the worker
 never adds a rule that applies to your other sandboxes.
 
-**A job can pass and have no log.** If GitHub stores a job's log under a name that is not on the
-list — likely, with one name on it — the tool blocks the upload, the job still succeeds, and its
+**A job can pass and have no log** — with `--wildcards none`, where storage is listed by exact
+names. If GitHub stores a job's log under a name that is not on the list, the tool blocks the upload, the job still succeeds, and its
 log is missing; so are its artifacts and caches. The dashboard says so on the kind's row —
 "connections to what looks like GitHub's log storage were blocked in the last jobs. A job's log may
 be missing." — and `engine blocked` names what was blocked. It does not call such a name GitHub's

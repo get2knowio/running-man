@@ -130,7 +130,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await until(() => w.gate() === null);
     const offering = await w.engineOffering();
     expect(offering.labels).toEqual(["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox", "running-man-mac-sandbox"]);
-    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_applicable", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 166, survivesWorker: null, validation: { passed: 0, failed: 0, lastFailure: null } });
+    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_applicable", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 27, survivesWorker: null, validation: { passed: 0, failed: 0, lastFailure: null } });
     expect(offering.offeringMax).toBe(1);
 
     expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
@@ -1276,6 +1276,26 @@ describe("the owner's commands", () => {
     expect(limits()).toEqual({ maxRunners: 1 });
   });
 
+  test("`engine sbx enable` says which way GitHub's storage is on the list: one pattern by default, 140 exact names that can go stale with `--wildcards none`", async () => {
+    const { mac, c } = await paired();
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("The allow list uses two patterns: *.actions.githubusercontent.com, for GitHub's Actions service, and *.blob.core.windows.net, for GitHub's storage of logs, artifacts and caches. The second covers every storage account of that cloud, not GitHub's alone: a job can send data to any of them");
+    // The owner adds names, never patterns: the storage pattern is the release's, and cannot be typed.
+    expect(await main(["engine", "allow", "*.blob.core.windows.net"], c.io)).toBe(EXIT.refused);
+    c.out.length = 0;
+    expect(await main(["engine", "sbx", "enable", "--sbx-path", mac.sbxPath, "--runner-version", "2.330.0", "--runner-sha256", SHA, "--wildcards", "none"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("The allow list is written out by name (--wildcards none): a name GitHub adds is not on it. That holds for its storage too, listed as 140 exact names (productionresultssa0 to 19, 30 to 49 and 100 to 199): a job GitHub sends to another passes and loses its log, and `running-man-worker engine blocked` shows the name.");
+    c.out.length = 0;
+    expect(await main(["engine", "allow", "--list"], c.io)).toBe(EXIT.ok);
+    expect(c.output()).toContain("is given rules for these 171 names and patterns, and for nothing else");
+    const lines = c.out.join("\n").split("\n");
+    const storage = lines.filter((line) => line.includes("productionresultssa"));
+    expect(storage).toHaveLength(140);
+    for (const number of [0, 19, 30, 49, 100, 199]) expect(storage).toContain(`  productionresultssa${number}.blob.core.windows.net`);
+    for (const number of [20, 29, 50, 99, 200]) expect(storage).not.toContain(`  productionresultssa${number}.blob.core.windows.net`);
+    expect(lines.some((line) => line.startsWith("  ") && line.includes("*"))).toBe(false);
+  });
+
   test("`engine allow` adds a name for this host's sandboxes and refuses an address, localhost and `*`; `engine blocked` says what jobs could not reach", async () => {
     const { mac, c } = await paired();
     expect(await main(["engine", "allow", "example.org"], c.io)).toBe(EXIT.refused);
@@ -1299,13 +1319,11 @@ describe("the owner's commands", () => {
     expect(c.output()).toContain("could not be looked up from here just now, so it was not checked");
     c.out.length = 0;
     expect(await main(["engine", "allow", "--list"], c.io)).toBe(EXIT.ok);
-    expect(c.output()).toContain("is given rules for these 168 names and patterns, and for nothing else");
+    expect(c.output()).toContain("is given rules for these 29 names and patterns, and for nothing else");
     expect(c.output()).toContain("rests on the tool's own policy denying by default");
-    // GitHub's storage by 140 exact names — 0 to 19, 30 to 49, 100 to 199 — and nothing between or beyond them.
-    const storage = c.out.join("\n").split("\n").filter((line) => line.includes("productionresultssa"));
-    expect(storage).toHaveLength(140);
-    for (const number of [0, 19, 30, 49, 100, 199]) expect(storage).toContain(`  productionresultssa${number}.blob.core.windows.net`);
-    for (const number of [20, 29, 50, 99, 200]) expect(storage).not.toContain(`  productionresultssa${number}.blob.core.windows.net`);
+    // GitHub's storage by the one pattern of the owner's decision (2027-01-02), and by no account's own name.
+    expect(c.out.join("\n").split("\n")).toContain("  *.blob.core.windows.net");
+    expect(c.output()).not.toContain("productionresultssa");
     for (const line of ["  The sandbox image's own package source (apt in the sandbox itself):", "    dhi.io", "    cdn.alpinelinux.org"]) expect(c.out.join("\n").split("\n")).toContain(line);
     expect(c.output()).not.toContain("productionresultssa*");
     expect(c.output()).toContain("  *.actions.githubusercontent.com");

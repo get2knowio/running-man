@@ -8,8 +8,9 @@
  * the earlier variant as a switch:
  *   - `folder`    "none":  a sandbox is made with no folder of the host's at all (P-SBX-20); "empty" gives it
  *                          one that holds nothing;
- *   - `wildcards` "actions": the one pattern of the allow list, for GitHub's Actions service (P-SBX-21);
- *                          "none" writes those names out;
+ *   - `wildcards` "actions": the two patterns of the allow list — GitHub's Actions service (P-SBX-21) and,
+ *                          since the owner's decision of 2027-01-02, GitHub's results storage;
+ *                          "none" writes both out by name (the storage names can then go stale);
  *   - `template`  null:    the stock image, and the runner downloaded and verified per sandbox; a name: the
  *                          template `engine sbx template` saved, and no download at all (P-SBX-22).
  * Whichever is set, every check measures what the sandbox really has: a shared mount that should not be there,
@@ -152,26 +153,37 @@ export const noteCheckAsked = (home: string, at: number) => writePrivate(home, c
 // ── The allow list (contracts/sbx-method.md §9) ─────────────────────────────────────────────
 
 /**
- * The numbers of GitHub's storage accounts for job logs, step summaries, artifacts and caches, as ranges with
- * both ends included: 0 to 19, 30 to 49 and 100 to 199 — 140 accounts. **PROPOSED, awaiting the owner** (D11,
- * the fifth question): REPORTED by the operator on 2027-01-02, who read GitHub's meta endpoint and said it
- * names exactly these; its answer was not received, and nobody of this project compared it. Until that day
- * the list held 0 to 19 (the owner's decision of 2027-01-01, after a job was given number 9 and lost its log),
- * and a job of 200 seconds was then given number 30 and lost its log the same way
- * (evidence/live-run-2027-01-02-fifth.md). The gaps are GitHub's — 20 to 29 and 50 to 99 are not named there,
- * as reported — and are kept: a number GitHub does not name is a name anybody may register.
+ * GitHub's storage for job logs, step summaries, artifacts and caches, by default: ONE PATTERN, every storage
+ * account of that cloud. **DECIDED by the owner on 2027-01-02** (D11/D16; asked "Do you want the wildcard?",
+ * answered "Yes, use the wildcard and release 0.15.2", and of exact names: "It seems like we're playing
+ * whack-a-mole"): GitHub sends a job to `productionresultssa<number>.blob.core.windows.net` and chooses the
+ * number; two real jobs lost their logs to numbers that were not listed (9, then 30 — REPORTED).
+ *
+ * What it opens: `blob.core.windows.net` is NOT GitHub's alone. Anybody can register a storage account there, so
+ * a job can connect, and send data, to any of them. The owner accepted that: `github.com`, the registries and
+ * npm on the same list are as open a way out already, and this kind runs trusted workflows only. The `*` stands
+ * for one label and never for a dot.
+ *
+ * NOT SEEN: the tool was reported to accept and match `*.actions.githubusercontent.com` (P-SBX-21); nobody
+ * reported this pattern tried. It goes to the tool in a command of its own (`allowNames`), and a tool that
+ * refuses it fails the launch with the tool's own words.
+ */
+export const STORAGE_PATTERN = "*.blob.core.windows.net";
+/** GitHub's Actions service by default: one pattern under a domain that is GitHub's alone (reported accepted, P-SBX-21). */
+export const ACTIONS_PATTERN = "*.actions.githubusercontent.com";
+/**
+ * For `--wildcards none`: the numbers of GitHub's storage accounts as ranges with both ends included — 0 to 19,
+ * 30 to 49 and 100 to 199, 140 accounts. REPORTED by the operator on 2027-01-02, who read GitHub's meta endpoint
+ * and said it names exactly these; its answer was not received, and nobody of this project compared it. The
+ * gaps are GitHub's — 20 to 29 and 50 to 99 are not named there, as reported — and are kept.
+ * THIS LIST CAN GO STALE: a number GitHub adds is not on it, and a job sent there passes and loses its log.
  */
 export const RESULTS_STORAGE_RANGES: ReadonlyArray<readonly [first: number, last: number]> = [
   [0, 19],
   [30, 49],
   [100, 199],
 ];
-/**
- * Those accounts by name, `productionresultssa<number>.blob.core.windows.net`, each one written out to the
- * tool: exact names only, and never a pattern (D16). `productionresultssa*`, or `*.blob.core.windows.net`,
- * would match a storage account anybody registered, and a job could send data there. A job GitHub sends to an
- * account beyond these has that connection blocked, and `engine blocked` shows the exact name.
- */
+/** Those accounts by name, each written out to the tool: what `--wildcards none` puts in place of `STORAGE_PATTERN`. */
 export const RESULTS_STORAGE: readonly string[] = RESULTS_STORAGE_RANGES.flatMap(([first, last]) =>
   Array.from({ length: last - first + 1 }, (_, index) => `productionresultssa${first + index}.blob.core.windows.net`)
 );
@@ -243,14 +255,13 @@ const BUILD = BUILD_GROUPS.flatMap((group) => group.names.map((entry) => entry.n
 /** The part of the list that is GitHub's own, for these settings: what a job needs to run at all. */
 export const githubAllowList = (config: Pick<SbxConfig, "wildcards">): string[] => [
   ...ALWAYS,
-  ...(config.wildcards === "none" ? ACTIONS : ["*.actions.githubusercontent.com"]),
-  ...RESULTS_STORAGE,
+  ...(config.wildcards === "none" ? [...ACTIONS, ...RESULTS_STORAGE] : [ACTIONS_PATTERN, STORAGE_PATTERN]),
 ];
 
 /**
- * The part of the list that comes with this release, for these settings. First GitHub's own — by default 145
- * entries: four names, one pattern, and the 140 storage accounts — then the 21 names of `BUILD_GROUPS`:
- * 166 in all (171 with `--wildcards none`). A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused),
+ * The part of the list that comes with this release, for these settings. First GitHub's own — by default 6
+ * entries: four names and two patterns (150 with `--wildcards none`: four names, six of the Actions service
+ * and 140 storage accounts) — then the 21 names of `BUILD_GROUPS`: 27 in all (171 with `--wildcards none`). A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused),
  * and every name of GitHub's Actions service that a job was reported to use is one label under
  * `actions.githubusercontent.com`, a domain that is GitHub's alone.
  */
