@@ -100,6 +100,30 @@ GitHub without re-creating the App; see
 [cloud-runners.md](../cloud-runners.md#the-permission). The switch is a routing
 aid, not a security boundary.
 
+### Upgrading to 0.15.2
+
+No stored-data change. Update the server first, then every worker.
+
+- **Sandbox kind: log storage.** GitHub's storage for logs, artifacts and
+  caches is on the default allow list as one pattern,
+  `*.blob.core.windows.net`, because a list of exact names kept going stale
+  and jobs lost their logs. The pattern covers every storage account of that
+  cloud, not only GitHub's: a job can send data to any of them. The default
+  list is 27 entries. A host that wants it strict runs
+  `engine sbx enable --wildcards none`: no pattern, 140 exact storage names,
+  171 entries; that list can go stale, and `engine blocked` then shows the
+  name. The tool has not yet been seen to accept this pattern: after updating
+  a host that has the kind on, run `running-man-worker check` and read the
+  line "the tool takes the patterns of a job's allow list".
+- **Sandbox kind: faster starts.** A job's allow list is made in a few
+  commands instead of one per name, with a fallback to one per name that the
+  log reports.
+- **Dashboard.** A host's card no longer says "Starting" when every
+  repository's or organization's maximum is already met; `status` lists every
+  kind that is turned on.
+
+See [engine runners](../engine-runners.md).
+
 ### Upgrading to 0.15.1
 
 No stored-data change. Update the server first, then every worker. Only the

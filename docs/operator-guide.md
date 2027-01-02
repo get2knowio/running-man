@@ -221,6 +221,10 @@ A worker older than 0.4.0 is given nothing to start by a newer server, and the
 dashboard says it must be updated. Its token moves from the file into the
 Keychain the first time the new worker runs.
 
+Coming to 0.15.2 from 0.15.1: no stored-data change. Update the server, then
+every worker. On a host that has the sandbox kind on, run `check` afterwards:
+its allow list now names GitHub's log storage by one pattern.
+
 Coming to 0.15.1 from 0.15.0: no stored-data change. Only the sandbox kind
 changes: update the server, then the worker of every host that has the kind
 on. If the kind was turned off there before, run `engine sbx enable` and then
