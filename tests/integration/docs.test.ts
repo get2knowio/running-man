@@ -142,13 +142,13 @@ describe("a minimum of runners for one repository of a runner group", () => {
 
 /**
  * The status of a live row of the `sbx` checklist. A row is pending, or it carries what the operator reported from
- * a run of the built worker (2027-01-01, or 2027-01-02 for a row the fifth run was the first to answer) and stays
+ * a run of the built worker (2027-01-01, or 2027-01-02 for a row the fifth or the sixth run was the first to answer) and stays
  * pending for the rest. No row reads passed.
  */
 const SBX_ROW_PENDING = "| **LIVE VALIDATION PENDING** |";
 const SBX_ROW_REPORTED = /\| \*\*REPORTED by the operator, 2027-01-0[12]; not verified by us\*\*: [^|]+ The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/;
 /** The rows the reports of 2027-01-01 and 2027-01-02 answered in whole or in part: these, and no others. */
-const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19", "S-08", "S-25", "S-37", "B-20", "B-21", "B-22", "B-33a", "B-33b", "B-40", "B-53", "B-58", "B-34", "B-43", "B-52"];
+const SBX_ROWS_REPORTED = ["S-01", "S-24", "S-11", "S-13", "S-14", "S-15", "S-17", "S-18", "S-23", "S-26", "S-28", "B-03", "B-13", "B-14", "B-41", "B-47", "S-30", "S-35", "S-40", "B-19", "S-08", "S-25", "S-37", "B-20", "B-21", "B-22", "B-33a", "B-33b", "B-40", "B-53", "B-58", "B-34", "B-43", "B-52", "B-60"];
 function sbxRowStatus(row: string): "pending" | "reported" | "other" {
   const line = row.trimEnd();
   if (/PASSED|VERIFIED BY US|\bACCEPTED\b/.test(line.slice(line.lastIndexOf("| **")))) return "other";
@@ -351,10 +351,10 @@ describe("engine runners in the documents (013, increment B)", () => {
     expect([SHORT_CURL_SECONDS, VALIDATE_STEP_MS, VALIDATE_WINDOW_MS]).toEqual([2, 15_000, 135_000]);
     expect(text).toContain("Each request inside is cut off after 2 seconds and each command after 15, so the test by data waits at most 8 seconds for the four values that must not arrive");
     expect(text).toContain("(135 seconds is only their ceiling)");
-    // Per step: what was reported from four launches; and the form the list is made in since, which nobody has run.
+    // Per step: what was reported from four launches; and the form the list is made in since, as the sixth run reported it.
     expect(text).toContain("the \"ssh agent\" step 6.4 seconds every time (acceptance row B-58)");
     expect(ALLOW_CHUNK).toBe(40);
-    expect(text).toContain("the worker gives it up to 40 names in one command — one command for the 25 names of the default list — and asks the tool after each whether the last name of it is allowed. The two patterns of the list go first, each in a command of its own: whether the tool takes a pattern as one of several is not known. **Nobody has run that form on a real Mac yet**");
+    expect(text).toContain("the worker gives it up to 40 names in one command — one command for the 25 names of the default list — and asks the tool after each whether the last name of it is allowed. The two patterns of the list go first, each in a command of its own: whether the tool takes a pattern as one of several is not known. **The form was reported taken on one Mac** (2027-01-02, `sbx` 0.57.0; not verified by us)");
     expect(flat(read("specs/013-engine-runners/contracts/sbx-method.md"))).toContain("**up to 40 names in one command, as ONE argument with a comma between them and no space**");
     expect(SCRIPTS.sendShort.script).toContain(`--max-time ${SHORT_CURL_SECONDS} `);
     for (const path of ["specs/013-engine-runners/spec.md", "specs/013-engine-runners/contracts/launch-method.md", "specs/013-engine-runners/contracts/sbx-method.md", "specs/013-engine-runners/evidence/acceptance-sbx-mac.md"]) {
@@ -531,15 +531,16 @@ describe("what the second review corrected in the documents: no sentence promise
     expect(guideRaw).toContain("\n*.blob.core.windows.net\n");
     expect(guide).toContain("two parts: 27 entries in all. The first is what GitHub itself needs, 6 entries — four names and two patterns");
     expect(guide).toContain("**Log storage is on the list by one pattern, `*.blob.core.windows.net`** — the owner's decision of 2027-01-02 (\"Yes, use the wildcard\")");
-    // What it opens is said plainly, in the guide and on the security page; and that nobody saw the tool take it.
+    // What it opens is said plainly, in the guide and on the security page; and that the tool was REPORTED to take it, on one Mac.
     expect(guide).toContain("**What the pattern opens: every storage account of that cloud, anybody's.**");
-    expect(guide).toContain("nobody has reported this second pattern tried. If the tool refuses it, no job starts");
+    expect(guide).toContain("**Reported taken, on one Mac** (2027-01-02, `sbx` 0.57.0; not verified by us)");
+    expect(guide).toContain("No other version of the tool was reported. If a tool refuses it, no job starts");
     const security = flat(read("SECURITY.md"));
     expect(security).toContain("is on the default list as one pattern, `*.blob.core.windows.net` — and that pattern is every storage account of that cloud, not GitHub's.**");
     expect(security).toContain("Why it was accepted: the other entries already allow as much");
     expect(security).toContain("only trusted workflows are to run on this kind; and logs were being lost");
     expect(security).toContain("GitHub's own published guidance for self-hosted runners could not be read from where this was written, so nothing here was compared with it.");
-    expect(security).toContain("the tool was never reported to take this pattern (only `*.actions.githubusercontent.com`)");
+    expect(security).toContain("The tool was reported to take this pattern on one Mac (2027-01-02, `sbx` 0.57.0; not verified by us) and to store it as written");
     // `--wildcards none`: the 140 exact names, from three ranges, 171 entries — and the guide says they can go stale
     // and names the line to look for.
     expect(RESULTS_STORAGE_RANGES).toEqual([[0, 19], [30, 49], [100, 199]]);
@@ -978,6 +979,50 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     }
   });
 
+  test("the sixth run — the pattern taken, several names in one command, both logs visible — is recorded as reported, and the rows follow", () => {
+    const sixth = read("specs/013-engine-runners/evidence/live-run-2027-01-02-sixth.md");
+    expect(sixth).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-02; not verified by us\.\*\*/m);
+    expect(sixth).toContain("This project observed none of it.");
+    expect(sixth).toContain("**none of that was run against a real `sbx` either.**");
+    expect(sixth).toContain("**The operator filled no row of the checklist**, and no row is accepted.");
+    expect(sixth).not.toMatch(/\b[Ww]e (saw|observed|measured|verified)\b|\bPASSED\b|\bVERIFIED BY US\b/);
+    for (const heading of ["## As reported", "### Reported as not run", "### Reported as not shown", "## Read from the code (this project's own reading; nothing here was observed on a Mac)", "## What the build did with it (none of it run against a real `sbx` by this project)", "## To learn next"]) {
+      expect([heading, sixth.includes(heading)]).toEqual([heading, true]);
+    }
+    // No mark of a real host, and no run of a repository.
+    expect(sixth).not.toMatch(/rm-[0-9a-f]{8}-|actions\/runs\/\d/);
+    // The figures and the two lines, as they were reported.
+    for (const figure of [
+      "PASS  the tool takes the patterns of a job's allow list: *.actions.githubusercontent.com, *.blob.core.windows.net: each by a command of its own",
+      "PASS  a job's allow list is made with several names in one command: 24 names in 2 commands, each command asked about afterwards",
+      "\"27 of 27 allowed name(s), 4 command(s), 1.9 s\"",
+      "| 1.9 s | 1.8 s | 1.9 s |",
+      "| 21.5 s | 20.9 s | 21.0 s |",
+      "**The kind had no runner for 2 minutes 46 seconds** (04:34:09 to 04:36:55).",
+      "**One command with 25 names becomes 25 rules, each with one name and an id of its own.**",
+      "**what removed the other four is not known**",
+      "(issue #333)",
+      "Scale-set row S-21.",
+    ]) {
+      expect([figure, sixth.includes(figure)]).toEqual([figure, true]);
+    }
+    expect(read("specs/013-engine-runners/evidence/README.md")).toContain("[live-run-2027-01-02-sixth.md](./live-run-2027-01-02-sixth.md) | **REPORTED by the operator, 2027-01-02; not verified by us**");
+    const rows = read("specs/013-engine-runners/evidence/acceptance-sbx-mac.md").split("\n");
+    for (const id of ["S-08", "S-25", "S-26", "B-13", "B-19", "B-20", "B-22", "B-33a", "B-34", "B-40", "B-53", "B-58", "B-60"]) {
+      const row = rows.find((line) => line.startsWith(`| ${id} |`))!;
+      expect([id, row.includes("**The sixth run** (2027-01-02, server and workers 0.15.2; [live-run-2027-01-02-sixth.md](./live-run-2027-01-02-sixth.md); REPORTED by the operator; not verified by us)"), /The rest of this row: \*\*LIVE VALIDATION PENDING\*\* \|$/.test(row)]).toEqual([id, true, true]);
+    }
+    // The row the run did not reach is as it was.
+    expect(rows.find((line) => line.startsWith("| S-21 |"))!.includes("sixth")).toBe(false);
+    // The guide: what an update costs, how the tool keeps the list, and the times.
+    const guide = flat(read("docs/engine-runners.md"));
+    expect(guide).toContain("On one Mac it had no runner for about 2 minutes 46 seconds (reported, 2027-01-02; not verified by us)");
+    expect(guide).toContain("**Update the worker when no sandbox job is due**");
+    expect(guide).toContain("**The tool keeps such a command as one rule for each name, each with an id of its own**");
+    expect(guide).toContain("all the steps took 20.9 to 21.5 seconds, of which the allow list — 27 names in 4 commands — took 1.8 to 1.9 seconds");
+    expect(guide).toContain("about jobs from before it: issue #333.");
+  });
+
   test("after the fifth run no document says that no job ran on a real machine, and none says more than was reported", () => {
     const guide = flat(read("docs/engine-runners.md"));
     expect(guide).toContain("> **Experimental. Not validated live.** Everything in this chapter was built and tested against a");
@@ -999,7 +1044,10 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
   test("the tool's own images that pile up are said to be the operator's to remove, and no command is given that nobody reported", () => {
     const guide = flat(read("docs/engine-runners.md"));
     expect(guide).toContain("**Each rebuild of the template was reported (2027-01-02) to leave one more of them**");
-    expect(guide).toContain("you may remove them by hand with the tool's own command if you wish. Which command that is has not been confirmed for these images — `sbx template rm <repository:tag> --force` was reported to work for the worker's own template only");
+    expect(guide).toContain("you may remove them by hand with the tool's own command if you wish. The tool's help was reported (2027-01-02, `sbx` 0.57.0; not verified by us) to give `sbx template rm TAG|DIGEST|ID`, which removes one image, and `sbx template prune --dry-run`, which only previews; nobody has reported either run on such an image");
+    // The one command that is warned against, and never recommended: by its own help it can take the worker's template.
+    expect(guide).toContain("**Do not run `sbx template prune --all` on a host that serves this kind**: its help says that it also removes unused tagged images, including saved templates");
+    expect(guide).toContain("what removed the other four is not known (issue #330)");
     expect(guide).toContain("**The worker never removes it**");
   });
 

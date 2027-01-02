@@ -13,7 +13,8 @@
 > **Experimental. Not validated live.** Everything in this chapter was built and tested against a
 > scripted stand-in for `sbx`. What `sbx` really does is taken from one operator's reports of version
 > 0.57.0 on one Mac. There, on 0.15.1, real jobs were reported to run to their end and pass in a
-> sandbox (2027-01-01 and 02) — reported, and not observed by this project. The checks that decide
+> sandbox (2027-01-01 and 02) — reported, and not observed by this project. On 0.15.2 two more
+> were reported to pass with their logs visible (2027-01-02), reported likewise. The checks that decide
 > whether a job may start are made on your Mac, by your worker, every time — and while any of them
 > has not been measured true there, nothing is started. The by-hand checklist is
 > `specs/013-engine-runners/evidence/acceptance-sbx-mac.md`: no row of it is accepted; the rows a
@@ -163,7 +164,7 @@ running-man-worker check
   sandbox is made from the template in about two seconds (as reported) and **the worker downloads
   nothing into it**. `engine sbx template --remove` goes back and removes the
   template, with `sbx template rm <name> --force` — and nothing else. The tool lists an image of its own beside
-  yours, `sandbox-kit-assembled` under a tag of its own choosing: it was reported (2027-01-01) to be the tool's cache of the stock image a sandbox is made from, which comes back whenever a sandbox is made. **The worker never removes it**, whenever it appeared: it removes only a template it saved itself. `--remove` says how many such images the tool lists; `check` counts them and never judges them. **Each rebuild of the template was reported (2027-01-02) to leave one more of them** — five on one Mac after five. They are the tool's, they take disk, and nothing of Running Man needs an old one: you may remove them by hand with the tool's own command if you wish. Which command that is has not been confirmed for these images — `sbx template rm <repository:tag> --force` was reported to work for the worker's own template only — nor whether the tool reclaims them by itself: both are asked for in the fifth run's record, under "To learn next".
+  yours, `sandbox-kit-assembled` under a tag of its own choosing: it was reported (2027-01-01) to be the tool's cache of the stock image a sandbox is made from, which comes back whenever a sandbox is made. **The worker never removes it**, whenever it appeared: it removes only a template it saved itself. `--remove` says how many such images the tool lists; `check` counts them and never judges them. **Each rebuild of the template was reported (2027-01-02) to leave one more of them** — five on one Mac after five. They are the tool's, they take disk, and nothing of Running Man needs an old one: you may remove them by hand with the tool's own command if you wish. The tool's help was reported (2027-01-02, `sbx` 0.57.0; not verified by us) to give `sbx template rm TAG|DIGEST|ID`, which removes one image, and `sbx template prune --dry-run`, which only previews; nobody has reported either run on such an image — `sbx template rm <repository:tag> --force` was reported to work for the worker's own template only. **Do not run `sbx template prune --all` on a host that serves this kind**: its help says that it also removes unused tagged images, including saved templates, and that could take the worker's own template. Later the same day one such image was left of the five, with the template's own image id; the worker's log shows no removal, and what removed the other four is not known (issue #330).
   **If the command fails after it made its sandbox, it removes that sandbox, and says what is left.** It lists the tool's images before it makes anything and again afterwards. An image of the tool's own that is new is named and left in place; anything else that is new is named and left to you, with the command to remove it; a list that cannot be read is said to be unread, never taken for empty. Where a step failed on an answer of the tool's, the command prints the exact `sbx` command, its exit status and what it printed — shortened in the middle if it is long, never at the front — and asks you to report it: several of these steps (`sbx template save`, how the list shows a saved template) have never been seen by this project.
   The template is looked for in `sbx template ls` as `running-man-runner` or `docker.io/library/running-man-runner` with exactly its tag, and is used only while it has the id and digest it was saved with. If a save succeeds and the list does not show it there — how the tool lists a saved template was never reported — the command says exactly that, records nothing, and prints what is new in the list for you to remove. A template
   is used only with the runner it was saved with: record another runner with `enable` and the
@@ -290,14 +291,20 @@ real jobs (not verified by this project): on 2027-01-01, from launch to "Verifie
 without a template and 33.6 with one; on 2027-01-02 (worker 0.15.1, four launches with a
 template), all the steps of making a sandbox ready took 36.0 to 37.6 seconds, of which the 46
 names the allow list then had — one command for each name — took 18.6 to 20.8 seconds, and
-the "ssh agent" step 6.4 seconds every time (acceptance row B-58).
+the "ssh agent" step 6.4 seconds every time (acceptance row B-58). On 0.15.2 the same day
+(three launches with a template), all the steps took 20.9 to 21.5 seconds, of which the allow
+list — 27 names in 4 commands — took 1.8 to 1.9 seconds; the "ssh agent" step, 6.6 seconds in
+the launch that was reported step by step, is the longest of a launch now.
 
 **The allow list is made in few commands since.** The tool's help was reported to say that one
 `sbx policy allow network` takes "a comma-separated list" of names, so the worker gives it up to
 40 names in one command — one command for the 25 names of the default list — and asks the tool
 after each whether the last name of it is allowed. The two patterns of the list go first, each in
-a command of its own: whether the tool takes a pattern as one of several is not known. **Nobody has run that form on a real Mac yet**, and how
-long it takes is not known. If the tool does not take it — it refuses the command, or does not
+a command of its own: whether the tool takes a pattern as one of several is not known. **The form was reported taken on one Mac** (2027-01-02, `sbx` 0.57.0; not verified by us), in the
+times above; the worker's count of commands includes the question it asks afterwards, so the
+default list reads `4 command(s)`. **The tool keeps such a command as one rule for each name,
+each with an id of its own** — nothing in a rule says it came with others — and a pattern as it
+was written, so `sbx policy ls` lists 27 rules of its own for a job's sandbox (as reported). If the tool does not take it — it refuses the command, or does not
 say afterwards that the name is allowed — the worker allows each name by a command of its own,
 as before, for that launch and every later one until it starts again or a full check finds
 otherwise; the line above then reads `27 command(s)`, and the log says once what the
@@ -344,7 +351,11 @@ sandbox a job runs in. With a maximum of 1 (or 0) there is no neighbour: one sta
 "Another job's sandbox" reads **not applicable: one sandbox at a time**, which holds nothing. The
 full check is made:
 
-- when the worker starts (so also after every update of the worker);
+- when the worker starts (so also after every update of the worker: the kind comes back by
+  itself, with no command — but an update withdraws its idle runner first and the kind is held
+  until that check has passed. On one Mac it had no runner for about 2 minutes 46 seconds
+  (reported, 2027-01-02; not verified by us), and a job for a sandbox waits that long. **Update
+  the worker when no sandbox job is due**);
 - when the kind is turned on (`engine sbx enable`), also again;
 - when you run `running-man-worker check` (the command makes its own, and the running service then
   makes one too);
@@ -575,9 +586,11 @@ no log at GitHub (reported, 2027-01-02).
 **What the pattern opens: every storage account of that cloud, anybody's.** `blob.core.windows.net`
 is not GitHub's alone; anyone can register an account there, and a job can connect to it and send
 data to it. That was accepted because `github.com`, the registries and npm on the same list are
-already as open a way out, and because this kind is for trusted workflows only. **Not seen:** the
-tool was reported to take `*.actions.githubusercontent.com`; nobody has reported this second
-pattern tried. If the tool refuses it, no job starts: each launch fails with "a name of the allow
+already as open a way out, and because this kind is for trusted workflows only. **Reported taken, on one Mac**
+(2027-01-02, `sbx` 0.57.0; not verified by us): `running-man-worker check` said "the tool takes
+the patterns of a job's allow list" of both patterns, the tool stored this one as it was
+written, and two jobs' logs were then visible at GitHub. No other version of the tool was
+reported. If a tool refuses it, no job starts: each launch fails with "a name of the allow
 list could not be allowed for the sandbox" and the tool's own words in
 `running-man-worker service logs`, and `running-man-worker check` says so in a line of its own
 ("the tool takes the patterns of a job's allow list"). Report it, and use the mode below meanwhile.
@@ -591,6 +604,8 @@ yourself). The list is then 171 entries. **These names can go stale**: when GitH
 an account that is not among them, the job passes **and has no log** — or loses its artifacts or
 cache. The line to look for is on the Mac's card and in `running-man-worker check`: "Outgoing:
 … what looks like GitHub's log storage … blocked in the last jobs. A job's log may be missing."
+(Names blocked before a change of the list still count, so after an update this line may be
+about jobs from before it: issue #333.)
 `running-man-worker engine blocked` then shows the exact name, as a plain host; compare it with
 [GitHub's own list](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github)
 and allow it with `engine allow` by that exact name if it is there. Other patterns for storage,
