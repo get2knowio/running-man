@@ -965,6 +965,13 @@ describe("the first run of the built worker against a real `sbx` is recorded as 
     expect(notes).toContain("The kind is still experimental and not validated live. Real jobs were reported by the operator to pass in a sandbox on this release, on one Mac");
   });
 
+  test("the tool's own images that pile up are said to be the operator's to remove, and no command is given that nobody reported", () => {
+    const guide = flat(read("docs/engine-runners.md"));
+    expect(guide).toContain("**Each rebuild of the template was reported (2027-01-02) to leave one more of them**");
+    expect(guide).toContain("you may remove them by hand with the tool's own command if you wish. Which command that is has not been confirmed for these images — `sbx template rm <repository:tag> --force` was reported to work for the worker's own template only");
+    expect(guide).toContain("**The worker never removes it**");
+  });
+
   test("the shapes of the third run are recorded as reported, in a file of their own: what was not captured is said, and the rows and the documents follow", () => {
     const shapes = read("specs/013-engine-runners/evidence/live-run-2027-01-01-third-shapes.md");
     expect(shapes).toMatch(/^> \*\*Summary: REPORTED by the operator, 2027-01-01; not verified by us\.\*\*/m);
