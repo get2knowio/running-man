@@ -474,15 +474,20 @@ committing. Each step names the row it fills in
     busy; **the running job goes on and succeeds**; the second job stays
     queued at GitHub, with nothing assigned on the row, also in the moment the
     first ends; after **Resume** (or the update) it is assigned and started
-    within about fifteen seconds. *Not measured:* that GitHub ends no running
-    job when the number it is sent is below the jobs it has assigned. If the
-    running job is cancelled by GitHub here, stop and report it.
+    within about fifteen seconds. *Reported* (2027-01-02, release 0.15.2, one
+    organization, one host, the **Drain** button; not verified by us): the
+    running job went on for 3 minutes 31 seconds at a number of 0 and
+    succeeded, and the second job was assigned 0.3 seconds after the number
+    rose again. *Not measured:* the same under an update of the host's worker,
+    and with a longer job. If the running job is cancelled by GitHub here,
+    stop and report it.
 
 Until S-01 to S-03 are written down as seen, treat two organizations on the
 same slots as an experiment. S-05 and S-06 decide what a job that gets no slot
 costs; S-12 and S-13 are the rule this design rests on. S-09 to S-11 and S-21
 are to be made before a host that scale sets use is updated from the dashboard
-with work that matters on it.
+with work that matters on it. S-21 has been reported for the **Drain** button
+only (2027-01-02; not verified by us): make it once more with **Update**.
 
 ## Hosts that are updated, held or testing
 
@@ -510,8 +515,10 @@ version:
   one of its runners is busy. *Reported* from the run of 2027-01-01, before
   this was so: a job queued during an update's drain was assigned at the
   moment the running job ended and waited 54 seconds for the update (#298).
-  *Not measured:* that a number below the jobs GitHub has already assigned
-  ends none of them (check S-21);
+  *Reported* for a drain by the **Drain** button (2027-01-02, release 0.15.2,
+  one organization, one host; not verified by us): a job ran on for 3 minutes
+  31 seconds while its scale set reported 0, and succeeded. *Not measured:*
+  that the same holds for the drain of an update (check S-21);
 - when the update is over the slots are offered again, and a job that waited
   through it, assigned, is started before the standing runners that left with
   the drain are all back.

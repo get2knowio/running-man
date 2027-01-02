@@ -3,7 +3,7 @@ For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the plan of the
 feature in work: `plan.md` in the directory that `.specify/feature.json`
 names or, where that file is absent, in the highest-numbered directory
-under `specs/` (today `specs/014-whole-landscape/plan.md`)
+under `specs/` (today `specs/015-scale-sets-everywhere/plan.md`)
 <!-- SPECKIT END -->
 
 <!-- Everything below is hand-maintained. Do not move it inside the SPECKIT
