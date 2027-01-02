@@ -11,7 +11,7 @@ import { join } from "path";
 import { LINUX_ARM64_SBX } from "../../shared/offerings";
 import { engineView, HOLD_NOTES, holdOf, judgeProbe, validatesEach } from "../../shared/separation";
 import { engineHoldText } from "../../shared/reasons";
-import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, RESULTS_STORAGE, parseBlockedLog, readBlocked, readSbxConfig, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
+import { allowList, allowProblem, BUILD_GROUPS, engineConfigPath, engineRoot, githubAllowList, isLocalAddress, noteCheckAsked, RESULTS_STORAGE, RESULTS_STORAGE_RANGES, parseBlockedLog, readBlocked, readSbxConfig, releaseAllowList, writeSbxConfig, type SbxConfig } from "../engine-config";
 import { bunCommandRunner, childEnv } from "../exec";
 import type { LaunchMethod, MethodContext } from "../method";
 import { PLATFORMS } from "../platform";
@@ -41,7 +41,12 @@ const BUILD_NAMES = [
   "crates.io", "static.crates.io", "index.crates.io",
   "dhi.io",
 ];
-const GITHUB_NAMES = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", ...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`)];
+/** GitHub's storage accounts as the release lists them, written here by their numbers and not taken from the code: 0 to 19, 30 to 49, 100 to 199. */
+const STORAGE_NUMBERS = [...Array.from({ length: 20 }, (_, i) => i), ...Array.from({ length: 20 }, (_, i) => 30 + i), ...Array.from({ length: 100 }, (_, i) => 100 + i)];
+const STORAGE_NAMES = STORAGE_NUMBERS.map((number) => `productionresultssa${number}.blob.core.windows.net`);
+const GITHUB_NAMES = ["github.com", "api.github.com", "codeload.github.com", "release-assets.githubusercontent.com", "*.actions.githubusercontent.com", ...STORAGE_NAMES];
+/** How many names each command carries when `count` names are allowed in the form of issue #324. */
+const chunksOf = (count: number): number[] => Array.from({ length: Math.ceil(count / ALLOW_CHUNK) }, (_, at) => Math.min(ALLOW_CHUNK, count - at * ALLOW_CHUNK));
 const IMAGE = "ghcr.io/example/runner:1";
 const HOST = "host_test";
 const MARK = markOf(HOST);
@@ -725,7 +730,7 @@ describe("the test by data", () => {
       // Never shown as kept apart: nothing of the worker's listens on the network.
       "sep.lan": "not_measured",
       egress: "limited",
-      egress_names: "46",
+      egress_names: "166",
       cpus: "2",
       memory_mb: "4096",
       own_kernel: "by_method",
@@ -864,12 +869,12 @@ describe("a job", () => {
     expect([made!.options.cwd, started!.options.cwd]).toEqual([root, root]);
     expect(mac.sandboxes.get(name)!.ws).toBeNull();
     expect(existsSync(join(root, REST))).toBe(false);
-    // The job's list. GitHub's own: four names, one pattern, the twenty exact storage names (`release-assets` by
+    // The job's list. GitHub's own: four names, one pattern, the 140 exact storage names (`release-assets` by
     // the owner's decision, by its exact name). Then what a build fetches, by the owner's decisions of 2027-01-01:
     // 21 whole names. Nothing with a `*` but the one pattern under GitHub's own domain.
     const rules = [...mac.sandboxes.get(name)!.rules].sort();
     expect(rules).toEqual([...GITHUB_NAMES, ...BUILD_NAMES].sort());
-    expect(rules).toHaveLength(46);
+    expect(rules).toHaveLength(166);
     expect(rules.filter((rule) => rule.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
     expect(rules).toEqual([...allowList(config(mac))].sort());
     expect(mac.rulesAtDownload).toEqual(["github.com", "release-assets.githubusercontent.com"]);
@@ -878,7 +883,7 @@ describe("a job", () => {
     // the rest only after it was verified; nothing of the list is taken away.
     const rules_in_order = mac.ruleOrder.map((line) => line.split(" ")[1]!);
     expect(rules_in_order.slice(0, 2)).toEqual([expect.stringMatching(/^localhost:\d+$/), `-${rules_in_order[0]}`]);
-    expect(rules_in_order.slice(2)).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", ...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`), ...BUILD_NAMES]);
+    expect(rules_in_order.slice(2)).toEqual(["github.com", "release-assets.githubusercontent.com", "api.github.com", "codeload.github.com", "*.actions.githubusercontent.com", ...STORAGE_NAMES, ...BUILD_NAMES]);
     // The one rule that is taken away is the control's; when the session starts the sandbox holds no rule for this host.
     expect(mac.sbxArgs().filter((args) => args[0] === "policy" && args[1] === "rm").map((args) => args.slice(5))).toEqual([["--resource", rules_in_order[0]!, "--force"]]);
     expect(rules.some((target) => target === "*" || target.startsWith("localhost") || /^\d/.test(target))).toBe(false);
@@ -888,13 +893,13 @@ describe("a job", () => {
     expect(order.indexOf("mounts")).toBeLessThan(order.indexOf("policy allow"));
     // The control's rule is gone — asked of the tool — before the runner is fetched, and before anything of the list is allowed.
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("download"));
-    // The control's rule; the two names the runner is fetched through, a command each; then the other 44 in two
-    // commands — forty names in one argument, then four (issue #324) — each asked about afterwards by its last name.
-    expect(order.filter((step) => step === "policy allow").length).toBe(5);
-    expect(mac.allowCommands.map((names) => names.length)).toEqual([1, 1, 1, ALLOW_CHUNK, 4]);
+    // The control's rule; the two names the runner is fetched through, a command each; then the other 164 in five
+    // commands — forty names in one argument four times, then four (issue #324) — each asked about afterwards by its last name.
+    expect(order.filter((step) => step === "policy allow").length).toBe(8);
+    expect(mac.allowCommands.map((names) => names.length)).toEqual([1, 1, 1, ALLOW_CHUNK, ALLOW_CHUNK, ALLOW_CHUNK, ALLOW_CHUNK, 4]);
     const several = mac.sbxArgs().filter((args) => args[1] === "allow" && args[5]!.includes(","));
     for (const args of several) expect(args).toEqual(["policy", "allow", "network", "--sandbox", name, expect.stringMatching(/^[a-z0-9.*-]+(,[a-z0-9.*-]+)+$/)]);
-    expect(mac.sbxArgs().filter((args) => args[1] === "check").map((args) => args[5])).toEqual([rules_in_order[0]!, rules_in_order[2 + 2 + ALLOW_CHUNK - 1]!, rules_in_order.at(-1)!]);
+    expect(mac.sbxArgs().filter((args) => args[1] === "check").map((args) => args[5])).toEqual([rules_in_order[0]!, ...[1, 2, 3, 4].map((chunk) => rules_in_order[2 + 2 + chunk * ALLOW_CHUNK - 1]!), rules_in_order.at(-1)!]);
     expect(order.indexOf("policy check")).toBeLessThan(order.indexOf("policy allow", order.indexOf("policy allow") + 1));
     expect(order.indexOf("download")).toBeLessThan(order.lastIndexOf("policy allow"));
     expect(order.lastIndexOf("policy allow")).toBeLessThan(order.indexOf("session"));
@@ -1109,11 +1114,12 @@ describe("a job", () => {
     expect(made.options.cwd).toBe(ws);
     expect(mac.sbxArgs().some((args) => args[0] === "create")).toBe(false);
     const rules = [...mac.sandboxes.get(name)!.rules];
-    expect(rules).toHaveLength(51);
+    expect(rules).toHaveLength(171);
     expect(rules.some((target) => target.includes("*"))).toBe(false);
-    expect(githubAllowList({ wildcards: "none" })).toHaveLength(30);
+    expect(githubAllowList({ wildcards: "none" })).toHaveLength(150);
     expect(githubAllowList({ wildcards: "actions" })).toEqual(GITHUB_NAMES);
-    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(51);
+    expect(releaseAllowList({ wildcards: "none", template: null })).toHaveLength(171);
+    expect(releaseAllowList({ wildcards: "actions", template: null })).toHaveLength(166);
     expect(releaseAllowList({ wildcards: "actions", template: null })).toEqual([...GITHUB_NAMES, ...BUILD_NAMES]);
     // A sandbox whose size is not a whole number of gigabytes is asked for in megabytes.
     expect(createArgs({ cpus: 2, memoryMb: 3000, template: null }, name)).toContain("3000m");
@@ -2330,13 +2336,13 @@ describe("what the second review found", () => {
         "data to this host",
         ...(over.template ? [] : [`${DOWNLOAD_RULES.length} of ${DOWNLOAD_RULES.length} allowed name(s), 2 command(s)`, "runner downloaded and verified"]),
         "runner program read",
-        // Forty names in one command and the rest in another, each asked about once: four commands (issue #324).
-        over.template ? `${listed} of ${listed} allowed name(s), 4 command(s)` : `${listed - DOWNLOAD_RULES.length} of ${listed - DOWNLOAD_RULES.length} allowed name(s), 4 command(s)`,
+        // Forty names to a command and the rest in a last one, each asked about once: ten commands for five (issue #324).
+        over.template ? `${listed} of ${listed} allowed name(s), 10 command(s)` : `${listed - DOWNLOAD_RULES.length} of ${listed - DOWNLOAD_RULES.length} allowed name(s), 10 command(s)`,
         "outgoing connections",
       ]);
-      // Each is a duration, and the names' is what their commands took: four commands, not one for each name.
+      // Each is a duration, and the names' is what their commands took: ten commands, not one for each name.
       for (const line of steps) expect(line).toMatch(/, \d+\.\d s$/);
-      expect(steps.at(-2)).toEndWith(", 2.0 s");
+      expect(steps.at(-2)).toEndWith(", 5.0 s");
       expect(log.filter((line) => line.includes("passed validation"))).toEqual([expect.stringMatching(new RegExp(`^rm-${RUNNER}: its sandbox passed validation: ${names.length} steps, \\d+\\.\\d s in all\\. The launch is claimed now\\.$`))]);
       // Nothing of the launch secret, and nothing a tool printed, is in any of it.
       expect(log.join("\n")).not.toMatch(/JIT-|s3cr3t/);
@@ -2436,12 +2442,21 @@ describe("what the second review found", () => {
       expect([pattern, sbxRefusal(["policy", "allow", "network", "--sandbox", ours, pattern], scope) !== null]).toEqual([pattern, true]);
       for (const wildcards of ["actions", "none"] as const) expect(releaseAllowList({ wildcards, template: null })).not.toContain(pattern);
     }
-    // GitHub's storage: the twenty names 0 to 19, each exact (the owner's decision of 2027-01-01), and no other.
-    expect(RESULTS_STORAGE).toEqual([...Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`)]);
-    expect(RESULTS_STORAGE).toHaveLength(20);
-    expect([RESULTS_STORAGE[0], RESULTS_STORAGE[9], RESULTS_STORAGE[19]]).toEqual(["productionresultssa0.blob.core.windows.net", "productionresultssa9.blob.core.windows.net", "productionresultssa19.blob.core.windows.net"]);
+    // GitHub's storage (PROPOSED, awaiting the owner): the 140 names GitHub's meta endpoint was reported to name on
+    // 2027-01-02 — 0 to 19, 30 to 49 and 100 to 199 — each exact, made from those three ranges, and no other.
+    expect(RESULTS_STORAGE_RANGES).toEqual([[0, 19], [30, 49], [100, 199]]);
+    expect(RESULTS_STORAGE).toEqual(STORAGE_NAMES);
+    expect(RESULTS_STORAGE).toHaveLength(140);
+    expect(new Set(RESULTS_STORAGE).size).toBe(140);
+    expect([RESULTS_STORAGE[0], RESULTS_STORAGE[19], RESULTS_STORAGE[20], RESULTS_STORAGE[39], RESULTS_STORAGE[40], RESULTS_STORAGE[139]]).toEqual([0, 19, 30, 49, 100, 199].map((number) => `productionresultssa${number}.blob.core.windows.net`));
+    // The one a job of 200 seconds was reported to be sent to, and the one before it that lost a log, are on it.
+    for (const number of [9, 30]) expect(RESULTS_STORAGE).toContain(`productionresultssa${number}.blob.core.windows.net`);
+    // The gaps are kept: a number GitHub was not reported to name is a name anybody may register.
+    for (const number of [20, 29, 50, 99, 200, 1000]) expect(RESULTS_STORAGE).not.toContain(`productionresultssa${number}.blob.core.windows.net`);
+    // 4 names, 1 pattern and 140 accounts are GitHub's own; with the 21 a build fetches from, 166 (46 − 20 + 140).
+    expect([githubAllowList({ wildcards: "actions" }).length, releaseAllowList({ wildcards: "actions", template: null }).length]).toEqual([145, 166]);
     for (const name of RESULTS_STORAGE) expect([name, name.includes("*"), isAllowName(name)]).toEqual([name, false, true]);
-    expect(allowList(config(new FakeSbxMac())).some((name) => /^productionresultssa(2\d|\d{3,})\./.test(name) || name === "*.blob.core.windows.net")).toBe(false);
+    expect(allowList(config(new FakeSbxMac())).some((name) => /^productionresultssa(2\d|[5-9]\d|[2-9]\d\d|\d{4,})\./.test(name) || name === "*.blob.core.windows.net")).toBe(false);
     expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("blob.core"))).toEqual([...RESULTS_STORAGE]);
     expect(releaseAllowList({ wildcards: "actions", template: null }).filter((name) => name.includes("*"))).toEqual(["*.actions.githubusercontent.com"]);
     for (const [address, local] of [["127.0.0.1", true], ["10.1.2.3", true], ["172.16.0.9", true], ["172.32.0.9", false], ["192.168.1.1", true], ["169.254.169.254", true], ["100.64.0.1", true], ["0.0.0.0", true], ["::1", true], ["fd00::1", true], ["fe80::1", true], ["::ffff:10.0.0.1", true], ["140.82.112.3", false], ["2606:50c0:8000::154", false], ["not an address", true]] as const) {
@@ -3162,7 +3177,7 @@ describe("a job's allow list in as few commands as the tool takes (issue #324)",
     expect(ALLOW_CHUNK).toBe(40);
   });
 
-  test("a job: the whole list in two commands, each asked about by its last name; the same names allowed whether the tool keeps a rule for each or one for all", async () => {
+  test("a job: the whole list in five commands, each asked about by its last name; the same names allowed whether the tool keeps a rule for each or one for all", async () => {
     for (const kept of ["several", "one"] as const) {
       const { mac, method, check, launchMeasure, log } = await up((m) => (m.commaList = kept));
       expect((await check()).hold).toBeNull();
@@ -3172,9 +3187,10 @@ describe("a job's allow list in as few commands as the tool takes (issue #324)",
       const running = start(method, await launchMeasure());
       await until(() => mac.sessions.size === 1);
       const list = allowList(config(mac, withTemplate));
-      expect(list).toHaveLength(46);
-      // The control's rule by itself, then 40 and 6.
-      expect(mac.allowCommands.map((names) => names.length)).toEqual([1, ALLOW_CHUNK, list.length - ALLOW_CHUNK]);
+      expect(list).toHaveLength(166);
+      // The control's rule by itself, then forty four times, and 6.
+      expect(chunksOf(list.length)).toEqual([40, 40, 40, 40, 6]);
+      expect(mac.allowCommands.map((names) => names.length)).toEqual([1, ...chunksOf(list.length)]);
       expect(mac.allowCommands.slice(1).flat()).toEqual(list);
       expect(mac.allowCommands[0]![0]).toMatch(/^localhost:\d+$/);
       // Every name of the list is allowed — each asked of the tool by itself here — and nothing else is.
@@ -3182,13 +3198,13 @@ describe("a job's allow list in as few commands as the tool takes (issue #324)",
       const sbx = createSbx(mac, { path: mac.sbxPath, mark: MARK });
       for (const allowed of list.filter((entry) => !entry.includes("*"))) expect([allowed, parseAllowed(await sbx.run(["policy", "check", "network", "--sandbox", ours, allowed, "--json"]))]).toEqual([allowed, true]);
       expect(parseAllowed(await sbx.run(["policy", "check", "network", "--sandbox", ours, "example.com", "--json"]))).toBe(false);
-      // How the tool lists them: 46 entries, or two that hold 40 and 6 names. The reading of the policy is the same.
+      // How the tool lists them: 166 entries, or five that hold 40, 40, 40, 40 and 6 names. The reading of the policy is the same.
       const listed = (JSON.parse((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout).rules as Array<{ resources: string[] }>).slice(3);
-      expect(listed.map((entry) => entry.resources.length)).toEqual(kept === "one" ? [ALLOW_CHUNK, list.length - ALLOW_CHUNK] : list.map(() => 1));
+      expect(listed.map((entry) => entry.resources.length)).toEqual(kept === "one" ? chunksOf(list.length) : list.map(() => 1));
       expect(readPolicy((await mac.run([mac.sbxPath, "policy", "ls", "--format", "json"])).stdout, MARK)).toMatchObject({ denies: true, foreign: 0, unread: 0 });
       expect((await launchMeasure()).hold).toBeNull();
       expect(log.some((line) => REFUSED_LINE.test(line))).toBe(false);
-      expect(log.some((line) => line.endsWith(`sandbox step: 46 of 46 allowed name(s), 4 command(s), 0.0 s`))).toBe(true);
+      expect(log.some((line) => line.endsWith(`sandbox step: 166 of 166 allowed name(s), 10 command(s), 0.0 s`))).toBe(true);
       // Nothing of the list is ever taken away by name: the rules go with the sandbox, whichever way they are kept.
       expect(mac.sbxArgs().filter((args) => args[1] === "rm").map((args) => args[6])).toEqual([mac.allowCommands[0]![0]!]);
       mac.endSession(ours);
@@ -3219,7 +3235,7 @@ describe("a job's allow list in as few commands as the tool takes (issue #324)",
     expect(said[0]).toContain(`${list[0]},…,${list[ALLOW_CHUNK - 1]}\` exited 1; it printed: (nothing); and on standard error: (assumed, not reported) error: invalid resource`);
     expect(said[0]).toContain(`(${ALLOW_CHUNK} names in that one argument, with a comma between them and no space)`);
     expect(said[0]!.length).toBeLessThan(1500);
-    expect(log.some((line) => line.endsWith(`sandbox step: 46 of 46 allowed name(s), 47 command(s), 0.0 s`))).toBe(true);
+    expect(log.some((line) => line.endsWith(`sandbox step: 166 of 166 allowed name(s), 167 command(s), 0.0 s`))).toBe(true);
     // The next launch of this worker does not try the form again, and says nothing more of it.
     await method.remove("rnr_a");
     log.length = 0;
@@ -3229,7 +3245,7 @@ describe("a job's allow list in as few commands as the tool takes (issue #324)",
     expect(several(mac)).toEqual([]);
     expect(mac.allowCommands.slice(1).flat()).toEqual(list);
     expect(log.some((line) => REFUSED_LINE.test(line))).toBe(false);
-    expect(log.some((line) => line.endsWith(`sandbox step: 46 of 46 allowed name(s), 46 command(s), 0.0 s`))).toBe(true);
+    expect(log.some((line) => line.endsWith(`sandbox step: 166 of 166 allowed name(s), 166 command(s), 0.0 s`))).toBe(true);
   });
 
   test("a tool that says yes to several names and allowed only the first, or kept the text as one name: found by asking, not by the outgoing test; every name is then made by itself", async () => {
@@ -3256,12 +3272,12 @@ describe("a job's allow list in as few commands as the tool takes (issue #324)",
     log.length = 0;
     expect((await start(method, await launchMeasure(), "rnr_a")).unready).toBe("a name of the allow list could not be allowed for the sandbox");
     expect(log.some((line) => REFUSED_LINE.test(line))).toBe(false);
-    // Nothing was remembered: with the cause gone, the next launch makes its list in two commands again.
+    // Nothing was remembered: with the cause gone, the next launch makes its list in five commands again.
     mac.allowFails = null;
     await method.remove("rnr_a");
     mac.sbxCalls.length = 0;
     expect((await start(method, await launchMeasure(), "rnr_b")).unready).toBeNull();
-    expect(several(mac)).toHaveLength(2);
+    expect(several(mac)).toHaveLength(5);
   });
 
   test("a full check tries the form on a stand-in and says what it found in a line of its own; refused holds nothing, and is what the worker then knows", async () => {
@@ -3269,8 +3285,8 @@ describe("a job's allow list in as few commands as the tool takes (issue #324)",
     const WHAT = "a job's allow list is made with several names in one command";
     const first = await check();
     expect(first.hold).toBeNull();
-    // The stand-in was given `github.com` for the outgoing test already: the other 45 names, in two commands, each asked about.
-    expect(first.lines.find((line) => line.what === WHAT)).toEqual({ what: WHAT, ok: true, observed: "45 names in 4 commands, each command asked about afterwards" });
+    // The stand-in was given `github.com` for the outgoing test already: the other 165 names, in five commands, each asked about.
+    expect(first.lines.find((line) => line.what === WHAT)).toEqual({ what: WHAT, ok: true, observed: "165 names in 10 commands, each command asked about afterwards" });
     expect(mac.names()).toEqual([]);
     // A tool that refuses it: the check says so, with what to send; nothing is held; nothing is made one by one for a stand-in.
     mac.commaList = "refused";
@@ -3296,7 +3312,7 @@ describe("a job's allow list in as few commands as the tool takes (issue #324)",
     expect((await check()).lines.find((entry) => entry.what === WHAT)!.ok).toBe(true);
     mac.sbxCalls.length = 0;
     expect((await start(method, await launchMeasure(), "rnr_b")).unready).toBeNull();
-    expect(several(mac)).toHaveLength(2);
+    expect(several(mac)).toHaveLength(5);
   });
 
   test("allowNames: two names or fewer are a command each; a stop ends it; one rule that holds several names is not taken apart by the worker", async () => {

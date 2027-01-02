@@ -307,7 +307,7 @@ export const RELEASE_PATTERNS: readonly string[] = ["*.actions.githubusercontent
  * How many names of the allow list one `policy allow` command carries at most (`allowNames`, below). The tool's
  * help was REPORTED (2027-01-02, sbx 0.57.0; not seen by this project, and the form was not tried) to say
  * "RESOURCES is a comma-separated list"; how long a list it takes was not said. Forty is a choice, not a limit
- * that anybody measured: forty names are one argument of about 1.5 KB as the list stands and of 10 KB at the very
+ * that anybody measured: forty names are one argument of under 2 KB as the list stands and of 10 KB at the very
  * most (a host name is at most 253 characters) — far below what a command line may carry — while a command that
  * the tool refuses, or that did not do what it said, costs at most forty names made again one by one.
  */

@@ -278,26 +278,26 @@ closed the moment the last one was read (135 seconds is only their ceiling).
 <runner>: sandbox step: runner can be asked about, 0.3 s
 <runner>: sandbox step: data to this host, 9.0 s
 <runner>: sandbox step: runner program read, 0.3 s
-<runner>: sandbox step: 46 of 46 allowed name(s), 4 command(s), 2.0 s
+<runner>: sandbox step: 166 of 166 allowed name(s), 10 command(s), 5.0 s
 <runner>: sandbox step: outgoing connections, 2.5 s
-<runner>: its sandbox passed validation: 11 steps, 19.0 s in all. The launch is claimed now.
+<runner>: its sandbox passed validation: 11 steps, 22.0 s in all. The launch is claimed now.
 ```
 
 The numbers above are an illustration of the form, not a measurement. What was **reported** from
 real jobs (not verified by this project): on 2027-01-01, from launch to "Verified", 36.5 seconds
 without a template and 33.6 with one; on 2027-01-02 (worker 0.15.1, four launches with a
 template), all the steps of making a sandbox ready took 36.0 to 37.6 seconds, of which the 46
-names of the allow list — then one command for each name — took 18.6 to 20.8 seconds, and
+names the allow list then had — one command for each name — took 18.6 to 20.8 seconds, and
 the "ssh agent" step 6.4 seconds every time (acceptance row B-58).
 
 **The allow list is made in few commands since.** The tool's help was reported to say that one
 `sbx policy allow network` takes "a comma-separated list" of names, so the worker gives it up to
-40 names in one command — two commands for the default list — and asks the tool after each
+40 names in one command — five commands for the default list of 166 — and asks the tool after each
 whether the last name of it is allowed. **Nobody has run that form on a real Mac yet**, and how
 long it takes is not known. If the tool does not take it — it refuses the command, or does not
 say afterwards that the name is allowed — the worker allows each name by a command of its own,
 as before, for that launch and every later one until it starts again or a full check finds
-otherwise; the line above then reads `46 command(s)` or more, and the log says once what the
+otherwise; the line above then reads `166 command(s)` or more, and the log says once what the
 tool did, beginning "Engine runners (sbx-sandbox): the tool did not take several names of the
 allow list in one command" and ending with the exact text to report. `running-man-worker check`
 tries the form on its stand-in and says what it found in a line of its own ("a job's allow list
@@ -423,8 +423,8 @@ time", on a host whose maximum for the kind is 1 or 0. Raise the maximum and it 
 ## What a job may connect to
 
 A job's sandbox is given rules for what is on its allow list and for nothing else. The list has
-two parts: 46 entries in all. The first is what GitHub itself needs, 25 entries — four names, one
-pattern, and the twenty names of its storage for logs, artifacts and caches:
+two parts: 166 entries in all. The first is what GitHub itself needs, 145 entries — four names, one
+pattern, and 140 names of its storage for logs, artifacts and caches:
 
 ```
 github.com
@@ -432,26 +432,9 @@ api.github.com
 codeload.github.com
 release-assets.githubusercontent.com
 *.actions.githubusercontent.com
-productionresultssa0.blob.core.windows.net
-productionresultssa1.blob.core.windows.net
-productionresultssa2.blob.core.windows.net
-productionresultssa3.blob.core.windows.net
-productionresultssa4.blob.core.windows.net
-productionresultssa5.blob.core.windows.net
-productionresultssa6.blob.core.windows.net
-productionresultssa7.blob.core.windows.net
-productionresultssa8.blob.core.windows.net
-productionresultssa9.blob.core.windows.net
-productionresultssa10.blob.core.windows.net
-productionresultssa11.blob.core.windows.net
-productionresultssa12.blob.core.windows.net
-productionresultssa13.blob.core.windows.net
-productionresultssa14.blob.core.windows.net
-productionresultssa15.blob.core.windows.net
-productionresultssa16.blob.core.windows.net
-productionresultssa17.blob.core.windows.net
-productionresultssa18.blob.core.windows.net
-productionresultssa19.blob.core.windows.net
+productionresultssa<number>.blob.core.windows.net    for each <number> from 0 to 19,
+                                                    from 30 to 49 and from 100 to 199:
+                                                    140 names, each given to the tool in full
 ```
 
 The second is **what a typical image build fetches**: Docker Hub, GitHub's container registry and
@@ -503,7 +486,7 @@ dhi.io
   container registries and crates.io. A job would have to hold such a token — its own, or one it
   was given as a secret — and anything a job can read it can then publish there. The list keeps a
   job from the rest of the internet; it does not keep a job's data in.
-- **Log storage stays exact.** Nothing of this changes it: twenty accounts, each by its whole
+- **Log storage stays exact.** Nothing of this changes it: 140 accounts, each by its whole
   name, and no pattern (below).
 - **The list cannot be narrowed on one host.** There is no setting that takes a name of the
   release off; `engine allow` only adds. If a host must not reach these, do not serve the kind
@@ -579,18 +562,21 @@ test below for the paths it tries, and no test of this project decides it in gen
 covers `broker.actions.githubusercontent.com` and not `a.b.actions.githubusercontent.com`. Under
 that domain, which is GitHub's, it matches any such name, also ones GitHub has not made yet.
 
-**Log storage is on the list by twenty exact names**, `productionresultssa0` to
-`productionresultssa19` — the twenty accounts GitHub's own list for self-hosted runners is
-understood to name (that page could not be fetched from where this release was written: compare
-it yourself, the link is below). GitHub stores job logs, step summaries, artifacts and caches in storage
-accounts named `productionresultssa<number>.blob.core.windows.net`, and which one a job uses is
-GitHub's choice. Until the first real jobs the list held number 4 only; a job was given number 9,
-and its log never reached GitHub (reported, 2027-01-01) — so, by the owner's decision of that day,
-all twenty are listed.
+**Log storage is on the list by 140 exact names**: `productionresultssa<number>` for each number
+from 0 to 19, from 30 to 49 and from 100 to 199 — the accounts GitHub's meta endpoint
+(`https://api.github.com/meta`) was reported by the operator to name on 2027-01-02. Its answer was
+not received, and this project compared nothing: compare it yourself. GitHub stores job logs, step
+summaries, artifacts and caches in storage accounts named
+`productionresultssa<number>.blob.core.windows.net`, and which one a job uses is GitHub's choice.
+Until the first real jobs the list held number 4 only; a job was given number 9, and its log never
+reached GitHub (reported, 2027-01-01), so numbers 0 to 19 were listed. A job of 200 seconds was
+then given number 30, passed, and had no log at GitHub (reported, 2027-01-02). The numbers between
+and beyond — 20 to 29, 50 to 99, 200 and up — are not listed, because GitHub was not reported to
+name them.
 There is deliberately **no pattern** for them: `productionresultssa*`, or
 `*.blob.core.windows.net`, would also match an account
 that anybody registered under such a name, and a job could send data there. So a job whose log
-goes to an account beyond these twenty passes **and has no log** (below). `running-man-worker engine blocked`
+goes to an account that is not among these passes **and has no log** (below). `running-man-worker engine blocked`
 shows the exact name that was blocked, as a plain host; compare it with
 [GitHub's own list](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github)
 and allow it by that exact name if it is there.

@@ -152,17 +152,29 @@ export const noteCheckAsked = (home: string, at: number) => writePrivate(home, c
 // ── The allow list (contracts/sbx-method.md §9) ─────────────────────────────────────────────
 
 /**
- * GitHub's storage for job logs, step summaries, artifacts and caches: the twenty account names
- * `productionresultssa0` … `productionresultssa19`, each written out — the names GitHub's own list for
- * self-hosted runners enumerates. By the owner's decision of 2027-01-01 (D11, the third question of that day),
- * after the first real jobs: until then only number 4 was listed (the one the proof had seen used), a job was
- * given number 9, and its log never reached GitHub (REPORTED; evidence/live-run-2027-01-01-fourth.md).
- *
- * Exact names only, and never a pattern (D16): `productionresultssa*`, or `*.blob.core.windows.net`, would
- * match a storage account anybody registered, and a job could send data there. A job GitHub sends to an
- * account beyond these twenty has that connection blocked, and `engine blocked` shows the exact name.
+ * The numbers of GitHub's storage accounts for job logs, step summaries, artifacts and caches, as ranges with
+ * both ends included: 0 to 19, 30 to 49 and 100 to 199 — 140 accounts. **PROPOSED, awaiting the owner** (D11,
+ * the fifth question): REPORTED by the operator on 2027-01-02, who read GitHub's meta endpoint and said it
+ * names exactly these; its answer was not received, and nobody of this project compared it. Until that day
+ * the list held 0 to 19 (the owner's decision of 2027-01-01, after a job was given number 9 and lost its log),
+ * and a job of 200 seconds was then given number 30 and lost its log the same way
+ * (evidence/live-run-2027-01-02-fifth.md). The gaps are GitHub's — 20 to 29 and 50 to 99 are not named there,
+ * as reported — and are kept: a number GitHub does not name is a name anybody may register.
  */
-export const RESULTS_STORAGE: readonly string[] = Array.from({ length: 20 }, (_, number) => `productionresultssa${number}.blob.core.windows.net`);
+export const RESULTS_STORAGE_RANGES: ReadonlyArray<readonly [first: number, last: number]> = [
+  [0, 19],
+  [30, 49],
+  [100, 199],
+];
+/**
+ * Those accounts by name, `productionresultssa<number>.blob.core.windows.net`, each one written out to the
+ * tool: exact names only, and never a pattern (D16). `productionresultssa*`, or `*.blob.core.windows.net`,
+ * would match a storage account anybody registered, and a job could send data there. A job GitHub sends to an
+ * account beyond these has that connection blocked, and `engine blocked` shows the exact name.
+ */
+export const RESULTS_STORAGE: readonly string[] = RESULTS_STORAGE_RANGES.flatMap(([first, last]) =>
+  Array.from({ length: last - first + 1 }, (_, index) => `productionresultssa${first + index}.blob.core.windows.net`)
+);
 /** The names of GitHub's Actions service that a job was reported to use. A region GitHub adds is not among them. */
 const ACTIONS = ["broker", "run", "token", "results-receiver", "pipelinesghubeus24", "run-actions-2-azure-eastus"].map((name) => `${name}.actions.githubusercontent.com`);
 /**
@@ -236,9 +248,9 @@ export const githubAllowList = (config: Pick<SbxConfig, "wildcards">): string[] 
 ];
 
 /**
- * The part of the list that comes with this release, for these settings. First GitHub's own — by default 25
- * entries: four names, one pattern, and the twenty storage accounts — then the 21 names of `BUILD_GROUPS`:
- * 46 in all (51 with `--wildcards none`). A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused),
+ * The part of the list that comes with this release, for these settings. First GitHub's own — by default 145
+ * entries: four names, one pattern, and the 140 storage accounts — then the 21 names of `BUILD_GROUPS`:
+ * 166 in all (171 with `--wildcards none`). A `*` covers one label and never a dot (reported, P-SBX-21: `a.b.actions…` is refused),
  * and every name of GitHub's Actions service that a job was reported to use is one label under
  * `actions.githubusercontent.com`, a domain that is GitHub's alone.
  */

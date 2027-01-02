@@ -130,7 +130,7 @@ describe("013 increment B in the run loop: a Mac with containers and engine runn
     await until(() => w.gate() === null);
     const offering = await w.engineOffering();
     expect(offering.labels).toEqual(["self-hosted", "linux-sandbox", "ARM64", "sbx-sandbox", "running-man-mac-sandbox"]);
-    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_applicable", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 46, survivesWorker: null, validation: { passed: 0, failed: 0, lastFailure: null } });
+    expect(offering.engine).toMatchObject({ tool: "sbx 0.57.0", hold: null, separation: { host: "not_reached", peer: "not_applicable", lan: "not_measured" }, hostAgent: "not_reachable", innerEngine: "ok", egress: "limited", egressNames: 166, survivesWorker: null, validation: { passed: 0, failed: 0, lastFailure: null } });
     expect(offering.offeringMax).toBe(1);
 
     expect((await setCapacity(h, LINUX_ARM64_SBX, { enabled: true, target: 1 })).status).toBe(200);
@@ -1299,11 +1299,13 @@ describe("the owner's commands", () => {
     expect(c.output()).toContain("could not be looked up from here just now, so it was not checked");
     c.out.length = 0;
     expect(await main(["engine", "allow", "--list"], c.io)).toBe(EXIT.ok);
-    expect(c.output()).toContain("is given rules for these 48 names and patterns, and for nothing else");
+    expect(c.output()).toContain("is given rules for these 168 names and patterns, and for nothing else");
     expect(c.output()).toContain("rests on the tool's own policy denying by default");
-    // GitHub's storage by its twenty exact names, 0 to 19, and nothing beyond them.
-    for (let number = 0; number < 20; number++) expect(c.out.join("\n").split("\n")).toContain(`  productionresultssa${number}.blob.core.windows.net`);
-    expect(c.output()).not.toContain("productionresultssa20");
+    // GitHub's storage by 140 exact names — 0 to 19, 30 to 49, 100 to 199 — and nothing between or beyond them.
+    const storage = c.out.join("\n").split("\n").filter((line) => line.includes("productionresultssa"));
+    expect(storage).toHaveLength(140);
+    for (const number of [0, 19, 30, 49, 100, 199]) expect(storage).toContain(`  productionresultssa${number}.blob.core.windows.net`);
+    for (const number of [20, 29, 50, 99, 200]) expect(storage).not.toContain(`  productionresultssa${number}.blob.core.windows.net`);
     for (const line of ["  The sandbox image's own package source (apt in the sandbox itself):", "    dhi.io", "    cdn.alpinelinux.org"]) expect(c.out.join("\n").split("\n")).toContain(line);
     expect(c.output()).not.toContain("productionresultssa*");
     expect(c.output()).toContain("  *.actions.githubusercontent.com");
