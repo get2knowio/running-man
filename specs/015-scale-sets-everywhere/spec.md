@@ -100,6 +100,10 @@ What the design decided to make answers 4 and 7 complete, each for the owner to 
 - **In the list form the variable speaks for the container set unless the repository opts in to "any"** (FR-069).
 - **A new organization starts with scale sets for each runner type whose own live checks have been seen**; a type without a scale set (the macOS guest) keeps standing runners (FR-070).
 
+### Session 2027-01-02, three rules of the set "any" confirmed
+
+The three rules above that the design chose for the set "any" (FR-065: a sandbox job comes before an "any" job for a sandbox slot; FR-067: the set "any" is created together with the other sets; FR-069: in the list form the variable speaks for the container set unless the repository opts in) were put to the owner with a recommendation to keep each, and the question "Do you confirm the three rules, and shall I push the branch and open the pull request?" → **Owner**: "Yes".
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Know that what is deployed behaves as assumed, before more rests on it (Priority: P1, increment A)
