@@ -629,8 +629,11 @@ describe("the owner's commands", () => {
     c.out.length = 0;
     expect(await main(["status"], c.io)).toBe(EXIT.ok);
     expect(c.output()).toContain("Engine runners (sbx-sandbox): turned on; maximum 0");
+    // Named where the machine says what it offers, beside its containers (reported 2027-01-02: it was left out): held or not.
+    expect(c.out).toContain(`Offers: linux/arm64/docker-container, ${LINUX_ARM64_SBX}`);
     c.out.length = 0;
     await main(["check"], c.io);
+    expect(c.out).toContain(`Offers: linux/arm64/docker-container, ${LINUX_ARM64_SBX}`);
     expect(c.output()).toContain(`Engine runners (${LINUX_ARM64_SBX}): HELD — no job is given one`);
     expect(c.output()).toContain("FAIL  SSH agent forwarding is set off: true");
     expect(c.output()).toContain("FAIL  no credential is stored in the tool: 2 stored");

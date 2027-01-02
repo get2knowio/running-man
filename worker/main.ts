@@ -32,7 +32,7 @@ import {
   type RunnerLimits,
 } from "../shared/resources";
 import { checkTitle, ENGINE_NOT_PERMITTED, evaluateNative, isEnginePermissionRefusal, isLinuxHost } from "../shared/verification";
-import { offeringKey } from "../shared/offerings";
+import { LINUX_ARM64_SBX, offeringKey } from "../shared/offerings";
 import { createWorkerClient, WorkerApiError, type FetchLike } from "./client";
 import { bunCommandRunner, type CommandRunner } from "./exec";
 import { cleanup } from "./cleanup";
@@ -481,7 +481,8 @@ async function check(io: Io, measured: Measured, given: string | undefined, asJs
     if (!limitsRefusal && !stored.limits.hardened) io.out(`Note: ${HARDENING_OFF}`);
     if (fit?.note && !limitsRefusal) io.out(`Note: ${fit.note}`);
     // What it reports to the server as offered: measured, never chosen. Said before the verdict, which stays the last thing read.
-    if (offered !== null) io.out(`Offers: ${offered.map((offering) => offeringKey(offering)).join(", ") || "nothing (this machine and its engine cannot run a runner natively)"}`);
+    const turnedOn = await kindsTurnedOn(io, platform);
+    if (offered !== null || turnedOn.length > 0) io.out(`Offers: ${[...(offered ?? []).map((offering) => offeringKey(offering)), ...turnedOn].join(", ") || "nothing (this machine and its engine cannot run a runner natively)"}`);
     for (const line of engineRunners?.lines ?? []) io.out(line);
     if (!verdict.pass) io.out(`Refused: ${verdict.reasons[0]!.message}`);
     else if (limitsRefusal) io.out("Refused: no runner is started with these per-runner limits.");
@@ -985,12 +986,28 @@ async function localState(io: Io, platform: Platform): Promise<void> {
   io.out(`Runner containers: ${listed.exitCode === 0 ? parseContainerList(listed.stdout).length : "unknown (the engine did not answer)"}`);
 }
 
-/** What this machine offers now: measured, as `run` reports it to the server. */
+/**
+ * The kinds of runner this machine's owner turned on here, by their offering: an engine runner in a sandbox
+ * (013), macOS guests (005). Each is reported to the server as offered for as long as it is turned on — held or
+ * not, which its own line and `check` say — so each is named where the machine says what it offers. Read from
+ * the owner's own records; no tool is run for it.
+ */
+async function kindsTurnedOn(io: Io, platform: Platform): Promise<string[]> {
+  const on: string[] = [];
+  if (methodsOf(platform.name, io.processArch).includes(sbxSandbox) && (await readSbxConfig(io.home)).state !== "absent") on.push(LINUX_ARM64_SBX);
+  for (const kind of kindsOf(io)) if (await kind.enabled(io.home)) on.push(kind.offering);
+  return on;
+}
+
+/** What this machine offers now: containers as measured, as `run` reports them to the server, then every kind its owner turned on. */
 async function offeringsLine(io: Io, platform: Platform): Promise<void> {
   const host = await platform.measureHost(io.runner, io.processArch, []);
   const engine = await measureEngine(createDocker(io.runner), io.env, []);
   const offered = measureOfferings(platform, host, engine)?.map((offering) => offeringKey(offering)) ?? null;
-  io.out(`Offers: ${offered === null ? "unknown (the engine did not answer)" : offered.join(", ") || "nothing"}`);
+  const turnedOn = await kindsTurnedOn(io, platform);
+  // With nothing turned on, the line is what it always was.
+  if (turnedOn.length === 0) return io.out(`Offers: ${offered === null ? "unknown (the engine did not answer)" : offered.join(", ") || "nothing"}`);
+  io.out(`Offers: ${[...(offered ?? []), ...turnedOn].join(", ")}${offered === null ? " (containers of this machine's engine: unknown, the engine did not answer)" : ""}`);
 }
 
 async function status(io: Io, platform: Platform): Promise<number> {
